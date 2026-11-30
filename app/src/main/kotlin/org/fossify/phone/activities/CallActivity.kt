@@ -847,8 +847,17 @@ class CallActivity : SimpleActivity() {
     private fun enableProximitySensor() {
         if (!config.disableProximitySensor && (proximityWakeLock == null || proximityWakeLock?.isHeld == false)) {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-            proximityWakeLock = powerManager.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "org.fossify.phone:wake_lock")
-            proximityWakeLock!!.acquire(60 * MINUTE_SECONDS * 1000L)
+            // keypad phones often have no proximity sensor: the system then may refuse this lock, which closed the
+            // call screen; those phones turn the display off by scheduleScreenOff() instead
+            if (!powerManager.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+                return
+            }
+            try {
+                proximityWakeLock = powerManager.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "org.fossify.phone:wake_lock")
+                proximityWakeLock!!.acquire(60 * MINUTE_SECONDS * 1000L)
+            } catch (ignored: Exception) {
+                proximityWakeLock = null
+            }
         }
     }
 
