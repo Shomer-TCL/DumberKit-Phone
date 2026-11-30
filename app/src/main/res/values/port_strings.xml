@@ -6,4 +6,15 @@
     <string name="port_missed_calls_count">%d missed calls</string>
     <string name="port_call_back">Call back</string>
     <string name="port_message">Message</string>
+
+    <!-- Call history filter -->
+    <string name="port_show_calls_title">Show calls</string>
+    <string name="port_show_calls">Show calls: %s</string>
+    <string name="port_calls_all">All</string>
+    <string name="port_calls_missed">Missed</string>
+    <string name="port_calls_incoming">Incoming</string>
+    <string name="port_calls_outgoing">Outgoing</string>
+    <string name="port_calls_contacts">From contacts</string>
+    <string name="port_search_history">Search call history</string>
+    <string name="port_no_calls_of_kind">No calls of this kind</string>
 </resources>

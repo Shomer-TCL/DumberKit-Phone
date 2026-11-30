@@ -1,6 +1,7 @@
 package org.fossify.phone.fragments
 
 import android.content.Context
+import android.provider.CallLog.Calls
 import android.util.AttributeSet
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.beGone
@@ -26,6 +27,11 @@ import org.fossify.phone.extensions.runAfterAnimations
 import org.fossify.phone.extensions.startAddContactIntent
 import org.fossify.phone.extensions.startCallWithConfirmationCheck
 import org.fossify.phone.extensions.startContactDetailsIntent
+import org.fossify.phone.helpers.CALL_FILTER_ALL
+import org.fossify.phone.helpers.CALL_FILTER_CONTACTS
+import org.fossify.phone.helpers.CALL_FILTER_INCOMING
+import org.fossify.phone.helpers.CALL_FILTER_MISSED
+import org.fossify.phone.helpers.CALL_FILTER_OUTGOING
 import org.fossify.phone.helpers.RecentsCache
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.interfaces.RefreshItemsListener
@@ -41,6 +47,10 @@ class RecentsFragment(
     private var recentsAdapter: RecentCallsAdapter? = null
 
     private var searchQuery: String? = null
+
+    /** Which calls the list shows (all, missed, incoming, outgoing, from contacts); not kept after the app closes. */
+    var callFilter = CALL_FILTER_ALL
+        private set
     private var recentsHelper = RecentsHelper(context)
 
     override fun onFinishInflate() {
@@ -102,8 +112,44 @@ class RecentsFragment(
 
     override fun onSearchClosed() {
         searchQuery = null
-        showOrHidePlaceholder(allRecentCalls.isEmpty())
-        recentsAdapter?.updateItems(allRecentCalls)
+        val shown = applyCallFilter(allRecentCalls)
+        showOrHidePlaceholder(shown.isEmpty())
+        recentsAdapter?.updateItems(shown)
+    }
+
+    fun setCallFilter(filter: Int) {
+        if (filter == callFilter) {
+            return
+        }
+
+        callFilter = filter
+        if (allRecentCalls.isEmpty()) {
+            // the calls are still loading, they show up filtered
+            return
+        }
+
+        if (searchQuery.isNullOrEmpty()) {
+            gotRecents(allRecentCalls)
+            binding.recentsList.scrollToPosition(0)
+        } else {
+            updateSearchResult()
+        }
+    }
+
+    private fun matchesCallFilter(call: RecentCall) = when (callFilter) {
+        CALL_FILTER_MISSED -> call.type == Calls.MISSED_TYPE
+        CALL_FILTER_INCOMING -> call.type == Calls.INCOMING_TYPE
+        CALL_FILTER_OUTGOING -> call.type == Calls.OUTGOING_TYPE
+        CALL_FILTER_CONTACTS -> !call.isUnknownNumber && call.name.isNotEmpty() && call.name != call.phoneNumber
+        else -> true
+    }
+
+    private fun applyCallFilter(items: List<CallLogItem>): List<CallLogItem> {
+        if (callFilter == CALL_FILTER_ALL) {
+            return items
+        }
+
+        return groupCallsByDate(items.filterIsInstance<RecentCall>().filter { matchesCallFilter(it) })
     }
 
     override fun onSearchQueryChanged(text: String) {
@@ -118,7 +164,7 @@ class RecentsFragment(
             val recentCalls = allRecentCalls
                 .filterIsInstance<RecentCall>()
                 .filter {
-                    it.name.contains(fixedText, true) || it.doesContainPhoneNumber(fixedText)
+                    matchesCallFilter(it) && (it.name.contains(fixedText, true) || it.doesContainPhoneNumber(fixedText))
                 }
                 .sortedWith(
                     compareByDescending<RecentCall> { it.dayCode }
@@ -146,6 +192,10 @@ class RecentsFragment(
     }
 
     private fun showOrHidePlaceholder(show: Boolean) {
+        if (context.hasPermission(PERMISSION_READ_CALL_LOG)) {
+            binding.recentsPlaceholder.text = context.getString(if (callFilter == CALL_FILTER_ALL) R.string.no_previous_calls else R.string.port_no_calls_of_kind)
+        }
+
         if (show && !binding.progressIndicator.isVisible()) {
             binding.recentsPlaceholder.beVisible()
         } else {
@@ -153,7 +203,8 @@ class RecentsFragment(
         }
     }
 
-    private fun gotRecents(recents: List<CallLogItem>) {
+    private fun gotRecents(allRecents: List<CallLogItem>) {
+        val recents = applyCallFilter(allRecents)
         binding.progressIndicator.hide()
         if (recents.isEmpty()) {
             binding.apply {

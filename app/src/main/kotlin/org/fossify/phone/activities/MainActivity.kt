@@ -63,7 +63,10 @@ import org.fossify.phone.fragments.ContactsFragment
 import org.fossify.phone.fragments.FavoritesFragment
 import org.fossify.phone.fragments.MyViewPagerFragment
 import org.fossify.phone.fragments.RecentsFragment
+import org.fossify.phone.helpers.CALL_FILTER_ALL
+import org.fossify.phone.helpers.CALL_FILTER_MISSED
 import org.fossify.phone.helpers.CallManager
+import org.fossify.phone.helpers.EXTRA_SHOW_MISSED_CALLS
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.helpers.applyDpadFocusHighlight
 import org.fossify.phone.helpers.dpadPopupMenu
@@ -135,6 +138,7 @@ class MainActivity : SimpleActivity() {
         binding.viewPager.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         binding.viewPager.requestFocus()
         focusListAtStart()
+        showMissedCallsIfAsked(intent)
     }
 
     override fun onResume() {
@@ -347,6 +351,12 @@ class MainActivity : SimpleActivity() {
             // the dialpad has its own button in the top bar
             findItem(R.id.dpad_dialpad).isVisible = false
             findItem(R.id.clear_call_history).isVisible = currentFragment is RecentsFragment
+            findItem(R.id.port_search_history).isVisible = currentFragment is RecentsFragment
+            findItem(R.id.port_call_filter).apply {
+                isVisible = currentFragment is RecentsFragment
+                val filter = getRecentsFragment()?.callFilter ?: CALL_FILTER_ALL
+                title = getString(R.string.port_show_calls, getString(callFilterNames[filter]))
+            }
             findItem(R.id.sort).isVisible = currentFragment !is RecentsFragment
             findItem(R.id.filter).isVisible = currentFragment !is RecentsFragment
             findItem(R.id.create_new_contact).isVisible = currentFragment is ContactsFragment
@@ -360,6 +370,8 @@ class MainActivity : SimpleActivity() {
         when (menuItem.itemId) {
             R.id.dpad_dialpad -> launchDialpad()
             R.id.clear_call_history -> clearCallHistory()
+            R.id.port_call_filter -> showCallFilterDialog()
+            R.id.port_search_history -> openSearch(historyOnly = true)
             R.id.create_new_contact -> launchCreateNewContactIntent()
             R.id.sort -> showSortingDialog(showCustomSorting = getCurrentFragment() is FavoritesFragment)
             R.id.filter -> showFilterDialog()
@@ -372,8 +384,9 @@ class MainActivity : SimpleActivity() {
         return true
     }
 
-    private fun openSearch() {
-        searchFromHistory = getCurrentFragment() is RecentsFragment && visibleTabs(config.showTabs).contains(TAB_CONTACTS)
+    /** [historyOnly]: "Search call history" from the menu looks in the calls themselves, not in the contacts. */
+    private fun openSearch(historyOnly: Boolean = false) {
+        searchFromHistory = !historyOnly && getCurrentFragment() is RecentsFragment && visibleTabs(config.showTabs).contains(TAB_CONTACTS)
         if (!isSearchOpen) {
             getAllFragments().forEach { it?.finishActMode() }
             binding.mainToolbar.beGone()
@@ -890,6 +903,31 @@ class MainActivity : SimpleActivity() {
     }
 
     // ---- menu actions ----
+
+    private val callFilterNames = listOf(
+        R.string.port_calls_all, R.string.port_calls_missed, R.string.port_calls_incoming,
+        R.string.port_calls_outgoing, R.string.port_calls_contacts
+    )
+
+    private fun showCallFilterDialog() {
+        val fragment = getRecentsFragment() ?: return
+        val items = ArrayList(callFilterNames.mapIndexed { index, name -> RadioItem(index, getString(name)) })
+        DpadRadioGroupDialog(this, items, fragment.callFilter, R.string.port_show_calls_title) {
+            fragment.setCallFilter(it as Int)
+        }
+    }
+
+    /** The missed call notification opens the call history with only the missed calls. */
+    private fun showMissedCallsIfAsked(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_SHOW_MISSED_CALLS, false) != true) {
+            return
+        }
+
+        intent.removeExtra(EXTRA_SHOW_MISSED_CALLS)
+        binding.viewPager.post {
+            getRecentsFragment()?.setCallFilter(CALL_FILTER_MISSED)
+        }
+    }
 
     private fun changeColumnCount() {
         val items = ArrayList<RadioItem>()
