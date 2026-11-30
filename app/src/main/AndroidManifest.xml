@@ -185,6 +185,21 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".activities.MissedCallActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@style/Theme.Transparent" />
+
+        <receiver
+            android:name=".receivers.MissedCallReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.action.SHOW_MISSED_CALLS_NOTIFICATION" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".receivers.ScreenOffAdminReceiver"
             android:description="@string/dpad_screen_off_admin_description"

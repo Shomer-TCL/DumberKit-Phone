@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Missed calls -->
+    <string name="port_missed_calls_channel">Missed calls</string>
+    <string name="port_missed_call">Missed call</string>
+    <string name="port_missed_calls_count">%d missed calls</string>
+    <string name="port_call_back">Call back</string>
+    <string name="port_message">Message</string>
+</resources>

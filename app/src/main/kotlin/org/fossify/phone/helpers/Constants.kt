@@ -37,3 +37,16 @@ const val DIALPAD_TONE_LENGTH_MS = 150L // The length of DTMF tones in milliseco
 // DumberKit
 const val DPAD_TOUCH_ENABLED = "dpad_touch_enabled"
 const val DPAD_SCREEN_OFF_ASKED = "dpad_screen_off_asked"
+
+// ported features
+const val MISSED_CALL_ACTION_CALL_BACK = PATH + "MISSED_CALL_BACK"
+const val MISSED_CALL_ACTION_MESSAGE = PATH + "MISSED_CALL_MESSAGE"
+const val MISSED_CALL_ACTION_OPEN = PATH + "MISSED_CALL_OPEN"
+const val EXTRA_MISSED_NUMBER = "missed_number"
+const val EXTRA_SHOW_MISSED_CALLS = "show_missed_calls"
+const val CALL_LOG_FILTER = "call_log_filter"
+const val CALL_FILTER_ALL = 0
+const val CALL_FILTER_MISSED = 1
+const val CALL_FILTER_INCOMING = 2
+const val CALL_FILTER_OUTGOING = 3
+const val CALL_FILTER_CONTACTS = 4
