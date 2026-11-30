@@ -1,7 +1,14 @@
 package org.fossify.phone.activities
 
+import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import org.fossify.commons.activities.BaseSimpleActivity
+import org.fossify.commons.extensions.showErrorToast
+import org.fossify.commons.helpers.isQPlus
 import org.fossify.phone.R
+import org.fossify.phone.extensions.openSettingsSafely
 
 open class SimpleActivity : BaseSimpleActivity() {
     override fun getAppIconIDs() = arrayListOf(
@@ -29,4 +36,38 @@ open class SimpleActivity : BaseSimpleActivity() {
     override fun getAppLauncherName() = getString(R.string.app_launcher_name)
 
     override fun getRepositoryName() = "Phone"
+
+    /**
+     * Commons starts Android's "default phone app" screen without a guard on Android 10+. Some trimmed systems
+     * (DumberOS and other keypad-phone builds among them) leave that screen out, and the app crashed on its very
+     * first start. Returns false when no such screen was opened, so the caller can go on without the role.
+     */
+    fun askToBeDefaultDialer(): Boolean {
+        // Commons does nothing when the role is not offered at all, and then no answer ever comes back
+        if (isQPlus() && getSystemService(RoleManager::class.java)?.isRoleAvailable(RoleManager.ROLE_DIALER) != true) {
+            return false
+        }
+
+        return try {
+            launchSetDefaultDialerIntent()
+            true
+        } catch (e: ActivityNotFoundException) {
+            openSettingsSafely { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+            false
+        } catch (e: SecurityException) {
+            showErrorToast(e)
+            false
+        }
+    }
+
+    /** The same guard for the caller-ID (call blocking) role. */
+    fun askToBeCallerIdApp() {
+        try {
+            setDefaultCallerIdApp()
+        } catch (e: ActivityNotFoundException) {
+            openSettingsSafely { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+        } catch (e: SecurityException) {
+            showErrorToast(e)
+        }
+    }
 }

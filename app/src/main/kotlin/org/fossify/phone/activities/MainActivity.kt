@@ -114,12 +114,14 @@ class MainActivity : SimpleActivity() {
 
         if (isOwnDefaultDialer()) {
             checkPermissions()
-        } else {
-            launchSetDefaultDialerIntent()
+        } else if (!askToBeDefaultDialer()) {
+            // no "default phone app" screen came up (left out of the system, or the role is not offered at all):
+            // onActivityResult never comes then, so ask for the permissions right away, the app works without the role
+            checkPermissions()
         }
 
         if (isQPlus() && (config.blockUnknownNumbers || config.blockHiddenNumbers)) {
-            setDefaultCallerIdApp()
+            askToBeCallerIdApp()
         }
 
         setupTabs()

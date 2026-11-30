@@ -412,7 +412,7 @@ class DialpadActivity : SimpleActivity() {
                 if (isOwnDefaultDialer()) {
                     getSystemService(TelephonyManager::class.java)?.sendDialerSpecialCode(secretCode)
                 } else {
-                    launchSetDefaultDialerIntent()
+                    askToBeDefaultDialer()
                 }
             } else {
                 val intent = Intent(SECRET_CODE_ACTION, "android_secret_code://$secretCode".toUri())

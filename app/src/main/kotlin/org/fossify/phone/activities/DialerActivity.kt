@@ -24,7 +24,10 @@ class DialerActivity : SimpleActivity() {
 
             // make sure Simple Dialer is the default Phone app before initiating an outgoing call
             if (!isOwnDefaultDialer()) {
-                launchSetDefaultDialerIntent()
+                if (!askToBeDefaultDialer()) {
+                    // no "default phone app" screen to wait for: hand the number to the system instead of hanging here
+                    callWithSystemDialer()
+                }
             } else {
                 initOutgoingCall()
             }
@@ -32,6 +35,15 @@ class DialerActivity : SimpleActivity() {
             toast(R.string.unknown_error_occurred)
             finish()
         }
+    }
+
+    private fun callWithSystemDialer() {
+        try {
+            startActivity(Intent(Intent.ACTION_DIAL, callNumber))
+        } catch (ignored: Exception) {
+            toast(R.string.unknown_error_occurred)
+        }
+        finish()
     }
 
     @SuppressLint("MissingPermission")
