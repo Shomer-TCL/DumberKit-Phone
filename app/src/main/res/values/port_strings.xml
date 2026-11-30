@@ -31,4 +31,10 @@
         <item>I\'m on my way.</item>
         <item>Can\'t talk now. What\'s up?</item>
     </string-array>
+
+    <!-- Dialpad codes -->
+    <string name="port_voicemail_failed">Couldn\'t call the voicemail</string>
+    <string name="port_imei">IMEI</string>
+    <string name="port_imei_hidden">Android doesn\'t let this app read the IMEI. It is under Settings, About phone (and on the label under the battery).</string>
+    <string name="port_open_about_phone">About phone</string>
 </resources>

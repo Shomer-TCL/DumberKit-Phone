@@ -27,6 +27,8 @@ import org.fossify.commons.extensions.launchSendSMSIntent
 import org.fossify.commons.extensions.normalizeString
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
+import org.fossify.commons.extensions.getAlertDialogBuilder
+import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.KeypadHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
@@ -252,7 +254,11 @@ class DialpadActivity : SimpleActivity() {
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
                 digitLongPressed = true
                 stopTone()
-                speedDial(keyCode - KeyEvent.KEYCODE_0)
+                val id = keyCode - KeyEvent.KEYCODE_0
+                // hold 1 with no speed dial on it: the voicemail
+                if (!speedDial(id) && id == 1 && number == "1") {
+                    callVoicemail()
+                }
                 return true
             }
         }
@@ -406,6 +412,11 @@ class DialpadActivity : SimpleActivity() {
         }
 
         val text = number
+        if (text == "*#06#") {
+            showImei()
+            return
+        }
+
         if (text.length > 8 && text.startsWith("*#*#") && text.endsWith("#*#*")) {
             val secretCode = text.substring(4, text.length - 4)
             if (isOreoPlus()) {
@@ -503,6 +514,48 @@ class DialpadActivity : SimpleActivity() {
             delay(1000)
             setNumber("")
         }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun callVoicemail() {
+        setNumber("")
+        try {
+            callStarted = true
+            val telecomManager = getSystemService(android.telecom.TelecomManager::class.java)
+            telecomManager.placeCall(Uri.fromParts(android.telecom.PhoneAccount.SCHEME_VOICEMAIL, "", null), Bundle())
+        } catch (e: Exception) {
+            callStarted = false
+            toast(R.string.port_voicemail_failed)
+        }
+    }
+
+    /** *#06#: the phone's IMEI numbers, or where to find them when Android keeps them from the app. */
+    @android.annotation.SuppressLint("MissingPermission", "HardwareIds")
+    private fun showImei() {
+        val ids = try {
+            val telephonyManager = getSystemService(TelephonyManager::class.java)
+            @Suppress("DEPRECATION")
+            (0 until telephonyManager.phoneCount).mapNotNull { telephonyManager.getImei(it) }.filter { it.isNotBlank() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+
+        val builder = getAlertDialogBuilder()
+            .setTitle(R.string.port_imei)
+            .setPositiveButton(org.fossify.commons.R.string.ok, null)
+        if (ids.isEmpty()) {
+            builder.setMessage(R.string.port_imei_hidden)
+            builder.setNeutralButton(R.string.port_open_about_phone) { _, _ ->
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS))
+                } catch (ignored: Exception) {
+                }
+            }
+        } else {
+            builder.setMessage(ids.joinToString("\n"))
+        }
+        builder.show()
+        setNumber("")
     }
 
     /** Hold 1–9 with only that digit typed: call its speed dial number. */
