@@ -67,6 +67,12 @@ fun prepareWindowForKeys(root: View) {
     // the dialog's scroll container can take the focus first (unit list), it doesn't show where the keys are
     if (focused == null || focused is Button || focused is ScrollView || focused is NestedScrollView) {
         val target = rows.firstOrNull { it is CompoundButton && it.isChecked } ?: rows.firstOrNull()
-        target?.requestFocus()
+        if (target != null) {
+            target.requestFocus()
+        } else if (focused !is Button) {
+            // a plain question (permission, overlay, screen off): nothing showed where the keys were until a key
+            // was pressed (issue #2), start on the dialog's OK / Yes button
+            root.findViewById<View>(android.R.id.button1)?.takeIf { it.isShown }?.requestFocus()
+        }
     }
 }
