@@ -254,20 +254,28 @@ class App : FossifyApp() {
             return
         }
 
+        // the package is the installed one (".debug" included in debug builds), the alias names never have the suffix,
+        // the same split as Commons' toggleAppIconColor(); a component the system doesn't know throws, and this runs
+        // in the app's start, where any exception closes the app before a screen opens
         val names = appIconColorStrings
-        val appId = BuildConfig.APPLICATION_ID.removeSuffix(".debug")
-        val enabledIndex = names.indexOfFirst { name ->
-            val component = ComponentName(appId, "$appId.activities.SplashActivity$name")
-            val state = packageManager.getComponentEnabledSetting(component)
-            state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-                (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && isEnabledInManifest(component))
-        }
-
-        if (enabledIndex != wanted) {
-            colors.forEachIndexed { index, color ->
-                toggleAppIconColor(appId, index, color, index == wanted)
+        val packageName = BuildConfig.APPLICATION_ID
+        val aliasPrefix = packageName.removeSuffix(".debug")
+        try {
+            val enabledIndex = names.indexOfFirst { name ->
+                val component = ComponentName(packageName, "$aliasPrefix.activities.SplashActivity$name")
+                val state = packageManager.getComponentEnabledSetting(component)
+                state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                    (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && isEnabledInManifest(component))
             }
-            baseConfig.lastIconColor = baseConfig.appIconColor
+
+            if (enabledIndex != wanted) {
+                colors.forEachIndexed { index, color ->
+                    toggleAppIconColor(packageName, index, color, index == wanted)
+                }
+                baseConfig.lastIconColor = baseConfig.appIconColor
+            }
+        } catch (ignored: Exception) {
+            // the launcher icon keeps its current color, the app still starts
         }
     }
 
