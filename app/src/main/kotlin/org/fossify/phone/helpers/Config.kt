@@ -1,6 +1,7 @@
 package org.fossify.phone.helpers
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.telecom.PhoneAccountHandle
 import android.telephony.PhoneNumberUtils
@@ -15,6 +16,8 @@ import androidx.core.content.edit
 import java.util.Locale
 
 class Config(context: Context) : BaseConfig(context) {
+    private val hasTouchScreen = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+
     companion object {
         fun newInstance(context: Context) = Config(context)
     }
@@ -143,6 +146,9 @@ class Config(context: Context) : BaseConfig(context) {
         set(dpadScreenOffAsked) = prefs.edit().putBoolean(DPAD_SCREEN_OFF_ASKED, dpadScreenOffAsked).apply()
 
     var dpadTouchEnabled: Boolean
-        get() = prefs.getBoolean(DPAD_TOUCH_ENABLED, false)
+        // on by default only where there is a real touch screen (issue #2): the first-start prompts, the system's
+        // own permission screens among them, could hardly be answered with the keys alone; keypad-only phones keep
+        // touches off as before. Once set in the settings, that choice stands.
+        get() = prefs.getBoolean(DPAD_TOUCH_ENABLED, hasTouchScreen)
         set(dpadTouchEnabled) = prefs.edit().putBoolean(DPAD_TOUCH_ENABLED, dpadTouchEnabled).apply()
 }
