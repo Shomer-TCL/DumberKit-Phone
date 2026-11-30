@@ -122,6 +122,7 @@ class SettingsActivity : SimpleActivity() {
         setupLanguage()
         setupManageBlockedNumbers()
         setupManageSpeedDial()
+        setupQuickReplies()
         setupChangeDateTimeFormat()
         setupFontSize()
         setupManageShownTabs()
@@ -229,6 +230,12 @@ class SettingsActivity : SimpleActivity() {
             Intent(this, ManageSpeedDialActivity::class.java).apply {
                 startActivity(this)
             }
+        }
+    }
+
+    private fun setupQuickReplies() {
+        binding.settingsQuickRepliesHolder.setOnClickListener {
+            org.fossify.phone.dialogs.EditQuickRepliesDialog(this)
         }
     }
 

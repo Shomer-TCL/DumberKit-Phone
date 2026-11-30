@@ -27,6 +27,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.os.postDelayed
 import org.fossify.phone.dialogs.DpadRadioGroupDialog
+import org.fossify.phone.dialogs.QuickReplyPickerDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
 import org.fossify.commons.models.RadioItem
@@ -429,6 +430,14 @@ class CallActivity : SimpleActivity() {
                 return true
             }
 
+            // opened on key up: a dialog opened on key down gets the key up and stops reacting to keys
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    declineWithMessage()
+                }
+                return true
+            }
+
             KeyEvent.KEYCODE_BACK -> {
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                     if (!isRingingSilenced) {
@@ -447,6 +456,20 @@ class CallActivity : SimpleActivity() {
 
         // no accidental actions while it rings
         return true
+    }
+
+    /** Menu or ↓ while it rings: pick a message (or write one), the call is declined and the message goes to the caller. */
+    private fun declineWithMessage() {
+        if (isFinishing || isDestroyed) {
+            return
+        }
+
+        QuickReplyPickerDialog(this) { message ->
+            if (isRinging) {
+                CallManager.rejectWithMessage(message)
+                toast(R.string.port_declined_with_message)
+            }
+        }
     }
 
     /** Only the ringing (and vibration) stops, the call still waits to be answered. */

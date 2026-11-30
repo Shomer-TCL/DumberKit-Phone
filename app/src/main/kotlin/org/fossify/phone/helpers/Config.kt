@@ -151,4 +151,21 @@ class Config(context: Context) : BaseConfig(context) {
         // touches off as before. Once set in the settings, that choice stands.
         get() = prefs.getBoolean(DPAD_TOUCH_ENABLED, hasTouchScreen)
         set(dpadTouchEnabled) = prefs.edit().putBoolean(DPAD_TOUCH_ENABLED, dpadTouchEnabled).apply()
+
+    /** The messages offered when declining a call with a text; editable in the settings. */
+    var quickReplies: List<String>
+        get() {
+            val saved = prefs.getString(QUICK_REPLIES, null)
+            if (saved != null) {
+                try {
+                    val list = Gson().fromJson<List<String>>(saved, object : TypeToken<List<String>>() {}.type)
+                    if (!list.isNullOrEmpty()) {
+                        return list
+                    }
+                } catch (ignored: Exception) {
+                }
+            }
+            return context.resources.getStringArray(org.fossify.phone.R.array.port_default_quick_replies).toList()
+        }
+        set(quickReplies) = prefs.edit().putString(QUICK_REPLIES, Gson().toJson(quickReplies)).apply()
 }

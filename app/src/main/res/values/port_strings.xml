@@ -17,4 +17,18 @@
     <string name="port_calls_contacts">From contacts</string>
     <string name="port_search_history">Search call history</string>
     <string name="port_no_calls_of_kind">No calls of this kind</string>
+
+    <!-- Decline with a message -->
+    <string name="port_decline_with_message">Decline with a message</string>
+    <string name="port_decline_message_hint">Menu or ↓: decline with a message</string>
+    <string name="port_write_message">Write a message…</string>
+    <string name="port_declined_with_message">Declined, the message goes to the caller</string>
+    <string name="port_quick_replies">Decline-with-message texts</string>
+    <string name="port_edit_quick_reply">Edit the message</string>
+    <string-array name="port_default_quick_replies">
+        <item>Can\'t talk now. Call you later.</item>
+        <item>I\'ll call you right back.</item>
+        <item>I\'m on my way.</item>
+        <item>Can\'t talk now. What\'s up?</item>
+    </string-array>
 </resources>

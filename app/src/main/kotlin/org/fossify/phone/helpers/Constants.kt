@@ -45,6 +45,7 @@ const val MISSED_CALL_ACTION_OPEN = PATH + "MISSED_CALL_OPEN"
 const val EXTRA_MISSED_NUMBER = "missed_number"
 const val EXTRA_SHOW_MISSED_CALLS = "show_missed_calls"
 const val CALL_LOG_FILTER = "call_log_filter"
+const val QUICK_REPLIES = "quick_replies"
 const val CALL_FILTER_ALL = 0
 const val CALL_FILTER_MISSED = 1
 const val CALL_FILTER_INCOMING = 2

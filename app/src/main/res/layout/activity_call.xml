@@ -367,5 +367,15 @@
             android:text="@string/dpad_ringing_silenced"
             android:textSize="@dimen/dpad_call_small_text_size"
             android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/call_decline_message_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:alpha="0.7"
+            android:gravity="center"
+            android:paddingTop="@dimen/small_margin"
+            android:text="@string/port_decline_message_hint"
+            android:textSize="@dimen/dpad_call_small_text_size" />
     </LinearLayout>
 </LinearLayout>

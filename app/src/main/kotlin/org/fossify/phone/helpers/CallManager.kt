@@ -164,6 +164,15 @@ class CallManager {
             }
         }
 
+        /** Declines a ringing call; Telecom has the default messages app send [message] to the caller. */
+        fun rejectWithMessage(message: String) {
+            if (call != null && getState() == Call.STATE_RINGING) {
+                call!!.reject(true, message)
+            } else {
+                reject()
+            }
+        }
+
         fun toggleHold(): Boolean {
             val isOnHold = getState() == Call.STATE_HOLDING
             if (isOnHold) {
