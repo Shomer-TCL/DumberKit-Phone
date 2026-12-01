@@ -160,4 +160,10 @@
     <string name="port_blocked_done">Blocked</string>
     <string name="port_block_failed">Couldn\'t block it</string>
     <string name="port_unblock">Unblock</string>
+    <!-- call history, round 3 -->
+    <string name="port_filter_strip">‹  %s  ›</string>
+    <string name="port_just_now">Just now</string>
+    <string name="port_minutes_ago">%d min ago</string>
+    <string name="port_more_actions">More…</string>
+    <string name="port_open_contact">Open contact</string>
 </resources>

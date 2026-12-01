@@ -241,6 +241,12 @@ class MainActivity : SimpleActivity() {
         // anywhere else than on the first row, Back first jumps there, only then it leaves the app
         val fragment = getCurrentFragment()
         val list = fragment?.getListView()
+
+        // the actions open under a call close first
+        if ((list?.adapter as? RecentCallsAdapter)?.closeShade() == true) {
+            return true
+        }
+
         if (fragment != null && list != null && list.isShown && (list.adapter?.itemCount ?: 0) > 0 &&
             list.focusedAdapterPosition() != fragment.firstItemPosition()
         ) {
@@ -613,7 +619,10 @@ class MainActivity : SimpleActivity() {
 
         if (target < 0) {
             list.scrollToPosition(0)
-            focusTopBar()
+            // the call history has the strip with the kind of calls above its list
+            if (history == null || getRecentsFragment()?.focusFilterStrip() != true) {
+                focusTopBar()
+            }
             return true
         }
 
@@ -810,8 +819,17 @@ class MainActivity : SimpleActivity() {
         val inPager = focused != null && focused.isInside(binding.viewPager)
         val inTopBar = focused != null && (focused in toolbarButtons || focused == binding.mainSearchClose || focused == binding.mainSearchInput)
 
+        val onFilterStrip = fragment is RecentsFragment && fragment.isFilterStripFocused()
+        val shade = list?.adapter as? RecentCallsAdapter
+
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                // the strip above the call history: the previous or next kind of calls
+                if (onFilterStrip) {
+                    (fragment as RecentsFragment).stepCallFilter(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                    return true
+                }
+
                 if (!inPager) {
                     return false
                 }
@@ -834,6 +852,9 @@ class MainActivity : SimpleActivity() {
                 }
 
                 if (inList && list!!.isOneColumn()) {
+                    if (shade?.moveInShade(focused!!, -1) == true) {
+                        return true
+                    }
                     return stepInList(list, -1)
                 }
 
@@ -853,8 +874,17 @@ class MainActivity : SimpleActivity() {
 
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (inTopBar) {
-                    if (!focusCurrentList()) {
+                    // the call history: first the strip with the kind of calls, then the list
+                    val onStrip = (fragment as? RecentsFragment)?.focusFilterStrip() == true
+                    if (!onStrip && !focusCurrentList()) {
                         holdFocusInEmptyTab()
+                    }
+                    return true
+                }
+
+                if (onFilterStrip) {
+                    if (list?.isShown == true) {
+                        focusCurrentList(fragment!!.firstItemPosition())
                     }
                     return true
                 }
@@ -866,6 +896,9 @@ class MainActivity : SimpleActivity() {
                 }
 
                 if (inList && list!!.isOneColumn()) {
+                    if (shade?.moveInShade(focused!!, 1) == true) {
+                        return true
+                    }
                     return stepInList(list, 1)
                 }
                 return false
@@ -923,12 +956,15 @@ class MainActivity : SimpleActivity() {
 
     // ---- menu actions ----
 
-    private val callFilterNames = listOf(
-        R.string.port_calls_all, R.string.port_calls_missed, R.string.port_calls_incoming,
-        R.string.port_calls_outgoing, R.string.port_calls_contacts
-    )
+    companion object {
+        /** The names of the kinds of calls the history can show, in the order of CALL_FILTER_*. */
+        val callFilterNames = listOf(
+            R.string.port_calls_all, R.string.port_calls_missed, R.string.port_calls_incoming,
+            R.string.port_calls_outgoing, R.string.port_calls_contacts
+        )
+    }
 
-    private fun showCallFilterDialog() {
+    fun showCallFilterDialog() {
         val fragment = getRecentsFragment() ?: return
         val items = ArrayList(callFilterNames.mapIndexed { index, name -> RadioItem(index, getString(name)) })
         DpadRadioGroupDialog(this, items, fragment.callFilter, R.string.port_show_calls_title) {

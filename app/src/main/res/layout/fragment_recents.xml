@@ -1,14 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <org.fossify.phone.fragments.RecentsFragment xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/recents_fragment"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
+
+    <!--
+      Which calls show (all, missed, incoming, outgoing, from contacts): ← / → change it when it has the focus, OK
+      opens the list of them. ↑ from the first call reaches it.
+    -->
+    <org.fossify.commons.views.MyTextView
+        android:id="@+id/recents_filter_strip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentTop="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:paddingHorizontal="@dimen/activity_margin"
+        android:paddingVertical="@dimen/small_margin"
+        android:textStyle="bold"
+        android:visibility="gone"
+        tools:text="‹  All  ›"
+        tools:visibility="visible" />
 
     <org.fossify.commons.views.MyTextView
         android:id="@+id/recents_placeholder"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_below="@+id/recents_filter_strip"
         android:layout_centerHorizontal="true"
         android:alpha="0.8"
         android:gravity="center"
@@ -37,6 +57,7 @@
         android:id="@+id/recents_list"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_below="@+id/recents_filter_strip"
         android:clipToPadding="false"
         android:layoutAnimation="@anim/layout_animation"
         android:paddingBottom="@dimen/recyclerview_fab_padding"

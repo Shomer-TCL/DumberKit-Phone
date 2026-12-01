@@ -6,6 +6,7 @@ import android.util.AttributeSet
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beGoneIf
+import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.hasPermission
@@ -25,7 +26,6 @@ import org.fossify.phone.databinding.FragmentRecentsBinding
 import org.fossify.phone.extensions.config
 import org.fossify.phone.extensions.runAfterAnimations
 import org.fossify.phone.extensions.startAddContactIntent
-import org.fossify.phone.extensions.startCallWithConfirmationCheck
 import org.fossify.phone.extensions.startContactDetailsIntent
 import org.fossify.phone.helpers.CALL_FILTER_ALL
 import org.fossify.phone.helpers.CALL_FILTER_CONTACTS
@@ -34,6 +34,7 @@ import org.fossify.phone.helpers.CALL_FILTER_MISSED
 import org.fossify.phone.helpers.CALL_FILTER_OUTGOING
 import org.fossify.phone.helpers.RecentsCache
 import org.fossify.phone.helpers.RecentsHelper
+import org.fossify.phone.helpers.applyDpadFocusHighlight
 import org.fossify.phone.interfaces.RefreshItemsListener
 import org.fossify.phone.models.CallLogItem
 import org.fossify.phone.models.RecentCall
@@ -74,11 +75,43 @@ class RecentsFragment(
                 requestCallLogPermission()
             }
         }
+
+        // the kind of calls shown, on top of the list: ← / → change it, OK lists them all
+        binding.recentsFilterStrip.apply {
+            applyDpadFocusHighlight()
+            setOnClickListener {
+                (activity as? MainActivity)?.showCallFilterDialog()
+            }
+        }
+        updateFilterStrip()
     }
+
+    private fun updateFilterStrip() {
+        binding.recentsFilterStrip.apply {
+            text = context.getString(R.string.port_filter_strip, context.getString(MainActivity.callFilterNames[callFilter]))
+            beVisibleIf(context.hasPermission(PERMISSION_READ_CALL_LOG))
+        }
+    }
+
+    /** ← / → on the strip above the list: the next or previous kind of calls. */
+    fun stepCallFilter(delta: Int) {
+        val count = MainActivity.callFilterNames.size
+        setCallFilter((callFilter + delta + count) % count)
+    }
+
+    /** Puts the focus on the strip above the list, if it is there. */
+    fun focusFilterStrip(): Boolean {
+        val strip = binding.recentsFilterStrip
+        return strip.isVisible() && strip.requestFocus()
+    }
+
+    /** True when the focus is on the strip above the list. */
+    fun isFilterStripFocused(): Boolean = binding.recentsFilterStrip.isFocused
 
     override fun setupColors(textColor: Int, primaryColor: Int, properPrimaryColor: Int) {
         binding.recentsPlaceholder.setTextColor(textColor)
         binding.recentsPlaceholder2.setTextColor(properPrimaryColor)
+        binding.recentsFilterStrip.setTextColor(textColor)
 
         recentsAdapter?.apply {
             updateTextColor(textColor)
@@ -123,6 +156,7 @@ class RecentsFragment(
         }
 
         callFilter = filter
+        updateFilterStrip()
         if (allRecentCalls.isEmpty()) {
             // the calls are still loading, they show up filtered
             return
@@ -137,7 +171,7 @@ class RecentsFragment(
     }
 
     private fun matchesCallFilter(call: RecentCall) = when (callFilter) {
-        CALL_FILTER_MISSED -> call.type == Calls.MISSED_TYPE
+        CALL_FILTER_MISSED -> call.type == Calls.MISSED_TYPE || call.type == Calls.REJECTED_TYPE
         CALL_FILTER_INCOMING -> call.type == Calls.INCOMING_TYPE
         CALL_FILTER_OUTGOING -> call.type == Calls.OUTGOING_TYPE
         CALL_FILTER_CONTACTS -> !call.isUnknownNumber && call.name.isNotEmpty() && call.name != call.phoneNumber
@@ -186,6 +220,7 @@ class RecentsFragment(
             if (it) {
                 binding.recentsPlaceholder.text = context.getString(R.string.no_previous_calls)
                 binding.recentsPlaceholder2.beGone()
+                updateFilterStrip()
                 refreshCallLog()
             }
         }
@@ -228,9 +263,9 @@ class RecentsFragment(
                     itemDelete = { deleted ->
                         allRecentCalls = allRecentCalls.filter { it !in deleted }
                     },
+                    // OK opens the actions under the call (call, message, contact, history...); the green key still calls
                     itemClick = {
-                        val recentCall = it as RecentCall
-                        activity?.startCallWithConfirmationCheck(recentCall.phoneNumber, recentCall.name)
+                        recentsAdapter?.toggleShade(it as RecentCall)
                     },
                     profileIconClick = {
                         val recentCall = it as RecentCall

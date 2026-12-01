@@ -1,6 +1,15 @@
 package org.fossify.phone.adapters
 
 import android.annotation.SuppressLint
+import android.graphics.drawable.GradientDrawable
+import android.telephony.PhoneNumberUtils
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.widget.TextView
+import org.fossify.commons.extensions.beGone
+import org.fossify.commons.extensions.beVisible
+import org.fossify.phone.helpers.CallBackLater
 import android.graphics.drawable.Drawable
 import android.provider.CallLog.Calls
 import android.text.SpannableString
@@ -91,6 +100,15 @@ class RecentCallsAdapter(
     private var phoneNumberUtilInstance: PhoneNumberUtil = PhoneNumberUtil.getInstance()
     private var phoneNumberOfflineGeocoderInstance: PhoneNumberOfflineGeocoder = PhoneNumberOfflineGeocoder.getInstance()
     private val cachedSimColors = HashMap<Pair<Int,Int>, Int>()
+    private val cardRadius = resources.getDimension(R.dimen.normal_margin)
+    private val cardMargin = resources.getDimension(R.dimen.small_margin).toInt()
+
+    /** The call whose actions are open under it (OK), or none. */
+    private var expandedCallId = NO_EXPANDED
+    private var focusShadeOnBind = false
+
+    /** Numbers in the "call back later" list, they get a star. */
+    private var callBackNumbers = listOf<String>()
 
     init {
         initDrawables()
@@ -185,7 +203,7 @@ class RecentCallsAdapter(
         when (holder) {
             is RecentCallDateViewHolder -> holder.bind(callRecord as CallLogItem.Date)
             is RecentCallViewHolder -> {
-                holder.bind(callRecord as RecentCall)
+                holder.bind(callRecord as RecentCall, position)
                 // keypad phones: holding OK shows the call's actions (instead of the touch multi-select mode);
                 // set after bind(), which puts Commons' own listeners on the row
                 if (refreshItemsListener != null) {
@@ -362,6 +380,10 @@ class RecentCallsAdapter(
 
     @SuppressLint("NotifyDataSetChanged")
     fun updateItems(newItems: List<CallLogItem>, highlightText: String = "") {
+        if (refreshItemsListener != null) {
+            callBackNumbers = CallBackLater(activity).getEntries().map { it.number }
+        }
+
         if (textToHighlight != highlightText) {
             textToHighlight = highlightText
             submitList(newItems) {
@@ -493,7 +515,7 @@ class RecentCallsAdapter(
     }
 
     private inner class RecentCallViewHolder(val binding: ItemRecentCallBinding) : ViewHolder(binding.root) {
-        fun bind(call: RecentCall) = bindView(
+        fun bind(call: RecentCall, position: Int) = bindView(
             item = call,
             allowSingleClick = refreshItemsListener != null && !call.isUnknownNumber,
             allowLongClick = refreshItemsListener != null && !call.isUnknownNumber
@@ -510,11 +532,12 @@ class RecentCallsAdapter(
                 val name = matchingContact?.getNameToDisplay() ?: call.name
                 val formatPhoneNumbers = activity.config.formatPhoneNumbers
                 var nameToShow = if (name == call.phoneNumber && formatPhoneNumbers) {
-                    SpannableString(name.formatPhoneNumber())
+                    name.formatPhoneNumber()
                 } else {
-                    SpannableString(name)
+                    name
                 }
-                val shouldShowDuration = call.type != Calls.MISSED_TYPE && call.type != Calls.REJECTED_TYPE && call.duration > 0
+                val isMissed = call.type == Calls.MISSED_TYPE || call.type == Calls.REJECTED_TYPE
+                val shouldShowDuration = !isMissed && call.duration > 0
 
                 if (refreshItemsListener == null) {
                     // show specific number at "Show call details" dialog too
@@ -527,79 +550,60 @@ class RecentCallsAdapter(
                         ?.let { ", $it" }
                         .orEmpty()
 
-                    nameToShow = SpannableString("$name$typePart$numPart")
-                } else if (call.specificType.isNotBlank()) {
-                    nameToShow = SpannableString("$name - ${call.specificType}")
+                    nameToShow = "$name$typePart$numPart"
                 }
 
+                val shownName = SpannableStringBuilder(
+                    if (textToHighlight.isNotEmpty() && nameToShow.contains(textToHighlight, true)) {
+                        nameToShow.highlightTextPart(textToHighlight, properPrimaryColor)
+                    } else {
+                        SpannableString(nameToShow)
+                    }
+                )
+
+                // several calls in a row with the same number: "(4)" in the main color, like the count of a group
                 if (call.groupedCalls != null) {
-                    nameToShow = SpannableString("$nameToShow (${call.groupedCalls.size})")
-                }
-
-                if (textToHighlight.isNotEmpty() && nameToShow.contains(textToHighlight, true)) {
-                    nameToShow = SpannableString(nameToShow.toString().highlightTextPart(textToHighlight, properPrimaryColor))
+                    val start = shownName.length
+                    shownName.append(" (${call.groupedCalls.size})")
+                    shownName.setSpan(ForegroundColorSpan(properPrimaryColor), start, shownName.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
 
                 itemRecentsName.apply {
-                    text = nameToShow
+                    text = shownName
                     setTextColor(textColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, currentFontSize)
                     isSelected = true
                 }
 
+                // in the "call back later" list: a star before the name
+                itemRecentsStar.apply {
+                    val starred = refreshItemsListener != null && !call.isUnknownNumber && isInCallBackList(call.phoneNumber)
+                    beVisibleIf(starred)
+                    if (starred) {
+                        applyColorFilter(properPrimaryColor)
+                    }
+                }
+
+                // second line: number type (a contact) or place (an unknown number) • time • how long; red when missed
                 itemRecentsDateTime.apply {
-                    text = if (refreshItemsListener == null) {
-                        call.startTS.formatDateOrTime(context, hideTimeOnOtherDays = false, showCurrentYear = false, hideTodaysDate = false)
+                    val parts = ArrayList<String>(3)
+                    if (refreshItemsListener != null) {
+                        getDetailLabel(call, matchingContact)?.let { parts.add(it) }
+                        parts.add(getTimeText(call.startTS))
                     } else {
-                        call.startTS.formatTime(activity)
+                        parts.add(call.startTS.formatDateOrTime(context, hideTimeOnOtherDays = false, showCurrentYear = false, hideTodaysDate = false))
                     }
 
-                    setTextColor(if (call.type == Calls.MISSED_TYPE) missedCallColor else secondaryTextColor)
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, currentFontSize * 0.8f)
-                }
+                    if (shouldShowDuration) {
+                        parts.add(context.formatSecondsToShortTimeString(call.duration))
+                    }
 
-                itemRecentsDateTimeDurationSeparator.apply {
-                    text = "•"
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, currentFontSize * 0.8f)
-                    setTextColor(textColor)
-                    beVisibleIf(shouldShowDuration)
-                }
-
-                itemRecentsDuration.apply {
-                    text = context.formatSecondsToShortTimeString(call.duration)
-                    setTextColor(textColor)
-                    beVisibleIf(shouldShowDuration)
+                    text = parts.joinToString(" • ")
+                    setTextColor(if (isMissed) missedCallColor else secondaryTextColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, currentFontSize * 0.8f)
                     if (!showOverflowMenu) {
-                        itemRecentsDuration.setPadding(0, 0, durationPadding, 0)
+                        setPadding(0, 0, durationPadding, 0)
                     }
-                }
-
-                itemRecentsLocation.apply {
-                    val locale = Locale.getDefault()
-                    val defaultCountryCode = locale.country
-                    val phoneNumber = try {
-                        phoneNumberUtilInstance
-                            .parse(call.phoneNumber, defaultCountryCode)
-                    } catch (_: NumberParseException) {
-                        null
-                    }
-
-                    val location = if (phoneNumber != null) {
-                        phoneNumberOfflineGeocoderInstance
-                            .getDescriptionForNumber(phoneNumber, locale, defaultCountryCode)
-                    } else {
-                        null
-                    }
-
-                    text = location
-                    setTextColor(textColor)
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, currentFontSize * 0.8f)
-                    beVisibleIf(
-                        phoneNumber != null
-                                && phoneNumber.countryCodeSource != Phonenumber.PhoneNumber.CountryCodeSource.FROM_DEFAULT_COUNTRY
-                                && (location != locale.displayCountry || matchingContact == null)
-                    )
                 }
 
                 itemRecentsSimImage.beVisibleIf(areMultipleSIMsAvailable && call.simID != -1)
@@ -633,7 +637,7 @@ class RecentCallsAdapter(
 
                 val drawable = when (call.type) {
                     Calls.OUTGOING_TYPE -> outgoingCallIcon
-                    Calls.MISSED_TYPE -> incomingMissedCallIcon
+                    Calls.MISSED_TYPE, Calls.REJECTED_TYPE -> incomingMissedCallIcon
                     else -> incomingCallIcon
                 }
 
@@ -647,6 +651,197 @@ class RecentCallsAdapter(
 
                 overflowMenuIcon.setOnClickListener {
                     showPopupMenu(overflowMenuAnchor, call)
+                }
+
+                if (refreshItemsListener != null) {
+                    applyDayCard(root, position)
+                    bindShade(this, call, matchingContact)
+                    // another row got the focus: the open actions close
+                    root.setOnFocusChangeListener { _, hasFocus ->
+                        if (hasFocus && expandedCallId != NO_EXPANDED && expandedCallId != call.id) {
+                            closeShade(focusRow = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** The calls of one day sit together on one rounded card, like the history on newer phones. */
+    private fun applyDayCard(row: View, position: Int) {
+        val previousIsCall = currentList.getOrNull(position - 1) is RecentCall
+        val nextIsCall = currentList.getOrNull(position + 1) is RecentCall
+        val top = if (previousIsCall) 0f else cardRadius
+        val bottom = if (nextIsCall) 0f else cardRadius
+        row.background = GradientDrawable().apply {
+            cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
+            setColor(textColor.adjustAlpha(CARD_ALPHA))
+        }
+
+        (row.layoutParams as? ViewGroup.MarginLayoutParams)?.apply {
+            leftMargin = cardMargin
+            rightMargin = cardMargin
+            bottomMargin = if (nextIsCall) 0 else cardMargin
+        }
+    }
+
+    /** "Mobile" for a contact's number, the town or country for a number that is not saved. */
+    private fun getDetailLabel(call: RecentCall, contact: Contact?): String? {
+        if (call.isUnknownNumber) {
+            return null
+        }
+
+        if (call.specificType.isNotBlank()) {
+            return call.specificType
+        }
+
+        val locale = Locale.getDefault()
+        val phoneNumber = try {
+            phoneNumberUtilInstance.parse(call.phoneNumber, locale.country)
+        } catch (_: NumberParseException) {
+            null
+        } ?: return null
+
+        val location = phoneNumberOfflineGeocoderInstance.getDescriptionForNumber(phoneNumber, locale, locale.country)
+        return when {
+            location.isNullOrBlank() -> null
+            contact == null -> location
+            // a saved contact: only a number from abroad says where it is
+            phoneNumber.countryCodeSource != Phonenumber.PhoneNumber.CountryCodeSource.FROM_DEFAULT_COUNTRY &&
+                location != locale.displayCountry -> location
+
+            else -> null
+        }
+    }
+
+    /** "Just now" and "12 min ago" for the last hour, the time of day after that. */
+    private fun getTimeText(timestamp: Long): String {
+        val ago = System.currentTimeMillis() - timestamp
+        return when {
+            ago in 0 until MINUTE_MS -> activity.getString(R.string.port_just_now)
+            ago in MINUTE_MS until HOUR_MS -> activity.getString(R.string.port_minutes_ago, (ago / MINUTE_MS).toInt())
+            else -> timestamp.formatTime(activity)
+        }
+    }
+
+    private fun isInCallBackList(number: String): Boolean {
+        return callBackNumbers.any { PhoneNumberUtils.compare(it, number) }
+    }
+
+    // ---- the actions under a call, opened with OK ----
+
+    /** OK on a call: its actions open under it (or close again); the first one gets the focus. */
+    fun toggleShade(call: RecentCall) {
+        if (expandedCallId == call.id) {
+            closeShade(focusRow = true)
+            return
+        }
+
+        val previous = currentList.indexOfFirst { it is RecentCall && it.id == expandedCallId }
+        expandedCallId = call.id
+        focusShadeOnBind = true
+        if (previous >= 0) {
+            notifyItemChanged(previous)
+        }
+
+        val position = currentList.indexOfFirst { it is RecentCall && it.id == call.id }
+        if (position >= 0) {
+            notifyItemChanged(position)
+        }
+    }
+
+    /** Back with the actions open: they close and the call keeps the focus. Returns false if none were open. */
+    fun closeShade(focusRow: Boolean = true): Boolean {
+        if (expandedCallId == NO_EXPANDED) {
+            return false
+        }
+
+        val position = currentList.indexOfFirst { it is RecentCall && it.id == expandedCallId }
+        expandedCallId = NO_EXPANDED
+        focusShadeOnBind = false
+        if (position >= 0) {
+            val row = recyclerView.findViewHolderForAdapterPosition(position)?.itemView
+            if (focusRow && row != null && row.hasFocus()) {
+                // the action that had the focus goes away: the row itself takes it first
+                row.requestFocus()
+            }
+            notifyItemChanged(position)
+        }
+        return true
+    }
+
+    /**
+     * ↑ / ↓ on a call with its actions open: from the call down into the actions, through them, and from the first
+     * one back up to the call. Returns false when the arrow leaves the call, the list moves on to the next one then.
+     */
+    fun moveInShade(focused: View, direction: Int): Boolean {
+        val row = recyclerView.findContainingItemView(focused) ?: return false
+        val shade = row.findViewById<ViewGroup>(R.id.item_recents_actions) ?: return false
+        if (shade.visibility != View.VISIBLE || shade.childCount == 0) {
+            return false
+        }
+
+        val index = if (focused == row) -1 else shade.indexOfChild(focused)
+        if (focused != row && index < 0) {
+            return false
+        }
+
+        val target = index + direction
+        return when {
+            target in 0 until shade.childCount -> shade.getChildAt(target).requestFocus()
+            target == -1 -> row.requestFocus()
+            else -> false
+        }
+    }
+
+    private fun bindShade(binding: ItemRecentCallBinding, call: RecentCall, contact: Contact?) {
+        val shade = binding.itemRecentsActions
+        if (shade.childCount > 0) {
+            shade.removeAllViews()
+        }
+
+        if (call.id != expandedCallId) {
+            shade.beGone()
+            return
+        }
+
+        val shownName = contact?.getNameToDisplay() ?: call.name
+        val simpleActivity = activity as SimpleActivity
+        val actions = ArrayList<Pair<Int, () -> Unit>>()
+        if (!call.isUnknownNumber) {
+            actions.add(R.string.call to { simpleActivity.startCallWithConfirmationCheck(call.phoneNumber, call.name) })
+            actions.add(R.string.port_message to { activity.launchSendSMSIntent(call.phoneNumber) })
+            if (contact != null) {
+                actions.add(R.string.port_open_contact to { activity.startContactDetailsIntent(contact) })
+            } else {
+                actions.add(R.string.add_number_to_contact to { activity.startAddContactIntent(call.phoneNumber) })
+            }
+            actions.add(R.string.port_number_history to { NumberHistoryDialog(simpleActivity, call.phoneNumber, shownName) })
+            actions.add(R.string.port_call_back_later to { AddCallBackLaterDialog(simpleActivity, call.phoneNumber, shownName) })
+        }
+        actions.add(R.string.port_more_actions to { showPopupMenu(binding.overflowMenuAnchor, call) })
+
+        val padding = resources.getDimension(R.dimen.normal_margin).toInt()
+        actions.forEach { (title, action) ->
+            val view = TextView(activity).apply {
+                text = activity.getString(title)
+                setTextColor(textColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.9f)
+                setPadding(padding, padding / 2, padding, padding / 2)
+                isFocusable = true
+                isClickable = true
+                applyDpadFocusHighlight()
+                setOnClickListener { action() }
+            }
+            shade.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        shade.beVisible()
+
+        if (focusShadeOnBind) {
+            focusShadeOnBind = false
+            shade.post {
+                if (expandedCallId == call.id) {
+                    shade.getChildAt(0)?.requestFocus()
                 }
             }
         }
@@ -683,6 +878,10 @@ class RecentCallsAdapter(
     companion object {
         private const val VIEW_TYPE_DATE = 0
         private const val VIEW_TYPE_CALL = 1
+        private const val NO_EXPANDED = Int.MIN_VALUE
+        private const val CARD_ALPHA = 0.07f
+        private const val MINUTE_MS = 60_000L
+        private const val HOUR_MS = 3_600_000L
     }
 }
 
