@@ -3,14 +3,26 @@ package org.fossify.phone.activities
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Bundle
 import android.provider.Settings
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.helpers.isQPlus
 import org.fossify.phone.R
 import org.fossify.phone.extensions.openSettingsSafely
+import org.fossify.phone.helpers.SoftKeys
 
 open class SimpleActivity : BaseSimpleActivity() {
+    /** False for a screen whose left softkey is not Menu (the call screen); it then handles SOFT_LEFT itself. */
+    protected open val leftSoftkeyIsMenu = true
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (leftSoftkeyIsMenu) {
+            SoftKeys.leftKeyOpensMenu(this)
+        }
+    }
+
     override fun getAppIconIDs() = arrayListOf(
         R.mipmap.ic_launcher_red,
         R.mipmap.ic_launcher_pink,

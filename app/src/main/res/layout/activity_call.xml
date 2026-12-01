@@ -416,4 +416,9 @@
             android:text="@string/port_decline_message_hint"
             android:textSize="@dimen/dpad_call_small_text_size" />
     </LinearLayout>
+
+    <!-- ringing: Answer / Decline; during the call: Timer (the Menu) / Speaker or Earpiece -->
+    <include
+        android:id="@+id/call_softkeys"
+        layout="@layout/port_softkey_bar" />
 </LinearLayout>

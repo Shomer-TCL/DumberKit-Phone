@@ -139,6 +139,16 @@
     <string name="port_delete_failed">Couldn\'t delete it</string>
     <string name="port_call_recording">Recording</string>
     <string name="port_rec_timer">● REC %s</string>
+    <!-- labels over the two keys under the screen -->
+    <string name="port_softkey_menu">Menu</string>
+    <string name="port_softkey_dial">Dial</string>
+    <string name="port_softkey_call">Call</string>
+    <string name="port_softkey_answer">Answer</string>
+    <string name="port_softkey_decline">Decline</string>
+    <string name="port_softkey_timer">Timer</string>
+    <string name="port_softkey_speaker">Speaker</string>
+    <string name="port_softkey_earpiece">Earpiece</string>
+    <dimen name="port_softkey_bar_height">28dp</dimen>
     <string name="port_delete_recording_confirm">Delete this recording? Its copy in Music/phone-recordings goes too.</string>
     <string name="port_back_to_list">Back to the list</string>
     <string name="port_no_number">No number to call</string>

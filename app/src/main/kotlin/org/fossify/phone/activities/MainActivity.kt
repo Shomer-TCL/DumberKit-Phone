@@ -72,6 +72,7 @@ import org.fossify.phone.fragments.RecentsFragment
 import org.fossify.phone.helpers.CALL_FILTER_ALL
 import org.fossify.phone.helpers.CALL_FILTER_MISSED
 import org.fossify.phone.helpers.CallManager
+import org.fossify.phone.helpers.SoftKeys
 import org.fossify.phone.helpers.EXTRA_SHOW_MISSED_CALLS
 import org.fossify.phone.helpers.FlipWatcher
 import org.fossify.phone.helpers.RecentsHelper
@@ -117,8 +118,10 @@ class MainActivity : SimpleActivity() {
         // a margin, not padding: the tabs have a fixed height, padding squeezed them under the navigation bar
         setupEdgeToEdge(
             padTopSystem = listOf(binding.mainTopBar),
-            moveBottomSystem = listOf(binding.mainTabsHolder),
+            moveBottomSystem = listOf(binding.mainSoftkeys.root),
         )
+        SoftKeys.setLabels(binding.mainSoftkeys.root, R.string.port_softkey_menu, R.string.port_softkey_dial)
+        SoftKeys.hideUnderKeyboard(binding.mainSoftkeys.root)
 
         EventBus.getDefault().register(this)
 
@@ -785,6 +788,18 @@ class MainActivity : SimpleActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                 showMoreMenu()
+            }
+            return true
+        }
+
+        // the right softkey: the dialer, or back to the call during one (the left one arrives above as MENU)
+        if (SoftKeys.isRight(event.keyCode)) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                if (CallManager.hasActiveCall()) {
+                    startActivity(CallActivity.getStartIntent(this))
+                } else {
+                    launchDialpad()
+                }
             }
             return true
         }

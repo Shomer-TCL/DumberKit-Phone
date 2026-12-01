@@ -46,6 +46,9 @@ import org.fossify.phone.receivers.ScreenOffAdminReceiver
  * and adding a call (↑ / ↓ and OK), the digits send tones, the red key hangs up.
  */
 class CallActivity : SimpleActivity() {
+    // the softkeys here are Answer / Decline, then Timer / Speaker: handled below, not turned into MENU
+    override val leftSoftkeyIsMenu = false
+
     companion object {
         private const val SCREEN_BRIGHT = 0
         private const val SCREEN_DIMMED = 1
@@ -480,9 +483,18 @@ class CallActivity : SimpleActivity() {
             // nothing to call during a call
             KeyEvent.KEYCODE_CALL -> return true
 
-            KeyEvent.KEYCODE_MENU -> {
-                if (event.action == KeyEvent.ACTION_UP && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
+            // the left softkey is the Menu here too (the sleep timer)
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SOFT_LEFT -> {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
                     showSleepTimerDialog()
+                }
+                return true
+            }
+
+            // the right softkey: speaker on or off (the choice of routes with Bluetooth connected)
+            KeyEvent.KEYCODE_SOFT_RIGHT -> {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
+                    changeCallAudioRoute()
                 }
                 return true
             }
@@ -495,6 +507,21 @@ class CallActivity : SimpleActivity() {
         val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
         when (event.keyCode) {
+            // the softkeys, as their labels say: left answers, right declines
+            KeyEvent.KEYCODE_SOFT_LEFT -> {
+                if (down) {
+                    acceptCall()
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_SOFT_RIGHT -> {
+                if (down) {
+                    endCall()
+                }
+                return true
+            }
+
             // the red key always declines, in every mode
             KeyEvent.KEYCODE_ENDCALL -> {
                 if (down) {
@@ -667,6 +694,7 @@ class CallActivity : SimpleActivity() {
             } else {
                 enableProximitySensor()
             }
+            updateSoftkeyLabels()
         }
     }
 
@@ -869,6 +897,19 @@ class CallActivity : SimpleActivity() {
         ongoingCallHolder.beGone()
         callSilencedLabel.beVisibleIf(isRingingSilenced)
         showOnOuterScreen()
+        updateSoftkeyLabels()
+    }
+
+    /** What the two keys under the screen do right now. */
+    private fun updateSoftkeyLabels() {
+        val bar = binding.callSoftkeys.root
+        when {
+            isCallEnded -> SoftKeys.setLabels(bar, 0, 0)
+            isRinging -> SoftKeys.setLabels(bar, R.string.port_softkey_answer, R.string.port_softkey_decline)
+            else -> SoftKeys.setLabels(
+                bar, R.string.port_softkey_timer, if (isSpeakerOn) R.string.port_softkey_earpiece else R.string.port_softkey_speaker
+            )
+        }
     }
 
     /** The caller on the outside screen of a flip, while it rings (when the phone has one Android can draw on). */
@@ -893,6 +934,7 @@ class CallActivity : SimpleActivity() {
         callIncomingLabel.beGone()
         ongoingCallHolder.beVisible()
         updateSleepTimerLabel()
+        updateSoftkeyLabels()
     }
 
     private fun showSleepTimerDialog() {
@@ -953,6 +995,7 @@ class CallActivity : SimpleActivity() {
         }
 
         isCallEnded = true
+        updateSoftkeyLabels()
         dimHandler.removeCallbacksAndMessages(null)
         runOnUiThread {
             setScreenDimLevel(SCREEN_BRIGHT)

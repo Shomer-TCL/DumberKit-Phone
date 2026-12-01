@@ -129,4 +129,9 @@
             app:tabRippleColor="@null" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <!-- left softkey: Menu, right softkey: the dialer (back to the call during one) -->
+    <include
+        android:id="@+id/main_softkeys"
+        layout="@layout/port_softkey_bar" />
 </LinearLayout>
