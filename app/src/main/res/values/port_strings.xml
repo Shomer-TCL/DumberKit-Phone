@@ -149,7 +149,7 @@
     <string name="port_softkey_speaker">Speaker</string>
     <string name="port_softkey_earpiece">Earpiece</string>
     <dimen name="port_softkey_bar_height">28dp</dimen>
-    <string name="port_delete_recording_confirm">Delete this recording? Its copy in Music/phone-recordings goes too.</string>
+    <string name="port_delete_recording_confirm">Delete this recording from Music/phone-recordings?</string>
     <string name="port_back_to_list">Back to the list</string>
     <string name="port_no_number">No number to call</string>
 
@@ -198,4 +198,5 @@
     <string name="port_ringer_normal">Ringer on</string>
     <string name="port_ringer_silent">Silent</string>
     <string name="port_vibrate_needs_dnd">Allow Do Not Disturb access for Phone, then hold # again</string>
+    <string name="port_recording_missing">This recording is no longer in Music/phone-recordings</string>
 </resources>

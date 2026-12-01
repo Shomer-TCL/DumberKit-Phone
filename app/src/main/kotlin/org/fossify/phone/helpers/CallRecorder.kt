@@ -1,14 +1,18 @@
 package org.fossify.phone.helpers
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import org.fossify.commons.extensions.toast
 import org.fossify.phone.R
 import org.fossify.phone.extensions.config
@@ -20,8 +24,19 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Records a call to an .m4a file in the app's own folder (Android/data/<app>/files/recordings); when it is saved, a
- * copy also goes to Music/phone-recordings, where file managers and music players find it.
+ * A saved call recording. On Android 10 and up it lives only in Music/phone-recordings (no copy in the app): [uri] is
+ * its MediaStore entry. On Android 8 and 9 it is a file in the app's own folder. The call history finds it by its
+ * name, "20261130_142501_+15551234567.m4a": the number and the start time of the call.
+ */
+class Recording(val uri: Uri, val name: String, val file: File? = null) {
+    override fun equals(other: Any?) = other is Recording && other.uri == uri
+    override fun hashCode() = uri.hashCode()
+}
+
+/**
+ * Records a call to an .m4a file straight into Music/phone-recordings, where file managers and music players find it;
+ * nothing is kept inside the app (Android 8 and 9, which have no shared Music entries for apps, keep it in
+ * Android/data/<app>/files/recordings).
  * Android lets only system apps hear both sides of a call (VOICE_CALL), so it tries, in order:
  * VOICE_CALL (both sides, system app only), VOICE_COMMUNICATION, then MIC (usually your side; the other side
  * only if it's loud enough, e.g. on speaker). A source that stays silent for the first seconds is dropped for the
@@ -38,6 +53,8 @@ object CallRecorder {
     private val handler = Handler(Looper.getMainLooper())
     private var recorder: MediaRecorder? = null
     private var file: File? = null
+    private var entry: Uri? = null
+    private var entryFd: ParcelFileDescriptor? = null
     private var number = ""
     var isRecording = false
         private set
@@ -47,45 +64,85 @@ object CallRecorder {
         private set
     var onChange: ((Boolean) -> Unit)? = null
 
-    fun folder(context: Context): File {
+    /** Android 8 and 9 only: the app's own folder. */
+    private fun folder(context: Context): File {
         val dir = context.getExternalFilesDir("recordings") ?: File(context.filesDir, "recordings")
         dir.mkdirs()
         return dir
     }
 
-    fun recordings(context: Context): List<File> {
-        return folder(context).listFiles { f -> f.isFile && f.name.endsWith(".m4a") }
-            ?.sortedByDescending { it.lastModified() } ?: emptyList()
-    }
-
-    /** Where the copies go, as the phone's file manager shows it. */
+    /** Where the recordings go, as the phone's file manager shows it. */
     val MUSIC_FOLDER = Environment.DIRECTORY_MUSIC + "/phone-recordings"
 
-    /** The start of a recording, from its name "20261130_142501_+15551234567.m4a"; else when it was last written. */
-    fun startOf(file: File): Long {
-        val stamp = file.name.take(15)
-        return try {
-            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse(stamp)?.time ?: file.lastModified()
+    /**
+     * Every recording that is there right now, newest first. A file deleted or moved out of Music/phone-recordings
+     * (in a file manager, say) is simply no longer listed. Recordings this app made before it was reinstalled are not
+     * listed either: Android shows an app only its own entries.
+     */
+    fun recordings(context: Context): List<Recording> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return folder(context).listFiles { f -> f.isFile && f.name.endsWith(".m4a") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.map { Recording(Uri.fromFile(it), it.name, it) } ?: emptyList()
+        }
+        moveOldOnes(context)
+        val found = ArrayList<Recording>()
+        try {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND " + MediaStore.MediaColumns.IS_PENDING + " = 0",
+                arrayOf("$MUSIC_FOLDER%"),
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(1) ?: continue
+                    if (!name.endsWith(".m4a")) continue
+                    found.add(Recording(ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cursor.getLong(0)), name))
+                }
+            }
         } catch (e: Exception) {
-            file.lastModified()
+        }
+        return found.sortedByDescending { startOf(it) }
+    }
+
+    /** The recording is still there (not deleted or moved since it was listed). */
+    fun exists(context: Context, recording: Recording): Boolean {
+        recording.file?.let { return it.exists() }
+        return try {
+            context.contentResolver.query(recording.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                ?.use { it.moveToFirst() } == true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** The start of a recording, from its name "20261130_142501_+15551234567.m4a". */
+    fun startOf(recording: Recording): Long {
+        val stamp = recording.name.take(15)
+        return try {
+            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse(stamp)?.time ?: recording.file?.lastModified() ?: 0L
+        } catch (e: Exception) {
+            recording.file?.lastModified() ?: 0L
         }
     }
 
     /** The number in a recording's name, or "" when it was not known. */
-    fun numberOf(file: File): String = file.nameWithoutExtension.split('_').getOrNull(2)?.takeIf { it != "unknown" } ?: ""
+    fun numberOf(recording: Recording): String =
+        recording.name.substringBeforeLast('.').split('_').getOrNull(2)?.takeIf { it != "unknown" } ?: ""
 
     /**
      * The recordings made during these calls: same number (the last 7 digits) and started between 5 seconds
      * before the call and a minute after it ended.
      */
-    fun forCalls(context: Context, calls: List<RecentCall>): List<File> {
+    fun forCalls(context: Context, calls: List<RecentCall>): List<Recording> {
         val all = recordings(context)
         if (all.isEmpty()) {
             return emptyList()
         }
-        return all.filter { file ->
-            val tail = numberOf(file).filter { it.isDigit() }.takeLast(7)
-            val start = startOf(file)
+        return all.filter { recording ->
+            val tail = numberOf(recording).filter { it.isDigit() }.takeLast(7)
+            val start = startOf(recording)
             tail.isNotEmpty() && calls.any { call ->
                 call.phoneNumber.filter { it.isDigit() }.takeLast(7) == tail &&
                     start >= call.startTS - 5_000L &&
@@ -94,54 +151,77 @@ object CallRecorder {
         }
     }
 
-    /** Deletes a recording and its copy in Music/phone-recordings. */
-    fun delete(context: Context, file: File): Boolean {
-        deleteMusicCopy(context, file.name)
-        return !file.exists() || file.delete()
+    /** Deletes the recording itself (the file in Music/phone-recordings). Already gone counts as deleted. */
+    fun delete(context: Context, recording: Recording): Boolean {
+        recording.file?.let { return !it.exists() || it.delete() }
+        return try {
+            context.contentResolver.delete(recording.uri, null, null)
+            !exists(context, recording)
+        } catch (e: Exception) {
+            // Android lets an app delete only the entries it made itself
+            !exists(context, recording)
+        }
     }
 
-    private fun copyToMusic(context: Context, file: File) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !file.exists()) {
+    /**
+     * Recordings from earlier versions sat in the app's folder with a copy in Music/phone-recordings: the copy stays
+     * as the one recording, the one in the app goes (copied over first when there was no copy).
+     */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun moveOldOnes(context: Context) {
+        val old = context.getExternalFilesDir("recordings")?.listFiles { f -> f.isFile && f.name.endsWith(".m4a") }
+        if (old.isNullOrEmpty()) {
             return
         }
-        val appContext = context.applicationContext
-        Thread {
-            val resolver = appContext.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-                put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, MUSIC_FOLDER)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = try {
-                resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+        val resolver = context.contentResolver
+        for (file in old) {
+            val hasCopy = try {
+                resolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    MediaStore.MediaColumns.DISPLAY_NAME + " = ? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                    arrayOf(file.name, "$MUSIC_FOLDER%"),
+                    null
+                )?.use { it.moveToFirst() } == true
             } catch (e: Exception) {
-                null
-            } ?: return@Thread
+                false
+            }
+            if (hasCopy || copyToMusic(context, file)) {
+                file.delete()
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun copyToMusic(context: Context, file: File): Boolean {
+        val resolver = context.contentResolver
+        val uri = newEntry(context, file.name) ?: return false
+        return try {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
             try {
-                resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            } catch (e: Exception) {
-                try {
-                    resolver.delete(uri, null, null)
-                } catch (ignored: Exception) {
-                }
+                resolver.delete(uri, null, null)
+            } catch (ignored: Exception) {
             }
-        }.start()
+            false
+        }
     }
 
-    private fun deleteMusicCopy(context: Context, name: String) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return
+    /** A new, still hidden (pending) entry in Music/phone-recordings. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun newEntry(context: Context, name: String): Uri? {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, MUSIC_FOLDER)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        try {
-            // Android only lets an app delete the copies it made itself; one from before a reinstall stays
-            context.contentResolver.delete(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                MediaStore.MediaColumns.DISPLAY_NAME + " = ? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
-                arrayOf(name, "$MUSIC_FOLDER%")
-            )
-        } catch (ignored: Exception) {
+        return try {
+            context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -223,7 +303,7 @@ object CallRecorder {
             return
         }
         // nothing heard: this source is blocked on this phone, try the next one in the same file name
-        release(deleteFile = true)
+        release(context, deleteFile = true)
         if (!tryFrom(context, rest)) {
             isRecording = false
             startedAt = 0L
@@ -234,7 +314,10 @@ object CallRecorder {
     private fun begin(context: Context, source: Int): Boolean {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val safeNumber = number.filter { it.isDigit() || it == '+' }.ifEmpty { "unknown" }
-        val target = File(folder(context), "${stamp}_$safeNumber.m4a")
+        val name = "${stamp}_$safeNumber.m4a"
+        var target: File? = null
+        var uri: Uri? = null
+        var fd: ParcelFileDescriptor? = null
         @Suppress("DEPRECATION")
         val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
         return try {
@@ -243,18 +326,37 @@ object CallRecorder {
             rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             rec.setAudioEncodingBitRate(64000)
             rec.setAudioSamplingRate(16000)
-            rec.setOutputFile(target.absolutePath)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                uri = newEntry(context, name) ?: throw IllegalStateException("no Music entry")
+                fd = context.contentResolver.openFileDescriptor(uri, "rw") ?: throw IllegalStateException("not writable")
+                rec.setOutputFile(fd.fileDescriptor)
+            } else {
+                target = File(folder(context), name)
+                rec.setOutputFile(target.absolutePath)
+            }
             rec.prepare()
             rec.start()
             recorder = rec
             file = target
+            entry = uri
+            entryFd = fd
             true
         } catch (e: Exception) {
             try {
                 rec.release()
             } catch (ignored: Exception) {
             }
-            target.delete()
+            try {
+                fd?.close()
+            } catch (ignored: Exception) {
+            }
+            target?.delete()
+            uri?.let {
+                try {
+                    context.contentResolver.delete(it, null, null)
+                } catch (ignored: Exception) {
+                }
+            }
             false
         }
     }
@@ -263,20 +365,17 @@ object CallRecorder {
     internal fun stopNow(context: Context) {
         handler.removeCallbacksAndMessages(null)
         val wasRecording = isRecording
-        val saved = file
-        release(deleteFile = false)
+        release(context, deleteFile = false)
         isRecording = false
         startedAt = 0L
         if (wasRecording) {
             onChange?.invoke(false)
-            if (saved != null && saved.exists()) {
-                copyToMusic(context, saved)
-            }
             context.toast(R.string.port_recording_saved)
         }
     }
 
-    private fun release(deleteFile: Boolean) {
+    /** Ends the recorder; the recording is kept (and shown in Music) unless [deleteFile] or it failed. */
+    private fun release(context: Context, deleteFile: Boolean) {
         val rec = recorder
         recorder = null
         var ok = false
@@ -289,7 +388,24 @@ object CallRecorder {
             rec?.release()
         } catch (ignored: Exception) {
         }
-        if (deleteFile || !ok) {
+        try {
+            entryFd?.close()
+        } catch (ignored: Exception) {
+        }
+        entryFd = null
+        val keep = ok && !deleteFile
+        entry?.let { uri ->
+            try {
+                if (keep) {
+                    context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                } else {
+                    context.contentResolver.delete(uri, null, null)
+                }
+            } catch (ignored: Exception) {
+            }
+        }
+        entry = null
+        if (!keep) {
             file?.delete()
         }
         file = null

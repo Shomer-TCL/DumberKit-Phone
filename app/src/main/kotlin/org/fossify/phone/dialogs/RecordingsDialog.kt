@@ -1,14 +1,13 @@
 package org.fossify.phone.dialogs
 
 import android.app.Activity
-import android.net.Uri
 import android.text.format.DateUtils
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.models.RadioItem
 import org.fossify.phone.R
 import org.fossify.phone.helpers.CallRecorder
 import org.fossify.phone.helpers.ClipPlayer
-import java.io.File
+import org.fossify.phone.helpers.Recording
 
 /**
  * The call recordings, newest first, with keys only: pick one to play or stop it, or delete it (asked first, with
@@ -18,7 +17,7 @@ import java.io.File
 class RecordingsDialog(
     val activity: Activity,
     val focusId: Int = -1,
-    val only: List<File>? = null,
+    val only: List<Recording>? = null,
     val onDone: () -> Unit = {}
 ) {
     companion object {
@@ -34,7 +33,8 @@ class RecordingsDialog(
     }
 
     private fun show() {
-        val files = only?.filter { it.exists() } ?: CallRecorder.recordings(activity)
+        // a recording deleted or moved away in a file manager is just left out
+        val files = only?.filter { CallRecorder.exists(activity, it) } ?: CallRecorder.recordings(activity)
         if (files.isEmpty()) {
             activity.toast(R.string.port_recordings_none)
             close()
@@ -54,19 +54,19 @@ class RecordingsDialog(
     }
 
     /** "20261130_142501_+15551234567.m4a" shows as "+15551234567 · Nov 30, 2:25 PM". */
-    private fun label(file: File): String {
+    private fun label(file: Recording): String {
         val number = CallRecorder.numberOf(file).ifEmpty { activity.getString(R.string.unknown_caller) }
         val time = DateUtils.formatDateTime(
             activity, CallRecorder.startOf(file), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH
         )
-        val playing = if (ClipPlayer.isPlaying(Uri.fromFile(file))) " ▶" else ""
+        val playing = if (ClipPlayer.isPlaying(file.uri)) " ▶" else ""
         return "$number · $time$playing"
     }
 
-    private fun showActions(file: File, index: Int) {
-        val uri = Uri.fromFile(file)
+    private fun showActions(file: Recording, index: Int) {
+        val uri = file.uri
         val playing = ClipPlayer.isPlaying(uri)
-        val single = only != null && only.count { it.exists() } == 1
+        val single = only != null && only.count { CallRecorder.exists(activity, it) } == 1
         val items = arrayListOf(
             RadioItem(PLAY, activity.getString(if (playing) R.string.port_stop else R.string.port_play)),
             RadioItem(DELETE, activity.getString(org.fossify.commons.R.string.delete)),
@@ -78,12 +78,18 @@ class RecordingsDialog(
         DpadRadioGroupDialog(activity, items, PLAY, R.string.port_recordings, cancelCallback = { reopenList() }) { picked ->
             when (picked as Int) {
                 PLAY -> {
-                    if (playing) {
-                        ClipPlayer.stop()
-                    } else if (!ClipPlayer.play(activity, uri)) {
-                        activity.toast(R.string.port_play_failed)
+                    if (!playing && !CallRecorder.exists(activity, file)) {
+                        // deleted or moved away since the list was shown
+                        activity.toast(R.string.port_recording_missing)
+                        RecordingsDialog(activity, -1, only, onDone)
+                    } else {
+                        if (playing) {
+                            ClipPlayer.stop()
+                        } else if (!ClipPlayer.play(activity, uri)) {
+                            activity.toast(R.string.port_play_failed)
+                        }
+                        showActions(file, index)
                     }
-                    showActions(file, index)
                 }
 
                 DELETE -> confirmDelete(file, index)
@@ -94,7 +100,7 @@ class RecordingsDialog(
     }
 
     /** Asks before deleting; Cancel is picked, so a stray OK keeps the recording. */
-    private fun confirmDelete(file: File, index: Int) {
+    private fun confirmDelete(file: Recording, index: Int) {
         val items = arrayListOf(
             RadioItem(CONFIRM_DELETE, activity.getString(org.fossify.commons.R.string.delete)),
             RadioItem(CANCEL_DELETE, activity.getString(org.fossify.commons.R.string.cancel))
@@ -103,7 +109,7 @@ class RecordingsDialog(
             showActions(file, index)
         }) { picked ->
             if (picked as Int == CONFIRM_DELETE) {
-                if (ClipPlayer.isPlaying(Uri.fromFile(file))) {
+                if (ClipPlayer.isPlaying(file.uri)) {
                     ClipPlayer.stop()
                 }
                 if (!CallRecorder.delete(activity, file)) {
