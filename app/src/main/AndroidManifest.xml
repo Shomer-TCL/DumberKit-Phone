@@ -71,7 +71,7 @@
 
         <activity
             android:name=".activities.MainActivity"
-            android:configChanges="orientation|screenSize"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation"
             android:exported="true">
 
             <intent-filter>
@@ -83,6 +83,7 @@
 
         <activity
             android:name=".activities.DpadAboutActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:parentActivityName=".activities.MainActivity" />
 
@@ -105,14 +106,14 @@
 
         <activity
             android:name="org.fossify.commons.activities.CustomizationActivity"
-            android:configChanges="orientation"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="@string/customize_colors"
             android:parentActivityName=".activities.SettingsActivity" />
 
         <activity
             android:name="org.fossify.commons.activities.ManageBlockedNumbersActivity"
-            android:configChanges="orientation"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="@string/blocked_numbers"
             android:parentActivityName=".activities.SettingsActivity"
@@ -120,21 +121,21 @@
 
         <activity
             android:name=".activities.ManageSpeedDialActivity"
-            android:configChanges="orientation"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="@string/speed_dial"
             android:parentActivityName=".activities.SettingsActivity" />
 
         <activity
             android:name=".activities.ConferenceActivity"
-            android:configChanges="orientation"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="@string/conference"
             android:parentActivityName="org.fossify.phone.activities.CallActivity" />
 
         <activity
             android:name=".activities.SettingsActivity"
-            android:configChanges="orientation"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:label="@string/settings"
             android:parentActivityName=".activities.MainActivity">
@@ -157,6 +158,7 @@
 
         <activity
             android:name=".activities.DialpadActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:label="@string/dialpad"
             android:parentActivityName=".activities.MainActivity"
@@ -194,7 +196,7 @@
 
         <activity
             android:name=".activities.DialerActivity"
-            android:configChanges="orientation"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:label="@string/dialer"
             android:theme="@style/Theme.Transparent">
