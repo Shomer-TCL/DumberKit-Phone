@@ -890,7 +890,8 @@ class MainActivity : SimpleActivity() {
                     }
                 }
 
-                return switchTab(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                // no tabs any more: the contacts list is reached from the menu
+                return true
             }
 
             KeyEvent.KEYCODE_DPAD_UP -> {
@@ -1174,7 +1175,8 @@ class MainActivity : SimpleActivity() {
             }
         )
 
-        binding.mainTabsHolder.beGoneIf(binding.mainTabsHolder.tabCount == 1)
+        // only the call history is a tab, so the tab bar never shows
+        binding.mainTabsHolder.beGone()
         storedShowTabs = config.showTabs
         storedStartNameWithSurname = config.startNameWithSurname
         storedFontSize = config.fontSize

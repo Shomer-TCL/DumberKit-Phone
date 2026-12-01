@@ -379,12 +379,15 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun setupManageShownTabs() {
+        // DumberKit: no tabs to choose, only the call history
+        binding.settingsManageTabsHolder.beGone()
         binding.settingsManageTabsHolder.setOnClickListener {
             ManageVisibleTabsDialog(this)
         }
     }
 
     private fun setupDefaultTab() {
+        binding.settingsDefaultTabHolder.beGone()
         binding.settingsDefaultTab.text = getDefaultTabText()
         binding.settingsDefaultTabHolder.setOnClickListener {
             val items = arrayListOf(
