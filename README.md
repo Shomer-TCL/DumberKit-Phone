@@ -125,7 +125,6 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
 - Not checked on a phone: when you split someone off a conference, their row may come back for a moment.
 - Round 6 not seen on a phone yet: the light look (also on the settings and dialog screens) and the new D-pad keys during a call.
 - Call history: card corners can stay out of date after deleting a call, until the list redraws.
-- Call history: OK on a private (unknown) number does nothing.
 - Item 8 of the feature list: not decided yet, not started.
 
 ## Install
