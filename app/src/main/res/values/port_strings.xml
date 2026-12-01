@@ -72,4 +72,12 @@
         <item quantity="one">%d hour</item>
         <item quantity="other">%d hours</item>
     </plurals>
+    <string name="port_call_stats">Call statistics</string>
+    <string name="port_last_days">Last %d days</string>
+    <string name="port_all_calls">All calls in the log</string>
+    <string name="port_stats_total">All: %1$d calls, %2$s talking</string>
+    <string name="port_stats_incoming">Incoming: %1$d, %2$s</string>
+    <string name="port_stats_outgoing">Outgoing: %1$d, %2$s</string>
+    <string name="port_stats_missed">Missed: %d</string>
+    <string name="port_stats_most_talked">Talked with most:</string>
 </resources>
