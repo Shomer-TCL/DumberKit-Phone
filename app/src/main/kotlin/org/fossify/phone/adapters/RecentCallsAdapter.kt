@@ -53,6 +53,7 @@ import org.fossify.phone.activities.MainActivity
 import org.fossify.phone.activities.SimpleActivity
 import org.fossify.phone.databinding.ItemRecentCallBinding
 import org.fossify.phone.databinding.ItemRecentsDateBinding
+import org.fossify.phone.dialogs.NumberHistoryDialog
 import org.fossify.phone.dialogs.ShowGroupedCallsDialog
 import org.fossify.phone.extensions.areMultipleSIMsAvailable
 import org.fossify.phone.extensions.callContactWithSimWithConfirmationCheck
@@ -341,6 +342,19 @@ class RecentCallsAdapter(
         }
     }
 
+    private fun askConfirmRemoveNumber(call: RecentCall) {
+        val shown = if (activity.config.formatPhoneNumbers) call.phoneNumber.formatPhoneNumber() else call.phoneNumber
+        ConfirmationDialog(activity, activity.getString(R.string.port_delete_number_calls_confirm, shown)) {
+            activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
+                NumberHistoryDialog.loadCallsForNumber(activity, call.phoneNumber) { calls ->
+                    RecentsHelper(activity).removeRecentCalls(calls.map { it.id }) {
+                        activity.runOnUiThread { refreshItemsListener?.refreshItems() }
+                    }
+                }
+            }
+        }
+    }
+
     private fun findContactByCall(recentCall: RecentCall): Contact? {
         return (activity as MainActivity).cachedContacts.find { it.name == recentCall.name && it.doesHavePhoneNumber(recentCall.phoneNumber) }
     }
@@ -390,6 +404,8 @@ class RecentCallsAdapter(
                 findItem(R.id.cab_add_number).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_copy_number).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_show_call_details).isVisible = !call.isUnknownNumber
+                findItem(R.id.cab_number_history).isVisible = !call.isUnknownNumber
+                findItem(R.id.cab_delete_number_calls).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_block_number).title = activity.addLockedLabelIfNeeded(R.string.block_number)
                 findItem(R.id.cab_block_number).isVisible = isNougatPlus() && !call.isUnknownNumber
                 findItem(R.id.cab_remove_default_sim).isVisible = (activity.config.getCustomSIM(selectedNumber) ?: "") != "" && !call.isUnknownNumber
@@ -449,6 +465,10 @@ class RecentCallsAdapter(
                         selectedKeys.add(callId)
                         askConfirmRemove()
                     }
+
+                    R.id.cab_number_history -> NumberHistoryDialog(activity, call.phoneNumber, contact?.getNameToDisplay() ?: call.name)
+
+                    R.id.cab_delete_number_calls -> askConfirmRemoveNumber(call)
 
                     R.id.cab_copy_number -> {
                         executeItemMenuOperation(callId) {

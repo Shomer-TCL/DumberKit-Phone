@@ -37,4 +37,13 @@
     <string name="port_imei">IMEI</string>
     <string name="port_imei_hidden">Android doesn\'t let this app read the IMEI. It is under Settings, About phone (and on the label under the battery).</string>
     <string name="port_open_about_phone">About phone</string>
+    <string name="port_number_history">All calls with this number</string>
+    <string name="port_loading_calls">Loading calls…</string>
+    <string name="port_note">Note</string>
+    <plurals name="port_number_summary">
+        <item quantity="one">%1$d call, talk time %2$s</item>
+        <item quantity="other">%1$d calls, talk time %2$s</item>
+    </plurals>
+    <string name="port_delete_number_calls">Delete all calls with this number</string>
+    <string name="port_delete_number_calls_confirm">Delete every call with %s from the call history?</string>
 </resources>

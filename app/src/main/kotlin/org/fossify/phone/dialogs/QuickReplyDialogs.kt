@@ -15,6 +15,7 @@ class DpadTextInputDialog(
     val activity: Activity,
     val titleId: Int,
     val text: String = "",
+    val allowEmpty: Boolean = false,
     val callback: (String) -> Unit
 ) {
     init {
@@ -33,7 +34,7 @@ class DpadTextInputDialog(
         activity.getAlertDialogBuilder()
             .setPositiveButton(org.fossify.commons.R.string.ok) { _, _ ->
                 val result = input.text.toString().trim()
-                if (result.isNotEmpty()) {
+                if (result.isNotEmpty() || allowEmpty) {
                     callback(result)
                 }
             }

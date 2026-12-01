@@ -85,6 +85,17 @@ class Config(context: Context) : BaseConfig(context) {
         return migratedHandle
     }
 
+    fun getNumberNote(number: String): String = prefs.getString(NUMBER_NOTE_PREFIX + normalizeCustomSIMNumber(number), "") ?: ""
+
+    fun setNumberNote(number: String, note: String) {
+        val key = NUMBER_NOTE_PREFIX + normalizeCustomSIMNumber(number)
+        if (note.isEmpty()) {
+            prefs.edit().remove(key).apply()
+        } else {
+            prefs.edit().putString(key, note).apply()
+        }
+    }
+
     fun removeCustomSIM(number: String) {
         prefs.edit().remove(getKeyForCustomSIM(number)).apply()
     }
