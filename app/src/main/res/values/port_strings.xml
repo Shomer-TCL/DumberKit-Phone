@@ -57,4 +57,19 @@
         <item quantity="one">%d minute</item>
         <item quantity="other">%d minutes</item>
     </plurals>
+    <string name="port_call_back_later">Call back later</string>
+    <string name="port_call_back_list">Calls to return</string>
+    <string name="port_call_back_list_empty">No calls to return</string>
+    <string name="port_call_back_who">Call back %s</string>
+    <string name="port_call_back_set">I\'ll remind you at %s</string>
+    <string name="port_call_now">Call now</string>
+    <string name="port_done">Done</string>
+    <string name="port_remove_from_list">Remove from the list</string>
+    <string name="port_in_time">In %1$s (%2$s)</string>
+    <string name="port_this_evening">This evening (%s)</string>
+    <string name="port_tomorrow_morning">Tomorrow morning (%s)</string>
+    <plurals name="port_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
 </resources>

@@ -53,6 +53,7 @@ import org.fossify.phone.activities.MainActivity
 import org.fossify.phone.activities.SimpleActivity
 import org.fossify.phone.databinding.ItemRecentCallBinding
 import org.fossify.phone.databinding.ItemRecentsDateBinding
+import org.fossify.phone.dialogs.AddCallBackLaterDialog
 import org.fossify.phone.dialogs.NumberHistoryDialog
 import org.fossify.phone.dialogs.ShowGroupedCallsDialog
 import org.fossify.phone.extensions.areMultipleSIMsAvailable
@@ -405,6 +406,7 @@ class RecentCallsAdapter(
                 findItem(R.id.cab_copy_number).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_show_call_details).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_number_history).isVisible = !call.isUnknownNumber
+                findItem(R.id.cab_call_back_later).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_delete_number_calls).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_block_number).title = activity.addLockedLabelIfNeeded(R.string.block_number)
                 findItem(R.id.cab_block_number).isVisible = isNougatPlus() && !call.isUnknownNumber
@@ -469,6 +471,8 @@ class RecentCallsAdapter(
                     R.id.cab_number_history -> NumberHistoryDialog(activity as SimpleActivity, call.phoneNumber, contact?.getNameToDisplay() ?: call.name)
 
                     R.id.cab_delete_number_calls -> askConfirmRemoveNumber(call)
+
+                    R.id.cab_call_back_later -> AddCallBackLaterDialog(activity as SimpleActivity, call.phoneNumber, contact?.getNameToDisplay() ?: call.name)
 
                     R.id.cab_copy_number -> {
                         executeItemMenuOperation(callId) {
