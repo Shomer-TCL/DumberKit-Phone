@@ -120,6 +120,19 @@
         tools:text="1 2 #"
         tools:visibility="visible" />
 
+    <TextView
+        android:id="@+id/call_remote_hold_label"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:maxLines="1"
+        android:paddingStart="@dimen/activity_margin"
+        android:paddingEnd="@dimen/activity_margin"
+        android:text="@string/port_remotely_held"
+        android:textSize="@dimen/dpad_call_small_text_size"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- the sleep timer: Menu sets it, here the time the call hangs up at -->
     <TextView
         android:id="@+id/call_sleep_timer_label"

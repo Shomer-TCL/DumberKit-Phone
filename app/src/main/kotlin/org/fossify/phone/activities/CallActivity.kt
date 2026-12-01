@@ -694,6 +694,7 @@ class CallActivity : SimpleActivity() {
 
     private fun updateState() {
         val phoneState = CallManager.getPhoneState()
+        binding.callRemoteHoldLabel.beVisibleIf(!isCallEnded && CallManager.isRemotelyHeld())
         if (phoneState is SingleCall) {
             updateCallState(phoneState.call)
             updateCallOnHoldState(null)

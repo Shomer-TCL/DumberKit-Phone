@@ -84,4 +84,5 @@
     <string name="port_answer_hold_current">Answer, hold the current call</string>
     <string name="port_answer_end_current">Answer, hang up the current call</string>
     <string name="port_decline_waiting">Decline</string>
+    <string name="port_remotely_held">They put you on hold</string>
 </resources>

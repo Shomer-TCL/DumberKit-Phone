@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.Connection
 import android.telecom.InCallService
 import android.telecom.VideoProfile
 import org.fossify.phone.extensions.getStateCompat
@@ -40,10 +41,26 @@ class CallManager {
                 override fun onConferenceableCallsChanged(call: Call, conferenceableCalls: MutableList<Call>) {
                     updateState()
                 }
+
+                // the network says the other side put this call on hold (not every network sends it)
+                override fun onConnectionEvent(call: Call, event: String, extras: android.os.Bundle?) {
+                    when (event) {
+                        Connection.EVENT_CALL_REMOTELY_HELD -> remotelyHeldCalls.add(call)
+                        Connection.EVENT_CALL_REMOTELY_UNHELD -> remotelyHeldCalls.remove(call)
+                        else -> return
+                    }
+                    updateState()
+                }
             })
         }
 
+        private val remotelyHeldCalls = mutableSetOf<Call>()
+
+        /** True when the other side has put the current call on hold. */
+        fun isRemotelyHeld() = call != null && call in remotelyHeldCalls
+
         fun onCallRemoved(call: Call) {
+            remotelyHeldCalls.remove(call)
             if (call == sleepTimerCall) {
                 setSleepTimer(0)
             }
