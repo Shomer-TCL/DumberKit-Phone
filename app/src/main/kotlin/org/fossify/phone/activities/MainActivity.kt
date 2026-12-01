@@ -248,6 +248,10 @@ class MainActivity : SimpleActivity() {
             return true
         }
 
+        if (backToHistory()) {
+            return true
+        }
+
         // anywhere else than on the first row, Back first jumps there, only then it leaves the app
         val fragment = getCurrentFragment()
         val list = fragment?.getListView()
@@ -375,6 +379,7 @@ class MainActivity : SimpleActivity() {
         menu.apply {
             // the dialpad has its own button in the top bar
             findItem(R.id.dpad_dialpad).isVisible = false
+            findItem(R.id.port_open_contacts).isVisible = currentFragment is RecentsFragment && visibleTabs(config.showTabs).contains(TAB_CONTACTS)
             findItem(R.id.clear_call_history).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_search_history).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_call_stats).isVisible = currentFragment is RecentsFragment
@@ -398,6 +403,7 @@ class MainActivity : SimpleActivity() {
     private fun onMenuItemClicked(menuItem: MenuItem): Boolean {
         when (menuItem.itemId) {
             R.id.dpad_dialpad -> launchDialpad()
+            R.id.port_open_contacts -> openContactsPage()
             R.id.clear_call_history -> clearCallHistory()
             R.id.port_call_filter -> showCallFilterDialog()
             R.id.port_call_stats -> CallStatsDialog(this)
@@ -484,6 +490,25 @@ class MainActivity : SimpleActivity() {
      * typing or picking a letter, the contacts tab shows up only once OK confirms it.
      */
     private var searchFromHistory = false
+
+    /** "Contacts" in the menu: the contacts list, on its first row. Back returns to the call history. */
+    private fun openContactsPage() {
+        val contactsTab = visibleTabs(config.showTabs).indexOf(TAB_CONTACTS)
+        if (contactsTab >= 0) {
+            switchTab(contactsTab - binding.viewPager.currentItem)
+        }
+    }
+
+    /** Back on the contacts list goes to the call history, on its first row. */
+    private fun backToHistory(): Boolean {
+        val historyTab = visibleTabs(config.showTabs).indexOf(TAB_CALL_HISTORY)
+        if (getCurrentFragment() !is ContactsFragment || historyTab < 0) {
+            return false
+        }
+
+        switchTab(historyTab - binding.viewPager.currentItem)
+        return true
+    }
 
     private fun switchToContacts(then: () -> Unit) {
         val contactsTab = visibleTabs(config.showTabs).indexOf(TAB_CONTACTS)

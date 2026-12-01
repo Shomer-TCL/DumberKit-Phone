@@ -8,6 +8,10 @@
         android:title="@string/dialpad"
         app:showAsAction="never" />
     <item
+        android:id="@+id/port_open_contacts"
+        android:title="@string/port_contacts_menu"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/sort"
         android:icon="@drawable/ic_sort_vector"
         android:showAsAction="always"
