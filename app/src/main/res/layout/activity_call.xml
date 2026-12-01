@@ -343,20 +343,6 @@
                     android:textSize="@dimen/dpad_call_action_text_size" />
             </LinearLayout>
 
-            <ImageView
-                android:id="@+id/call_left_arrow"
-                android:layout_width="@dimen/dpad_call_arrow_size"
-                android:layout_height="@dimen/dpad_call_arrow_size"
-                android:alpha="0.6"
-                android:src="@drawable/ic_chevron_left_vector" />
-
-            <ImageView
-                android:id="@+id/call_right_arrow"
-                android:layout_width="@dimen/dpad_call_arrow_size"
-                android:layout_height="@dimen/dpad_call_arrow_size"
-                android:alpha="0.6"
-                android:src="@drawable/ic_chevron_right_vector" />
-
             <LinearLayout
                 android:id="@+id/call_decline"
                 android:layout_width="0dp"

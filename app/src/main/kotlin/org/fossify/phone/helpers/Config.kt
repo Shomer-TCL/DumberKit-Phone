@@ -201,4 +201,46 @@ class Config(context: Context) : BaseConfig(context) {
     var assistedDialing: Boolean
         get() = prefs.getBoolean(ASSISTED_DIALING, false)
         set(assistedDialing) = prefs.edit().putBoolean(ASSISTED_DIALING, assistedDialing).apply()
+
+    /** Which keys answer a ringing call: the green Talk key only, or any key except End, Back, Menu and volume. */
+    var answerWith: Int
+        get() = prefs.getInt(ANSWER_WITH, ANSWER_WITH_TALK)
+        set(answerWith) = prefs.edit().putInt(ANSWER_WITH, answerWith).apply()
+
+    /** On a flip phone, opening the flip answers a ringing call. */
+    var flipOpenAnswer: Boolean
+        get() = prefs.getBoolean(FLIP_OPEN_ANSWER, true)
+        set(flipOpenAnswer) = prefs.edit().putBoolean(FLIP_OPEN_ANSWER, flipOpenAnswer).apply()
+
+    /** On a flip phone, closing the flip ends the call: never, always, or only when the speaker is off. */
+    var flipCloseEnd: Int
+        get() = prefs.getInt(FLIP_CLOSE_END, FLIP_CLOSE_END_NOT_SPEAKER)
+        set(flipCloseEnd) = prefs.edit().putInt(FLIP_CLOSE_END, flipCloseEnd).apply()
+
+    /** The value the flip sensor reported while the flip was open (learned while a key of the main keypad was pressed). */
+    var flipSensorOpenValue: Float
+        get() = prefs.getFloat(FLIP_SENSOR_OPEN_VALUE, Float.NaN)
+        set(flipSensorOpenValue) = prefs.edit().putFloat(FLIP_SENSOR_OPEN_VALUE, flipSensorOpenValue).apply()
+
+    var flipSensorName: String
+        get() = prefs.getString(FLIP_SENSOR_NAME, "") ?: ""
+        set(flipSensorName) = prefs.edit().putString(FLIP_SENSOR_NAME, flipSensorName).apply()
+
+    /** Shows who is calling on the outside screen of a flip phone, when Android can see that screen. */
+    var outerScreenCaller: Boolean
+        get() = prefs.getBoolean(OUTER_SCREEN_CALLER, true)
+        set(outerScreenCaller) = prefs.edit().putBoolean(OUTER_SCREEN_CALLER, outerScreenCaller).apply()
+
+    var showRecordButton: Boolean
+        get() = prefs.getBoolean(SHOW_RECORD_BUTTON, true)
+        set(showRecordButton) = prefs.edit().putBoolean(SHOW_RECORD_BUTTON, showRecordButton).apply()
+
+    var recordEveryCall: Boolean
+        get() = prefs.getBoolean(RECORD_EVERY_CALL, false)
+        set(recordEveryCall) = prefs.edit().putBoolean(RECORD_EVERY_CALL, recordEveryCall).apply()
+
+    /** The audio source that last recorded both sides on this phone, tried first next time (-1: not known yet). */
+    var recordingSource: Int
+        get() = prefs.getInt(RECORDING_SOURCE, -1)
+        set(recordingSource) = prefs.edit().putInt(RECORDING_SOURCE, recordingSource).apply()
 }

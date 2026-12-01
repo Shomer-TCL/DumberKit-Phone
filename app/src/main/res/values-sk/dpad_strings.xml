@@ -36,8 +36,6 @@
     <string name="dpad_key_dial_digit_hold">Rýchla voľba</string>
     <string name="dpad_key_dial_menu">Pridať do kontaktov, poslať SMS, pauza, čakanie</string>
     <string name="dpad_about_incoming">Prichádzajúci hovor</string>
-    <string name="dpad_key_incoming_answer">Prijať (zelené, OK alebo ←)</string>
-    <string name="dpad_key_incoming_decline">Odmietnuť (→)</string>
     <string name="dpad_key_incoming_back">Prvé stlačenie: stíši zvonenie · druhé: skryje obrazovku, hovor ďalej ticho zvoní</string>
     <string name="dpad_about_ongoing">Počas hovoru</string>
     <string name="dpad_key_ongoing_rows">Výber tlačidla: reproduktor, stlmiť, podržať, pridať hovor, zavesiť</string>
@@ -54,7 +52,6 @@
     <string name="dpad_on">Zap.</string>
     <string name="dpad_off">Vyp.</string>
     <string name="dpad_ringing_silenced">Stíšené · ďalšie Späť skryje obrazovku</string>
-    <string name="dpad_key_incoming_red">Stíši zvonenie (červené je zároveň vypínač, tak to robí Android)</string>
     <string name="dpad_touch_input">Povoliť dotykové ovládanie</string>
     <string name="dpad_screen_off_admin_description">Počas hovoru vypne displej (2 sekundy po začatí hovoru a zeleným tlačidlom), aby sa uchom nedalo nič stlačiť; telefón nemá senzor priblíženia. Iné práva správcu aplikácia nepoužíva.</string>
     <string name="dpad_screen_off_setting">Vypínať displej počas hovoru</string>

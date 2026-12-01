@@ -229,7 +229,7 @@ class CallActivity : SimpleActivity() {
         callHolder.setBackgroundColor(getProperBackgroundColor())
         window.statusBarColor = getProperBackgroundColor()
         callHolder.allTextViews().forEach { it.setTextColor(textColor) }
-        listOf(callSimImage, callLeftArrow, callRightArrow).forEach { it.applyColorFilter(textColor) }
+        callSimImage.applyColorFilter(textColor)
         updateRowColors()
         callDivider.setBackgroundColor(textColor)
         callSimId.setTextColor(textColor.getContrastColor())
@@ -423,23 +423,32 @@ class CallActivity : SimpleActivity() {
 
     private fun handleRingingKey(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
         when (event.keyCode) {
-            KeyEvent.KEYCODE_CALL, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (down) {
-                    acceptCall()
-                }
-                return true
-            }
-
-            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_ENDCALL -> {
+            // the red key always declines, in every mode
+            KeyEvent.KEYCODE_ENDCALL -> {
                 if (down) {
                     endCall()
                 }
                 return true
             }
 
-            // opened on key up: a dialog opened on key down gets the key up and stops reacting to keys
+            KeyEvent.KEYCODE_CALL -> {
+                if (down) {
+                    acceptCall()
+                }
+                return true
+            }
+
+            // opened on key up: a dialog opened on key down gets the key up and stops reacting to keys; with "any key"
+            // ↓ answers, so only Menu opens the choices then
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && anyKey) {
+                    if (down) {
+                        acceptCall()
+                    }
+                    return true
+                }
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                     if (CallManager.hasWaitingCall()) {
                         showWaitingCallChoices()
@@ -466,8 +475,24 @@ class CallActivity : SimpleActivity() {
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> return super.dispatchKeyEvent(event)
         }
 
+        // "any key": every other key answers (the D-pad, OK, the digits, * and #); "Talk key only": they do nothing
+        if (anyKey && isAnswerKey(event.keyCode)) {
+            if (down) {
+                acceptCall()
+            }
+            return true
+        }
+
         // no accidental actions while it rings
         return true
+    }
+
+    private fun isAnswerKey(keyCode: Int) = when (keyCode) {
+        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ENDCALL, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_POWER,
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
+        KeyEvent.KEYCODE_CAMERA, KeyEvent.KEYCODE_FOCUS, KeyEvent.KEYCODE_HOME -> false
+
+        else -> true
     }
 
     /** Menu or ↓ while a second call rings during a call: answer it (holding or ending the first), or decline it. */
@@ -762,6 +787,10 @@ class CallActivity : SimpleActivity() {
     }
 
     private fun callRinging() = binding.apply {
+        val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
+        callAcceptLabel.setText(if (anyKey) R.string.port_answer_any_key else R.string.port_answer_talk_key)
+        callDeclineLabel.setText(R.string.port_decline_end_key)
+        callDeclineMessageHint.setText(if (anyKey) R.string.port_decline_message_hint_menu else R.string.port_decline_message_hint)
         incomingCallHolder.beVisible()
         callIncomingLabel.beVisible()
         ongoingCallHolder.beGone()

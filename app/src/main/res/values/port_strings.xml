@@ -93,4 +93,11 @@
         <item quantity="one">%d call kept, including ones the phone has dropped</item>
         <item quantity="other">%d calls kept, including ones the phone has dropped</item>
     </plurals>
+    <string name="port_answer_talk_key">Answer (Call)</string>
+    <string name="port_answer_any_key">Answer (any key)</string>
+    <string name="port_decline_end_key">Decline (End)</string>
+    <string name="port_decline_message_hint_menu">Menu: decline with a message</string>
+    <string name="port_answer_with">Answer with</string>
+    <string name="port_answer_with_talk">Call key only</string>
+    <string name="port_answer_with_any">Any key (End, Back, Menu and volume keep their jobs)</string>
 </resources>

@@ -44,8 +44,7 @@ class DpadAboutActivity : SimpleActivity() {
         ),
         R.string.dpad_about_incoming to listOf(
             R.string.dpad_key_call to R.string.dpad_key_incoming_answer,
-            R.string.dpad_key_right to R.string.dpad_key_incoming_decline,
-            R.string.dpad_key_end to R.string.dpad_key_incoming_red,
+            R.string.dpad_key_end to R.string.dpad_key_incoming_decline,
             R.string.dpad_key_back to R.string.dpad_key_incoming_back
         ),
         R.string.dpad_about_ongoing to listOf(
