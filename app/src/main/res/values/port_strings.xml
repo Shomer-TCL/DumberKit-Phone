@@ -179,4 +179,16 @@
     <string name="port_minutes_ago">%d min ago</string>
     <string name="port_more_actions">More…</string>
     <string name="port_open_contact">Open contact</string>
+    <string name="port_export_contacts">Export contacts</string>
+    <string name="port_import_contacts">Import contacts</string>
+    <string name="port_choose_location">Where?</string>
+    <string name="port_location_download">Download</string>
+    <string name="port_location_documents">Documents</string>
+    <string name="port_location_app_folder">App folder (Android/data)</string>
+    <string name="port_choose_file">Choose a file</string>
+    <string name="port_no_files_found">No %1$s files in %2$s. Android shows this app only files it saved there itself; put other files in the app folder.</string>
+    <string name="port_saved_to">Saved to %s</string>
+    <string name="port_save_failed">Could not save to %s</string>
+    <string name="port_contacts_exported">%1$d contacts saved to %2$s</string>
+    <string name="port_contacts_imported">%1$d contacts added, %2$d skipped (already saved or unreadable)</string>
 </resources>

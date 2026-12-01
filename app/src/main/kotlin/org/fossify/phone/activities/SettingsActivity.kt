@@ -25,7 +25,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.Menu
-import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import org.fossify.commons.dialogs.ChangeDateTimeFormatDialog
@@ -35,8 +34,12 @@ import org.fossify.phone.dialogs.RecordingsDialog
 import org.fossify.phone.dialogs.VoicemailDialog
 import org.fossify.phone.helpers.*
 import org.fossify.commons.helpers.PERMISSION_RECORD_AUDIO
+import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
+import org.fossify.commons.helpers.PERMISSION_WRITE_CONTACTS
+import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.beVisibleIf
+import org.fossify.commons.extensions.getCurrentFormattedDateTime
 import org.fossify.commons.extensions.getFontSizeText
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.showErrorToast
@@ -74,32 +77,10 @@ import kotlin.system.exitProcess
 class SettingsActivity : SimpleActivity() {
     companion object {
         private const val CALL_HISTORY_FILE_TYPE = "application/json"
-        private val IMPORT_CALL_HISTORY_FILE_TYPES = buildList {
-            add("application/json")
-            if (!isQPlus()) {
-                // Workaround for https://github.com/FossifyOrg/Messages/issues/88
-                add("application/octet-stream")
-            }
-        }
+        private const val CONTACTS_FILE_TYPE = "text/x-vcard"
     }
 
     private val binding by viewBinding(ActivitySettingsBinding::inflate)
-    private val getContent =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                toast(R.string.importing)
-                importCallHistory(uri)
-            }
-        }
-
-    private val saveDocument = registerForActivityResult(ActivityResultContracts.CreateDocument(CALL_HISTORY_FILE_TYPE)) { uri ->
-        if (uri != null) {
-            toast(R.string.exporting)
-            RecentsHelper(this).getRecentCalls(queryLimit = Int.MAX_VALUE) { recents ->
-                exportCallHistory(recents, uri)
-            }
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,6 +132,8 @@ class SettingsActivity : SimpleActivity() {
         setupAlwaysShowFullscreen()
         setupCallsExport()
         setupCallsImport()
+        setupContactsExport()
+        setupContactsImport()
         setupForKeys()
         updateTextColors(binding.settingsHolder)
 
@@ -586,23 +569,112 @@ class SettingsActivity : SimpleActivity() {
         }
     }
 
+    /** Asks where, with Download chosen already; keys only, Back cancels. */
+    private fun chooseLocation(callback: (location: Int) -> Unit) {
+        val items = arrayListOf(PortFiles.LOCATION_DOWNLOAD, PortFiles.LOCATION_DOCUMENTS, PortFiles.LOCATION_APP_FOLDER)
+            .mapTo(ArrayList()) { RadioItem(it, getString(PortFiles.locationNameRes(it))) }
+        DpadRadioGroupDialog(this, items, PortFiles.LOCATION_DOWNLOAD, R.string.port_choose_location) {
+            callback(it as Int)
+        }
+    }
+
+    /** Lists the [extension] files in a chosen place, newest first, and hands back the one picked. */
+    private fun chooseFile(extension: String, callback: (PortFiles.Found) -> Unit) {
+        chooseLocation { location ->
+            ensureBackgroundThread {
+                val found = PortFiles.list(this, location, extension)
+                runOnUiThread {
+                    if (found.isEmpty()) {
+                        toast(getString(R.string.port_no_files_found, ".$extension", getString(PortFiles.locationNameRes(location))))
+                    } else {
+                        val items = found.mapIndexedTo(ArrayList()) { index, file -> RadioItem(index, file.name) }
+                        DpadRadioGroupDialog(this, items, 0, R.string.port_choose_file) {
+                            callback(found[it as Int])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun setupCallsExport() {
         binding.settingsExportCallsHolder.setOnClickListener {
             ExportCallHistoryDialog(this) { filename ->
-                saveDocument.launch("$filename.json")
+                chooseLocation { location ->
+                    toast(R.string.exporting)
+                    RecentsHelper(this).getRecentCalls(queryLimit = Int.MAX_VALUE) { recents ->
+                        exportCallHistory(recents, location, PortFiles.fileName(filename, "json"))
+                    }
+                }
             }
         }
     }
 
     private fun setupCallsImport() {
         binding.settingsImportCallsHolder.setOnClickListener {
-            getContent.launch(IMPORT_CALL_HISTORY_FILE_TYPES.toTypedArray())
+            chooseFile("json") { file ->
+                toast(R.string.importing)
+                importCallHistory(file)
+            }
         }
     }
 
-    private fun importCallHistory(uri: Uri) {
+    private fun setupContactsExport() {
+        binding.settingsExportContactsHolder.setOnClickListener {
+            handlePermission(PERMISSION_READ_CONTACTS) { granted ->
+                if (!granted) return@handlePermission
+                chooseLocation { location ->
+                    val name = PortFiles.fileName("contacts_" + getCurrentFormattedDateTime(), "vcf")
+                    val where = PortFiles.shownPath(this, location, name)
+                    toast(R.string.exporting)
+                    ensureBackgroundThread {
+                        val out = PortFiles.openForWrite(this, location, name, CONTACTS_FILE_TYPE)
+                        val count = try {
+                            out?.let { PortVcf.export(this, it) }
+                        } catch (e: Exception) {
+                            null
+                        }
+                        runOnUiThread {
+                            when (count) {
+                                null -> toast(getString(R.string.port_save_failed, where))
+                                0 -> toast(R.string.no_entries_for_exporting)
+                                else -> toast(getString(R.string.port_contacts_exported, count, where))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setupContactsImport() {
+        binding.settingsImportContactsHolder.setOnClickListener {
+            handlePermission(PERMISSION_WRITE_CONTACTS) { granted ->
+                if (!granted) return@handlePermission
+                chooseFile("vcf") { file ->
+                    toast(R.string.importing)
+                    ensureBackgroundThread {
+                        val result = try {
+                            PortFiles.openForRead(this, file)?.let { PortVcf.import(this, PortVcf.parse(it)) }
+                        } catch (e: Exception) {
+                            null
+                        }
+                        runOnUiThread {
+                            when {
+                                result == null -> toast(R.string.invalid_file_format)
+                                result.first == 0 && result.second == 0 -> toast(R.string.no_entries_for_importing)
+                                else -> toast(getString(R.string.port_contacts_imported, result.first, result.second))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun importCallHistory(file: PortFiles.Found) {
         try {
-            val jsonString = contentResolver.openInputStream(uri)!!.use { inputStream ->
+            val jsonString = PortFiles.openForRead(this, file)!!.use { inputStream ->
                 inputStream.bufferedReader().readText()
             }
 
@@ -625,21 +697,27 @@ class SettingsActivity : SimpleActivity() {
         }
     }
 
-    private fun exportCallHistory(recents: List<RecentCall>, uri: Uri) {
+    private fun exportCallHistory(recents: List<RecentCall>, location: Int, name: String) {
         if (recents.isEmpty()) {
             toast(R.string.no_entries_for_exporting)
-        } else {
-            try {
-                val outputStream = contentResolver.openOutputStream(uri)!!
+            return
+        }
 
-                val jsonString = Json.encodeToString(recents)
-                outputStream.use {
-                    it.write(jsonString.toByteArray())
-                }
-                toast(R.string.exporting_successful)
-            } catch (e: Exception) {
-                showErrorToast(e)
+        val where = PortFiles.shownPath(this, location, name)
+        try {
+            val outputStream = PortFiles.openForWrite(this, location, name, CALL_HISTORY_FILE_TYPE)
+            if (outputStream == null) {
+                toast(getString(R.string.port_save_failed, where))
+                return
             }
+
+            val jsonString = Json.encodeToString(recents)
+            outputStream.use {
+                it.write(jsonString.toByteArray())
+            }
+            toast(getString(R.string.port_saved_to, where))
+        } catch (e: Exception) {
+            showErrorToast(e)
         }
     }
 
