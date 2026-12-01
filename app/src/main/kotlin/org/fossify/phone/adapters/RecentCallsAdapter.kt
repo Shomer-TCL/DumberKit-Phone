@@ -346,7 +346,7 @@ class RecentCallsAdapter(
         val shown = if (activity.config.formatPhoneNumbers) call.phoneNumber.formatPhoneNumber() else call.phoneNumber
         ConfirmationDialog(activity, activity.getString(R.string.port_delete_number_calls_confirm, shown)) {
             activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
-                NumberHistoryDialog.loadCallsForNumber(activity, call.phoneNumber) { calls ->
+                NumberHistoryDialog.loadCallsForNumber(activity as SimpleActivity, call.phoneNumber) { calls ->
                     RecentsHelper(activity).removeRecentCalls(calls.map { it.id }) {
                         activity.runOnUiThread { refreshItemsListener?.refreshItems() }
                     }
@@ -466,7 +466,7 @@ class RecentCallsAdapter(
                         askConfirmRemove()
                     }
 
-                    R.id.cab_number_history -> NumberHistoryDialog(activity, call.phoneNumber, contact?.getNameToDisplay() ?: call.name)
+                    R.id.cab_number_history -> NumberHistoryDialog(activity as SimpleActivity, call.phoneNumber, contact?.getNameToDisplay() ?: call.name)
 
                     R.id.cab_delete_number_calls -> askConfirmRemoveNumber(call)
 
