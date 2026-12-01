@@ -17,6 +17,8 @@ class ConferenceActivity : SimpleActivity() {
             setupEdgeToEdge(padBottomSystem = listOf(conferenceList))
             setupMaterialScrollListener(binding.conferenceList, binding.conferenceAppbar)
             conferenceList.adapter = ConferenceCallsAdapter(this@ConferenceActivity, conferenceList, ArrayList(CallManager.getConferenceCalls())) {}
+            // keys: the first person has the focus when the screen opens; Back returns to the call
+            conferenceList.post { conferenceList.getChildAt(0)?.requestFocus() }
         }
     }
 

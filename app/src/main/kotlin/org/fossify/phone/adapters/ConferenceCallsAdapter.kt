@@ -9,12 +9,18 @@ import org.fossify.commons.extensions.applyColorFilter
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.LOWER_ALPHA
 import org.fossify.commons.helpers.SimpleContactsHelper
+import org.fossify.commons.models.RadioItem
 import org.fossify.commons.views.MyRecyclerView
 import org.fossify.phone.R
 import org.fossify.phone.activities.SimpleActivity
 import org.fossify.phone.databinding.ItemConferenceCallBinding
+import org.fossify.phone.dialogs.DpadRadioGroupDialog
 import org.fossify.phone.extensions.hasCapability
+import org.fossify.phone.helpers.applyDpadFocusHighlight
 import org.fossify.phone.helpers.getCallContact
+
+private const val SPLIT = 1
+private const val END = 2
 
 class ConferenceCallsAdapter(
     activity: SimpleActivity, recyclerView: MyRecyclerView, val data: ArrayList<Call>, itemClick: (Any) -> Unit
@@ -65,46 +71,61 @@ class ConferenceCallsAdapter(
 
                 val canSeparate = call.hasCapability(Call.Details.CAPABILITY_SEPARATE_FROM_CONFERENCE)
                 val canDisconnect = call.hasCapability(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE)
-                itemConferenceCallSplit.isEnabled = canSeparate
-                itemConferenceCallSplit.alpha = if (canSeparate) 1.0f else LOWER_ALPHA
-                itemConferenceCallSplit.setColorFilter(textColor)
-                itemConferenceCallSplit.setOnClickListener {
-                    call.splitFromConference()
-                    data.removeAt(position)
-                    notifyItemRemoved(position)
-                    if (data.size == 1) {
-                        activity.finish()
+                listOf(itemConferenceCallSplit to canSeparate, itemConferenceCallEnd to canDisconnect).forEach { (button, allowed) ->
+                    button.isEnabled = allowed
+                    button.alpha = if (allowed) 1.0f else LOWER_ALPHA
+                    button.setColorFilter(textColor)
+                    // the row is the one key stop; the small buttons are for touch only
+                    button.isFocusable = false
+                    button.setOnClickListener { act(call, if (button == itemConferenceCallSplit) SPLIT else END) }
+                    button.setOnLongClickListener {
+                        if (!it.contentDescription.isNullOrEmpty()) {
+                            root.context.toast(it.contentDescription.toString())
+                        }
+                        true
                     }
                 }
 
-                itemConferenceCallSplit.setOnLongClickListener {
-                    if (!it.contentDescription.isNullOrEmpty()) {
-                        root.context.toast(it.contentDescription.toString())
-                    }
-                    true
-                }
-
-                itemConferenceCallEnd.isEnabled = canDisconnect
-                itemConferenceCallEnd.alpha = if (canDisconnect) 1.0f else LOWER_ALPHA
-                itemConferenceCallEnd.setColorFilter(textColor)
-                itemConferenceCallEnd.setOnClickListener {
-                    call.disconnect()
-                    data.removeAt(position)
-                    notifyItemRemoved(position)
-                    if (data.size == 1) {
-                        activity.finish()
-                    }
-                }
-
-                itemConferenceCallEnd.setOnLongClickListener {
-                    if (!it.contentDescription.isNullOrEmpty()) {
-                        root.context.toast(it.contentDescription.toString())
-                    }
-                    true
-                }
+                // keys: each person is one full-width stop with a clear frame; OK lists what can be done with them
+                root.background = null
+                root.isFocusable = true
+                root.applyDpadFocusHighlight()
             }
         }
+        // after bindView, which clears the row's click listener when single clicks are off
+        holder.itemView.setOnClickListener {
+            showActions(
+                call,
+                call.hasCapability(Call.Details.CAPABILITY_SEPARATE_FROM_CONFERENCE),
+                call.hasCapability(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE)
+            )
+        }
         bindViewHolder(holder)
+    }
+
+    private fun showActions(call: Call, canSeparate: Boolean, canDisconnect: Boolean) {
+        val items = ArrayList<RadioItem>()
+        if (canSeparate) items.add(RadioItem(SPLIT, activity.getString(R.string.call_split)))
+        if (canDisconnect) items.add(RadioItem(END, activity.getString(R.string.end_call)))
+        if (items.isEmpty()) {
+            activity.toast(R.string.port_conference_no_actions)
+            return
+        }
+        DpadRadioGroupDialog(activity, items, items.first().id) { act(call, it as Int) }
+    }
+
+    private fun act(call: Call, action: Int) {
+        val index = data.indexOf(call)
+        if (index == -1) return
+        if (action == SPLIT) call.splitFromConference() else call.disconnect()
+        data.removeAt(index)
+        notifyItemRemoved(index)
+        if (data.size <= 1) {
+            activity.finish()
+        } else {
+            // the focus stays on the list, on the next person (or the last one)
+            recyclerView.post { recyclerView.findViewHolderForAdapterPosition(minOf(index, data.size - 1))?.itemView?.requestFocus() }
+        }
     }
 
     override fun onViewRecycled(holder: ViewHolder) {

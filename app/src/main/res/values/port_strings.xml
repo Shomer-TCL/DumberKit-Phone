@@ -199,4 +199,5 @@
     <string name="port_ringer_silent">Silent</string>
     <string name="port_vibrate_needs_dnd">Allow Do Not Disturb access for Phone, then hold # again</string>
     <string name="port_recording_missing">This recording is no longer in Music/phone-recordings</string>
+    <string name="port_conference_no_actions">The network does not allow separating or ending this person alone</string>
 </resources>
