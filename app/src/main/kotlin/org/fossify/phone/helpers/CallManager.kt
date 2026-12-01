@@ -93,6 +93,10 @@ class CallManager {
                 0 -> NoCall
                 1 -> SingleCall(calls.first())
                 2 -> {
+                    val ringing = calls.find { it.getStateCompat() == Call.STATE_RINGING }
+                    if (ringing != null) {
+                        return TwoCalls(ringing, calls.first { it != ringing })
+                    }
                     val active = calls.find { it.getStateCompat() == Call.STATE_ACTIVE }
                     val newCall = calls.find { it.getStateCompat() == Call.STATE_CONNECTING || it.getStateCompat() == Call.STATE_DIALING }
                     val onHold = calls.find { it.getStateCompat() == Call.STATE_HOLDING }
@@ -185,6 +189,16 @@ class CallManager {
 
         fun accept() {
             call?.answer(VideoProfile.STATE_AUDIO_ONLY)
+        }
+
+        /** Another call is waiting: true while one rings and another goes on or is on hold. */
+        fun hasWaitingCall() = calls.size > 1 && getState() == Call.STATE_RINGING
+
+        /** Hangs up every other call, then answers the ringing one. */
+        fun acceptAndEndOthers() {
+            val ringing = call ?: return
+            calls.filter { it != ringing && it.getStateCompat() != Call.STATE_DISCONNECTED }.forEach { it.disconnect() }
+            ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
         }
 
         fun reject() {

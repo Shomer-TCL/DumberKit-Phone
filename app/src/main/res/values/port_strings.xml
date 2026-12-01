@@ -80,4 +80,8 @@
     <string name="port_stats_outgoing">Outgoing: %1$d, %2$s</string>
     <string name="port_stats_missed">Missed: %d</string>
     <string name="port_stats_most_talked">Talked with most:</string>
+    <string name="port_call_waiting">Another call is coming in</string>
+    <string name="port_answer_hold_current">Answer, hold the current call</string>
+    <string name="port_answer_end_current">Answer, hang up the current call</string>
+    <string name="port_decline_waiting">Decline</string>
 </resources>

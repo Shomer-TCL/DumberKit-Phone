@@ -441,7 +441,11 @@ class CallActivity : SimpleActivity() {
             // opened on key up: a dialog opened on key down gets the key up and stops reacting to keys
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                    declineWithMessage()
+                    if (CallManager.hasWaitingCall()) {
+                        showWaitingCallChoices()
+                    } else {
+                        declineWithMessage()
+                    }
                 }
                 return true
             }
@@ -464,6 +468,31 @@ class CallActivity : SimpleActivity() {
 
         // no accidental actions while it rings
         return true
+    }
+
+    /** Menu or ↓ while a second call rings during a call: answer it (holding or ending the first), or decline it. */
+    private fun showWaitingCallChoices() {
+        if (isFinishing || isDestroyed) {
+            return
+        }
+
+        val items = arrayListOf(
+            RadioItem(0, getString(R.string.port_answer_hold_current)),
+            RadioItem(1, getString(R.string.port_answer_end_current)),
+            RadioItem(2, getString(R.string.port_decline_with_message)),
+            RadioItem(3, getString(R.string.port_decline_waiting))
+        )
+        DpadRadioGroupDialog(this, items, -1, R.string.port_call_waiting) {
+            if (!isRinging) {
+                return@DpadRadioGroupDialog
+            }
+            when (it as Int) {
+                0 -> CallManager.accept()
+                1 -> CallManager.acceptAndEndOthers()
+                2 -> declineWithMessage()
+                else -> CallManager.reject()
+            }
+        }
     }
 
     /** Menu or ↓ while it rings: pick a message (or write one), the call is declined and the message goes to the caller. */
