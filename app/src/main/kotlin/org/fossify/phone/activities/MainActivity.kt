@@ -71,6 +71,7 @@ import org.fossify.phone.fragments.MyViewPagerFragment
 import org.fossify.phone.fragments.RecentsFragment
 import org.fossify.phone.helpers.CALL_FILTER_ALL
 import org.fossify.phone.helpers.CALL_FILTER_MISSED
+import org.fossify.phone.helpers.AppForeground
 import org.fossify.phone.helpers.CallManager
 import org.fossify.phone.helpers.SoftKeys
 import org.fossify.phone.helpers.EXTRA_SHOW_MISSED_CALLS
@@ -111,6 +112,7 @@ class MainActivity : SimpleActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppForeground.install(application)
         setContentView(binding.root)
         appLaunched(BuildConfig.APPLICATION_ID)
         setupToolbar()
@@ -191,6 +193,11 @@ class MainActivity : SimpleActivity() {
 
         if (!isSearchOpen) {
             refreshItems()
+        }
+
+        // back from the background (the launcher, the flip, another app): always on the call history again
+        if (AppForeground.consumeWasInBackground()) {
+            showCallHistoryTab()
         }
 
         val configFontSize = config.fontSize
@@ -1194,6 +1201,29 @@ class MainActivity : SimpleActivity() {
                 refreshFragments()
             }
         }
+    }
+
+    /** Puts the call history tab back in front, with the focus on its first row, unless a search is open. */
+    private fun showCallHistoryTab() {
+        if (isSearchOpen || binding.viewPager.adapter == null) {
+            return
+        }
+
+        val target = getDefaultTab()
+        if (binding.viewPager.currentItem != target) {
+            binding.viewPager.currentItem = target
+            binding.mainTabsHolder.getTabAt(target)?.select()
+            focusListOnStart = true
+            focusListAtStart()
+        }
+    }
+
+    /** A new launch intent while the app is open (e.g. the missed call notification) lands on the call history too. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        showCallHistoryTab()
+        showMissedCallsIfAsked(intent)
     }
 
     /** The app always starts on the call history (the missed call notification opens it too). */
