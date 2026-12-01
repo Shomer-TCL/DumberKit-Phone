@@ -200,4 +200,9 @@
     <string name="port_vibrate_needs_dnd">Allow Do Not Disturb access for Phone, then hold # again</string>
     <string name="port_recording_missing">This recording is no longer in Music/phone-recordings</string>
     <string name="port_conference_no_actions">The network does not allow separating or ending this person alone</string>
+    <string name="port_block_hidden_action">Block all hidden numbers</string>
+    <string name="port_unblock_hidden_action">Stop blocking hidden numbers</string>
+    <string name="port_block_hidden_confirm">A hidden caller sends no number, so they cannot be blocked one by one. Turn away every call with a hidden, private or unknown number? Emergency services still get through. You can switch it off again here or under Blocked numbers.</string>
+    <string name="port_hidden_blocked">Hidden numbers are blocked</string>
+    <string name="port_hidden_unblocked">Hidden numbers ring again</string>
 </resources>

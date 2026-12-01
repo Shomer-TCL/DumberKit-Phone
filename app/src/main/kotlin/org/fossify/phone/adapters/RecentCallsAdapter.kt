@@ -49,10 +49,12 @@ import org.fossify.commons.extensions.getTextSize
 import org.fossify.commons.extensions.highlightTextPart
 import org.fossify.commons.extensions.launchSendSMSIntent
 import org.fossify.commons.extensions.setupViewBackground
+import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.PERMISSION_WRITE_CALL_LOG
 import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isNougatPlus
+import org.fossify.commons.helpers.isQPlus
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.views.MyRecyclerView
 import org.fossify.phone.R
@@ -360,6 +362,50 @@ class RecentCallsAdapter(
         }
     }
 
+    /** Delete one row (with the calls grouped on it) from the history, after asking. */
+    private fun askConfirmRemoveCall(call: RecentCall) {
+        ConfirmationDialog(activity, activity.getString(R.string.remove_confirmation)) {
+            activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
+                val ids = ArrayList<Int>()
+                ids.add(call.id)
+                call.groupedCalls?.mapTo(ids) { it.id }
+                RecentsHelper(activity).removeRecentCalls(ids) {
+                    itemDelete(listOf(call))
+                    activity.runOnUiThread {
+                        expandedCallId = NO_EXPANDED
+                        submitList(currentList.toMutableList().also { it.remove(call) })
+                        refreshItemsListener?.refreshItems()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Block on a hidden caller. Android can only block by number and a hidden caller sends none, so this switches the
+     * app's "Block hidden numbers" (the same switch as in Blocked numbers): every call that comes without a number is
+     * then turned away. It works while the app is the phone app or the caller ID / spam app; Android is asked for that
+     * role when it is missing. Emergency services still ring through.
+     */
+    private fun toggleHiddenBlocking(call: RecentCall) {
+        val config = activity.config
+        if (config.blockHiddenNumbers) {
+            config.blockHiddenNumbers = false
+            activity.toast(R.string.port_hidden_unblocked)
+            refreshShade(call)
+            return
+        }
+
+        ConfirmationDialog(activity, activity.getString(R.string.port_block_hidden_confirm)) {
+            config.blockHiddenNumbers = true
+            activity.toast(R.string.port_hidden_blocked)
+            refreshShade(call)
+            if (isQPlus()) {
+                (activity as? SimpleActivity)?.askToBeCallerIdApp()
+            }
+        }
+    }
+
     private fun askConfirmRemoveNumber(call: RecentCall) {
         val shown = if (activity.config.formatPhoneNumbers) call.phoneNumber.formatPhoneNumber() else call.phoneNumber
         ConfirmationDialog(activity, activity.getString(R.string.port_delete_number_calls_confirm, shown)) {
@@ -522,7 +568,8 @@ class RecentCallsAdapter(
     private inner class RecentCallViewHolder(val binding: ItemRecentCallBinding) : ViewHolder(binding.root) {
         fun bind(call: RecentCall, position: Int) = bindView(
             item = call,
-            allowSingleClick = refreshItemsListener != null && !call.isUnknownNumber,
+            // OK works on a hidden caller too: its short list has only Delete and Block
+            allowSingleClick = refreshItemsListener != null,
             allowLongClick = refreshItemsListener != null && !call.isUnknownNumber
         ) { _, _ ->
             binding.apply {
@@ -822,6 +869,16 @@ class RecentCallsAdapter(
         val shownName = contact?.getNameToDisplay() ?: call.name
         val simpleActivity = activity as SimpleActivity
         val actions = ArrayList<Pair<Int, () -> Unit>>()
+        if (call.isUnknownNumber) {
+            // a private / unknown caller: no number to call, text or save, so only these two
+            actions.add(org.fossify.commons.R.string.delete to { askConfirmRemoveCall(call) })
+            val on = activity.config.blockHiddenNumbers
+            actions.add((if (on) R.string.port_unblock_hidden_action else R.string.port_block_hidden_action) to {
+                toggleHiddenBlocking(call)
+            })
+            addShadeViews(binding, call, actions)
+            return
+        }
         if (!call.isUnknownNumber) {
             actions.add(R.string.call to { simpleActivity.startCallWithConfirmationCheck(call.phoneNumber, call.name) })
             actions.add(R.string.port_message to { activity.launchSendSMSIntent(call.phoneNumber) })
@@ -848,7 +905,11 @@ class RecentCallsAdapter(
             })
         }
         actions.add(R.string.port_more_actions to { showPopupMenu(binding.overflowMenuAnchor, call) })
+        addShadeViews(binding, call, actions)
+    }
 
+    private fun addShadeViews(binding: ItemRecentCallBinding, call: RecentCall, actions: List<Pair<Int, () -> Unit>>) {
+        val shade = binding.itemRecentsActions
         val padding = resources.getDimension(R.dimen.normal_margin).toInt()
         actions.forEach { (title, action) ->
             val view = TextView(activity).apply {
