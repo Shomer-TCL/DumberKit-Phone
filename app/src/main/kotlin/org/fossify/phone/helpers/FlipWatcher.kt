@@ -29,6 +29,15 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
         private const val LEARN_EVERY_MS = 30_000L
         private val NAME_HINTS = listOf("hall", "flip", "lid", "cover", "hinge")
 
+        /** When a real flip signal (sensor or lid change, not the display fallback) last said the flip closed. */
+        @Volatile
+        var lastRealCloseAt = 0L
+            private set
+
+        private fun markRealClose(open: Boolean) {
+            if (!open) lastRealCloseAt = android.os.SystemClock.elapsedRealtime()
+        }
+
         fun findSensor(context: Context): Sensor? {
             val manager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return null
             val all = try {
@@ -120,10 +129,12 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
         if (configuration.hardKeyboardHidden != keyboardHidden && configuration.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_UNDEFINED) {
             keyboardHidden = configuration.hardKeyboardHidden
             stopFallback()
+            markRealClose(keyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO)
             changed(keyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO)
         } else if (configuration.navigationHidden != navigationHidden && configuration.navigationHidden != Configuration.NAVIGATIONHIDDEN_UNDEFINED) {
             navigationHidden = configuration.navigationHidden
             stopFallback()
+            markRealClose(navigationHidden == Configuration.NAVIGATIONHIDDEN_NO)
             changed(navigationHidden == Configuration.NAVIGATIONHIDDEN_NO)
         }
     }
@@ -141,6 +152,7 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
             }
             abs(value - openValue) <= max(0.5f, abs(openValue) * 0.25f)
         }
+        if (open != lastOpen) markRealClose(open)
         report(open)
     }
 

@@ -42,6 +42,23 @@ class FlipScreenFallback(private val context: Context, private val onFlip: (open
         fun markUserActivity() {
             lastUserActivityAt = SystemClock.elapsedRealtime()
         }
+
+        /**
+         * The display just went off for a reason that is neither the flip nor the power key: the call screen turned
+         * it off itself, the phone is at the ear, or Android's screen timeout ran out.
+         */
+        fun screenOffByOther(context: Context): Boolean {
+            val now = SystemClock.elapsedRealtime()
+            return now - appScreenOffAt < APP_SCREEN_OFF_GRACE_MS ||
+                proximityHeld ||
+                now - lastUserActivityAt >= screenTimeoutMs(context) - TIMEOUT_MARGIN_MS
+        }
+
+        private fun screenTimeoutMs(context: Context): Long = try {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT).toLong()
+        } catch (e: Exception) {
+            30_000L
+        }
     }
 
     private var registered = false
@@ -92,9 +109,7 @@ class FlipScreenFallback(private val context: Context, private val onFlip: (open
         }
 
         if (CallManager.getPhoneState() == NoCall) return
-        if (now - appScreenOffAt < APP_SCREEN_OFF_GRACE_MS) return
-        if (proximityHeld) return
-        if (now - lastUserActivityAt >= screenTimeoutMs() - TIMEOUT_MARGIN_MS) return
+        if (screenOffByOther(context)) return
         onFlip(false)
     }
 
@@ -117,11 +132,5 @@ class FlipScreenFallback(private val context: Context, private val onFlip: (open
             offWhileRinging = false
             onFlip(true)
         }
-    }
-
-    private fun screenTimeoutMs(): Long = try {
-        Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT).toLong()
-    } catch (e: Exception) {
-        30_000L
     }
 }

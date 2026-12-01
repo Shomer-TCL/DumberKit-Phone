@@ -19,6 +19,7 @@ import org.fossify.phone.helpers.FLIP_CLOSE_END_ALWAYS
 import org.fossify.phone.helpers.FLIP_CLOSE_END_NOT_SPEAKER
 import org.fossify.phone.helpers.FlipWatcher
 import org.fossify.phone.helpers.OuterCallScreen
+import org.fossify.phone.helpers.PowerKeyHangup
 import org.fossify.phone.helpers.getCallContact
 import org.fossify.phone.models.AudioRoute
 import org.fossify.phone.helpers.NoCall
@@ -28,6 +29,7 @@ import org.greenrobot.eventbus.EventBus
 class CallService : InCallService() {
     private val callNotificationManager by lazy { CallNotificationManager(this) }
     private var flipWatcher: FlipWatcher? = null
+    private var powerKeyHangup: PowerKeyHangup? = null
 
     private val callListener = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
@@ -132,11 +134,16 @@ class CallService : InCallService() {
         if (flipWatcher == null) {
             flipWatcher = FlipWatcher(this) { open -> onFlip(open) }.also { it.start() }
         }
+        if (powerKeyHangup == null) {
+            powerKeyHangup = PowerKeyHangup(this).also { it.start() }
+        }
     }
 
     private fun stopFlipWatcher() {
         flipWatcher?.stop()
         flipWatcher = null
+        powerKeyHangup?.stop()
+        powerKeyHangup = null
     }
 
     /**
