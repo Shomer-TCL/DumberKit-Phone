@@ -1041,6 +1041,11 @@ class CallActivity : SimpleActivity() {
     }
 
     private fun endCall() {
+        if (!isCallEnded && CallManager.getPhoneState() is TwoCalls) {
+            // Declining a waiting call, or ending one of two calls: the other call goes on, so the screen stays.
+            CallManager.reject()
+            return
+        }
         CallManager.reject()
         OuterCallScreen.hide()
         disableProximitySensor()
