@@ -114,6 +114,7 @@
     <string name="port_outer_screen_caller">Show the caller on the outside screen</string>
     <string name="port_outer_screen_none">This phone doesn\'t let apps use its outside screen</string>
     <string name="port_outer_incoming">Incoming call</string>
+    <string name="port_outer_ongoing">On a call</string>
 
     <!-- call recording -->
     <string name="port_record_call">Record</string>

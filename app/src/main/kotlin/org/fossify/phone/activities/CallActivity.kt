@@ -187,9 +187,8 @@ class CallActivity : SimpleActivity() {
         disableProximitySensor()
         CallRecorder.onChange = null
         recordTimerHandler.removeCallbacksAndMessages(null)
-        if (CallManager.getState() != Call.STATE_RINGING) {
-            OuterCallScreen.hide()
-        }
+        // the call may go on: the outside screen keeps showing it without this screen
+        OuterCallScreen.release(this)
 
         if (screenOnWakeLock?.isHeld == true) {
             screenOnWakeLock!!.release()
@@ -945,9 +944,7 @@ class CallActivity : SimpleActivity() {
             runOnUiThread {
                 updateOtherPersonsInfo()
                 updateCallerAvatar(contact, isConference)
-                if (isRinging) {
-                    showOnOuterScreen()
-                }
+                showOnOuterScreen()
                 checkCalledSIMCard()
             }
         }
@@ -993,14 +990,21 @@ class CallActivity : SimpleActivity() {
         }
     }
 
-    /** The caller on the outside screen of a flip, while it rings (when the phone has one Android can draw on). */
+    /**
+     * The caller on the outside screen of a flip, while it rings or once it's answered (when the phone has one
+     * Android can draw on); OuterCallScreen draws it only while the flip is closed.
+     */
     private fun showOnOuterScreen() {
         val contact = callContact ?: return
-        OuterCallScreen.show(this, contact.name, contact.number)
+        val state = CallManager.getState()
+        val ongoing = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING
+        if (isRinging || ongoing) {
+            OuterCallScreen.show(this, contact.name, contact.number, ongoing = !isRinging)
+        }
     }
 
     private fun callStarted() {
-        OuterCallScreen.hide()
+        showOnOuterScreen()
         binding.callRecord.beVisibleIf(config.showRecordButton || CallRecorder.isRecording)
         startAutoRecording()
         enableProximitySensor()

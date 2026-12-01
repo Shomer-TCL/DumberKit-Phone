@@ -9,6 +9,7 @@ import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.PERMISSION_POST_NOTIFICATIONS
 import org.fossify.phone.activities.CallActivity
 import org.fossify.phone.extensions.config
+import org.fossify.phone.extensions.getStateCompat
 import org.fossify.phone.extensions.isOutgoing
 import org.fossify.phone.extensions.keyguardManager
 import org.fossify.phone.extensions.powerManager
@@ -34,9 +35,7 @@ class CallService : InCallService() {
     private val callListener = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             super.onStateChanged(call, state)
-            if (state != Call.STATE_RINGING) {
-                OuterCallScreen.hide()
-            }
+            updateOuterScreen()
             if (state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING) {
                 callNotificationManager.cancelNotification()
             } else {
@@ -52,13 +51,7 @@ class CallService : InCallService() {
         call.registerCallback(callListener)
         startFlipWatcher()
 
-        if (!call.isOutgoing() && call.state == Call.STATE_RINGING) {
-            getCallContact(applicationContext, call) { contact ->
-                if (call.state == Call.STATE_RINGING) {
-                    OuterCallScreen.show(this, contact.name, contact.number)
-                }
-            }
-        }
+        updateOuterScreen()
 
         // Incoming/Outgoing (locked): high priority (FSI)
         // Incoming (unlocked): if user opted in, low priority ➜ manual activity start, otherwise high priority (FSI)
@@ -97,10 +90,11 @@ class CallService : InCallService() {
             CallManager.inCallService = null
             callNotificationManager.cancelNotification()
             stopFlipWatcher()
-            OuterCallScreen.hide()
+            OuterCallScreen.end()
             CallRecorder.stop(this)
         } else {
             callNotificationManager.setupNotification()
+            updateOuterScreen()
             if (wasPrimaryCall) {
                 startActivity(CallActivity.getStartIntent(this))
             }
@@ -125,7 +119,26 @@ class CallService : InCallService() {
         super.onDestroy()
         callNotificationManager.cancelNotification()
         stopFlipWatcher()
-        OuterCallScreen.hide()
+        OuterCallScreen.end()
+    }
+
+    /**
+     * The call on the flip's outside screen: a ringing call as incoming, an answered (or held) one as ongoing,
+     * nothing while it dials or ends. OuterCallScreen draws it only while the flip is closed.
+     */
+    private fun updateOuterScreen() {
+        val call = CallManager.getPrimaryCall()
+        val state = call.getStateCompat()
+        val ongoing = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING
+        if (call == null || !(ongoing || (state == Call.STATE_RINGING && !call.isOutgoing()))) {
+            OuterCallScreen.hide()
+            return
+        }
+        getCallContact(applicationContext, call) { contact ->
+            if (call == CallManager.getPrimaryCall() && call.getStateCompat() == state) {
+                OuterCallScreen.show(this, contact.name, contact.number, ongoing)
+            }
+        }
     }
 
     // ---- flip ----
@@ -151,6 +164,7 @@ class CallService : InCallService() {
      * always, or only when the speaker is off (Settings, Close flip to end). Closing it while it rings does nothing.
      */
     private fun onFlip(open: Boolean) {
+        OuterCallScreen.onFlip(open)
         val state = CallManager.getState()
         if (open) {
             if (state == Call.STATE_RINGING && config.flipOpenAnswer) {
