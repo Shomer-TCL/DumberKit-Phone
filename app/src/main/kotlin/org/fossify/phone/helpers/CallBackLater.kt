@@ -23,9 +23,9 @@ class CallBackLater(private val context: Context) {
         private const val PREFS = "call_back_later"
         private const val KEY_ENTRIES = "entries"
         const val CHANNEL_ID = "call_back_later"
-        const val ACTION_DUE = PATH + "CALL_BACK_DUE"
-        const val ACTION_CALL = PATH + "CALL_BACK_CALL"
-        const val ACTION_DONE = PATH + "CALL_BACK_DONE"
+        const val ACTION_DUE = "org.fossify.phone.action.CALL_BACK_DUE"
+        const val ACTION_CALL = "org.fossify.phone.action.CALL_BACK_CALL"
+        const val ACTION_DONE = "org.fossify.phone.action.CALL_BACK_DONE"
         const val EXTRA_ID = "call_back_id"
 
         // notification ids start here, one per entry
