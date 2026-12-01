@@ -18,6 +18,7 @@ import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.KeyEvent
 import android.view.View
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -149,6 +150,14 @@ private const val FOCUS_RETRY_DELAY_MS = 50L
 
 /** Light or dark theme for popups/dialogs, following the app's background color (or Material You). */
 fun Context.isDpadDarkTheme(): Boolean = getProperBackgroundColor().getContrastColor() == Color.WHITE
+
+/** The answer / Save green: darker on a light screen, so it reads there too. */
+fun Context.dpadSaveGreen(): Int =
+    ContextCompat.getColor(this, if (isDpadDarkTheme()) R.color.dpad_save_green else R.color.port_save_green_on_light)
+
+/** The hang up / Cancel red: darker on a light screen, so it reads there too. */
+fun Context.dpadCancelRed(): Int =
+    ContextCompat.getColor(this, if (isDpadDarkTheme()) R.color.dpad_cancel_red else R.color.port_cancel_red_on_light)
 
 /**
  * The status bar (time, battery, signal) always shows, in [color], with dark icons on a light color and light icons on

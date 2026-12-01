@@ -10,13 +10,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import android.widget.ImageView
 import org.fossify.commons.extensions.applyColorFilter
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.phone.R
 import org.fossify.phone.helpers.applyDpadFocusHighlight
+import org.fossify.phone.helpers.dpadCancelRed
+import org.fossify.phone.helpers.dpadSaveGreen
 
 private const val SQUARE_STEPS = 16
 private const val HUE_STEPS = 36
@@ -99,8 +100,8 @@ class DpadColorPickerScrollView @JvmOverloads constructor(context: Context, attr
 
     private fun setupRows() {
         val textColor = context.getProperTextColor()
-        findViewById<ImageView>(R.id.dpad_save_row_icon).applyColorFilter(ContextCompat.getColor(context, R.color.dpad_save_green))
-        findViewById<ImageView>(R.id.dpad_cancel_row_icon).applyColorFilter(ContextCompat.getColor(context, R.color.dpad_cancel_red))
+        findViewById<ImageView>(R.id.dpad_save_row_icon).applyColorFilter(context.dpadSaveGreen())
+        findViewById<ImageView>(R.id.dpad_cancel_row_icon).applyColorFilter(context.dpadCancelRed())
         findViewById<TextView>(R.id.dpad_save_row_label).setTextColor(textColor)
         findViewById<TextView>(R.id.dpad_cancel_row_label).setTextColor(textColor)
         listOf(cancelRow, saveRow).forEach { it.applyDpadFocusHighlight() }

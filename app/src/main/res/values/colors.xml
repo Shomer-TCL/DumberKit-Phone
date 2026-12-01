@@ -11,7 +11,10 @@
     <color name="default_text_color">#FF202124</color>
 
     <!-- Call arrows on a light background: the standard ones are too pale there -->
-    <color name="port_missed_call_on_light">#FFD32F2F</color>
-    <color name="port_outgoing_call_on_light">#FF2E7D32</color>
-    <color name="port_incoming_call_on_light">#FF1976D2</color>
+    <color name="port_missed_call_on_light">#FFC62828</color>
+    <color name="port_outgoing_call_on_light">#FF1B5E20</color>
+    <color name="port_incoming_call_on_light">#FF1565C0</color>
+    <!-- answer / Save green and hang up / Cancel red on a light screen (the brighter dpad_* ones are for dark screens) -->
+    <color name="port_save_green_on_light">#FF1B5E20</color>
+    <color name="port_cancel_red_on_light">#FFC62828</color>
 </resources>

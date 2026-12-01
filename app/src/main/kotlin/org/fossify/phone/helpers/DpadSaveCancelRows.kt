@@ -3,7 +3,6 @@ package org.fossify.phone.helpers
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import org.fossify.phone.R
 import org.fossify.commons.extensions.applyColorFilter
 import org.fossify.commons.extensions.getProperTextColor
@@ -15,8 +14,8 @@ import org.fossify.commons.extensions.getProperTextColor
 fun setupDpadSaveCancelRows(rows: View, onCancel: () -> Unit, onSave: () -> Unit): View {
     val context = rows.context
     val textColor = context.getProperTextColor()
-    rows.findViewById<ImageView>(R.id.dpad_save_row_icon).applyColorFilter(ContextCompat.getColor(context, R.color.dpad_save_green))
-    rows.findViewById<ImageView>(R.id.dpad_cancel_row_icon).applyColorFilter(ContextCompat.getColor(context, R.color.dpad_cancel_red))
+    rows.findViewById<ImageView>(R.id.dpad_save_row_icon).applyColorFilter(context.dpadSaveGreen())
+    rows.findViewById<ImageView>(R.id.dpad_cancel_row_icon).applyColorFilter(context.dpadCancelRed())
     rows.findViewById<TextView>(R.id.dpad_save_row_label).setTextColor(textColor)
     rows.findViewById<TextView>(R.id.dpad_cancel_row_label).setTextColor(textColor)
 

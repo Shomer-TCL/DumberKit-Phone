@@ -18,7 +18,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.appbar.MaterialToolbar
 import org.fossify.commons.FossifyApp
@@ -38,6 +37,8 @@ import org.fossify.commons.helpers.PREFS_KEY
 import org.fossify.commons.helpers.SIDELOADING_FALSE
 import org.fossify.commons.views.MyAppBarLayout
 import org.fossify.phone.helpers.applyDpadFocusHighlight
+import org.fossify.phone.helpers.dpadCancelRed
+import org.fossify.phone.helpers.dpadSaveGreen
 import org.fossify.phone.helpers.dpadCompactTopBar
 import org.fossify.phone.helpers.ignoreTouches
 import org.fossify.phone.helpers.removeModdedAppWarning
@@ -137,8 +138,8 @@ class App : FossifyApp() {
             }
         }
 
-        holder.findViewById<ImageView>(R.id.dpad_save_row_icon)?.applyColorFilter(ContextCompat.getColor(activity, R.color.dpad_save_green))
-        holder.findViewById<ImageView>(R.id.dpad_cancel_row_icon)?.applyColorFilter(ContextCompat.getColor(activity, R.color.dpad_cancel_red))
+        holder.findViewById<ImageView>(R.id.dpad_save_row_icon)?.applyColorFilter(activity.dpadSaveGreen())
+        holder.findViewById<ImageView>(R.id.dpad_cancel_row_icon)?.applyColorFilter(activity.dpadCancelRed())
     }
 
     /**

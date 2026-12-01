@@ -21,7 +21,6 @@ import android.widget.TextView
 import android.graphics.drawable.GradientDrawable
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
-import androidx.core.content.ContextCompat
 import androidx.core.os.postDelayed
 import org.fossify.phone.dialogs.DpadRadioGroupDialog
 import org.fossify.phone.dialogs.QuickReplyPickerDialog
@@ -302,8 +301,8 @@ class CallActivity : SimpleActivity() {
         callDivider.setBackgroundColor(textColor)
         callSimId.setTextColor(textColor.getContrastColor())
 
-        val green = ContextCompat.getColor(this@CallActivity, R.color.dpad_save_green)
-        val red = ContextCompat.getColor(this@CallActivity, R.color.dpad_cancel_red)
+        val green = dpadSaveGreen()
+        val red = dpadCancelRed()
         callAcceptIcon.applyColorFilter(green)
         callDeclineIcon.applyColorFilter(red)
     }
@@ -312,7 +311,7 @@ class CallActivity : SimpleActivity() {
     private fun updateRowColors() {
         val textColor = getProperTextColor()
         val primary = getProperPrimaryColor()
-        val red = ContextCompat.getColor(this, R.color.dpad_cancel_red)
+        val red = dpadCancelRed()
         rowIcons.forEach { (row, icon) ->
             val fill = when {
                 row == binding.callEnd -> red
