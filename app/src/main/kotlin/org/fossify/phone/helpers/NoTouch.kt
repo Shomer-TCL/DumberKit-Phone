@@ -87,6 +87,7 @@ private fun coverOtherWindows() {
         }
 
         root.setTag(R.id.dpad_touch_blocker, true)
+        SoftKeys.leftKeyCloses(root)
         // the dialog's content may still be filled in right after it opens
         root.post { prepareWindowForKeys(root) }
         if (root.context.config.dpadTouchEnabled) {

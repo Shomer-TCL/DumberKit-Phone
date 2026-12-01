@@ -1,6 +1,8 @@
 package org.fossify.phone.helpers
 
 import android.app.Activity
+import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.Window
@@ -42,6 +44,29 @@ object SoftKeys {
 
     private class LeftAsMenu(private val inner: Window.Callback) : Window.Callback by inner {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean = inner.dispatchKeyEvent(leftAsMenu(event))
+    }
+
+    /**
+     * In a popup menu or dialog of the app, the left softkey closes it, like Back: the same key that opened the menu
+     * closes it again. Only when the window doesn't use the key itself (a dialog of ours with its own softkeys keeps
+     * them). Acts on key up, so the release doesn't reach the screen below and open its menu again.
+     */
+    fun leftKeyCloses(root: View) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return
+        }
+        root.addOnUnhandledKeyEventListener { view, event ->
+            if (!isLeft(event.keyCode)) {
+                return@addOnUnhandledKeyEventListener false
+            }
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                // the window's own Back handling closes it (a popup dismisses, a dialog cancels)
+                val now = SystemClock.uptimeMillis()
+                view.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0))
+                view.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0))
+            }
+            true
+        }
     }
 
     /** Puts the two labels on a bar; 0 leaves that side empty. */
