@@ -971,12 +971,19 @@ class MainActivity : SimpleActivity() {
                 return false
             }
 
+            // held keys repeat: Search, Call and # act once per press, so a slow screen can't open twice or call twice
             KeyEvent.KEYCODE_SEARCH -> {
+                if (event.repeatCount > 0) {
+                    return true
+                }
                 openSearch()
                 return true
             }
 
             KeyEvent.KEYCODE_CALL -> {
+                if (event.repeatCount > 0) {
+                    return true
+                }
                 // during a call the green key goes back to the call screen instead of dialing a second call
                 if (CallManager.hasActiveCall()) {
                     startActivity(CallActivity.getStartIntent(this))
@@ -994,6 +1001,9 @@ class MainActivity : SimpleActivity() {
             KeyEvent.KEYCODE_POUND -> {
                 if (inEditText) {
                     return false
+                }
+                if (event.repeatCount > 0) {
+                    return true
                 }
 
                 when (val item = getFocusedItem()) {
