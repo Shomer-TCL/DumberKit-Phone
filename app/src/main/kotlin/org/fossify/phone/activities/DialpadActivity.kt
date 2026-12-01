@@ -46,6 +46,7 @@ import org.fossify.phone.extensions.startCallWithConfirmationCheck
 import org.fossify.phone.helpers.MAX_SPEED_DIAL_CODE
 import org.fossify.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import org.fossify.phone.helpers.CallManager
+import org.fossify.phone.extensions.startContactDetailsIntent
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.helpers.ToneGeneratorHelper
 import org.fossify.phone.helpers.dpadPopupMenu
@@ -156,6 +157,24 @@ class DialpadActivity : SimpleActivity() {
 
     // ---- keys ----
 
+    /**
+     * OK on a suggested contact opens that contact (the green key calls it). Caught here, before the row,
+     * because the row would otherwise take OK as its click, which calls.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+        if (ok && !binding.dialpadNumber.isFocused) {
+            val contact = focusedContact()
+            if (contact != null) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    startContactDetailsIntent(contact)
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val char = dialChar(keyCode)
         if (char != null) {
@@ -191,13 +210,14 @@ class DialpadActivity : SimpleActivity() {
             }
 
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                // OK on a contact is its click (calls it), on the number it calls the number
+                // OK on the number calls it (OK on a suggested contact: see dispatchKeyEvent)
                 if (binding.dialpadNumber.isFocused) {
                     if (event.repeatCount == 0) {
                         callFocusedOrTyped()
                     }
                     return true
                 }
+
             }
 
             KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -335,30 +355,50 @@ class DialpadActivity : SimpleActivity() {
 
     // ---- menu ----
 
+    /** The suggested contact the focus is on, or null when the focus is on the number. */
+    private fun focusedContact(): Contact? {
+        val list = binding.dialpadList
+        val row = currentFocus?.let { list.findContainingItemView(it) } ?: return null
+        val position = list.getChildAdapterPosition(row)
+        return (list.adapter as? ContactsAdapter)?.contacts?.getOrNull(position)
+    }
+
+    /** The menu works on the focused suggestion when there is one, else on the typed number. */
     private fun showMenu() {
+        val contact = focusedContact()
+        val target = contact?.phoneNumbers?.firstOrNull()?.normalizedNumber ?: number
+        val targetName = contact?.getNameToDisplay() ?: target
         dpadPopupMenu(binding.dialpadNumber).apply {
             menu.apply {
-                if (number.isNotEmpty()) {
+                if (contact != null) {
+                    add(0, R.id.dpad_open_contact, 0, R.string.port_open_contact)
+                }
+                if (target.isNotEmpty()) {
                     if (areMultipleSIMsAvailable()) {
                         add(0, R.id.dpad_call_with_sim, 0, R.string.select_sim)
                     }
-                    add(0, R.id.add_number_to_contact, 1, R.string.add_number_to_contact)
+                    if (contact == null) {
+                        add(0, R.id.add_number_to_contact, 1, R.string.add_number_to_contact)
+                    }
                     add(0, R.id.dpad_send_sms, 2, org.fossify.commons.R.string.send_sms)
-                    add(0, R.id.dpad_add_pause, 3, R.string.dpad_add_pause)
-                    add(0, R.id.dpad_add_wait, 4, R.string.dpad_add_wait)
+                    if (contact == null) {
+                        add(0, R.id.dpad_add_pause, 3, R.string.dpad_add_pause)
+                        add(0, R.id.dpad_add_wait, 4, R.string.dpad_add_wait)
+                    }
                 }
                 add(0, R.id.dpad_speed_dial, 5, R.string.speed_dial)
             }
 
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
+                    R.id.dpad_open_contact -> contact?.let { startContactDetailsIntent(it) }
                     R.id.dpad_call_with_sim -> {
                         callStarted = true
-                        startCallWithConfirmationCheck(recipient = number, name = number, forceSimSelector = true)
+                        startCallWithConfirmationCheck(recipient = target, name = targetName, forceSimSelector = true)
                     }
 
-                    R.id.add_number_to_contact -> startAddContactIntent(number)
-                    R.id.dpad_send_sms -> launchSendSMSIntent(number)
+                    R.id.add_number_to_contact -> startAddContactIntent(target)
+                    R.id.dpad_send_sms -> launchSendSMSIntent(target)
                     R.id.dpad_add_pause -> type(',')
                     R.id.dpad_add_wait -> type(';')
                     R.id.dpad_speed_dial -> startActivity(Intent(this@DialpadActivity, ManageSpeedDialActivity::class.java))
@@ -509,9 +549,12 @@ class DialpadActivity : SimpleActivity() {
             startCallWithConfirmationCheck(number, name ?: number)
             clearNumberWithDelay()
         } else {
-            // empty: Call puts the last dialed number in, like on most phones
-            RecentsHelper(this).getRecentCalls(queryLimit = 1) {
-                val mostRecentNumber = it.firstOrNull()?.phoneNumber
+            // empty: Call puts the last dialed number in, like on most phones; codes such as *#06# are skipped
+            RecentsHelper(this).getRecentCalls(queryLimit = 30) { calls ->
+                val mostRecentNumber = calls.firstOrNull { call ->
+                    val n = call.phoneNumber
+                    n.isNotEmpty() && !n.contains('*') && !n.contains('#')
+                }?.phoneNumber
                 if (!mostRecentNumber.isNullOrEmpty()) {
                     runOnUiThread { setNumber(mostRecentNumber) }
                 }

@@ -6,6 +6,7 @@
     <item name="dpad_toggle_favorite" type="id" />
     <item name="dpad_edit" type="id" />
     <item name="dpad_call_with_sim" type="id" />
+    <item name="dpad_open_contact" type="id" />
     <item name="dpad_send_sms" type="id" />
     <item name="dpad_add_pause" type="id" />
     <item name="dpad_add_wait" type="id" />
