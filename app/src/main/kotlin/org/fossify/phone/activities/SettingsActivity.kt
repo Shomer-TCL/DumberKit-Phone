@@ -341,7 +341,7 @@ class SettingsActivity : SimpleActivity() {
 
         settingsRecordings.text = CallRecorder.describeRecordings(this@SettingsActivity)
         settingsRecordingsHolder.setOnClickListener {
-            RecordingsDialog(this@SettingsActivity) { setupRecording() }
+            RecordingsDialog(this@SettingsActivity, onDone = { setupRecording() })
         }
     }
 

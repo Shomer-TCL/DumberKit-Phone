@@ -10,6 +10,7 @@ import android.widget.TextView
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
 import org.fossify.phone.helpers.CallBackLater
+import org.fossify.phone.helpers.CallRecorder
 import android.graphics.drawable.Drawable
 import android.provider.CallLog.Calls
 import android.text.SpannableString
@@ -62,6 +63,7 @@ import org.fossify.phone.databinding.ItemRecentsDateBinding
 import org.fossify.phone.dialogs.AddCallBackLaterDialog
 import org.fossify.phone.dialogs.NumberHistoryDialog
 import org.fossify.phone.dialogs.ShowGroupedCallsDialog
+import org.fossify.phone.dialogs.RecordingsDialog
 import org.fossify.phone.extensions.areMultipleSIMsAvailable
 import org.fossify.phone.extensions.callContactWithSimWithConfirmationCheck
 import org.fossify.phone.extensions.config
@@ -794,7 +796,16 @@ class RecentCallsAdapter(
         }
     }
 
-    private fun bindShade(binding: ItemRecentCallBinding, call: RecentCall, contact: Contact?) {
+    /** After a recording was deleted: the call's actions are built again, the focus back on them. */
+    private fun refreshShade(call: RecentCall) {
+        val position = currentList.indexOfFirst { it is RecentCall && it.id == call.id }
+        if (position >= 0 && expandedCallId == call.id) {
+            focusShadeOnBind = true
+            notifyItemChanged(position)
+        }
+    }
+
+        private fun bindShade(binding: ItemRecentCallBinding, call: RecentCall, contact: Contact?) {
         val shade = binding.itemRecentsActions
         if (shade.childCount > 0) {
             shade.removeAllViews()
@@ -818,6 +829,13 @@ class RecentCallsAdapter(
             }
             actions.add(R.string.port_number_history to { NumberHistoryDialog(simpleActivity, call.phoneNumber, shownName) })
             actions.add(R.string.port_call_back_later to { AddCallBackLaterDialog(simpleActivity, call.phoneNumber, shownName) })
+        }
+        // the recordings made during this call (or the calls grouped on this row): play or delete them by keys
+        val recordings = CallRecorder.forCalls(activity, call.groupedCalls ?: listOf(call))
+        if (recordings.isNotEmpty()) {
+            actions.add(R.string.port_call_recording to {
+                RecordingsDialog(activity, only = recordings, onDone = { refreshShade(call) })
+            })
         }
         actions.add(R.string.port_more_actions to { showPopupMenu(binding.overflowMenuAnchor, call) })
 
