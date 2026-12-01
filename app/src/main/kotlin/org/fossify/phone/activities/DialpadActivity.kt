@@ -129,6 +129,11 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onStop() {
         super.onStop()
+        // leaving the dialer in any way (a call, End to the launcher, closing the flip, the screen going off) throws
+        // the typed digits away, so the next number never starts with the old one
+        if (!isChangingConfigurations) {
+            setNumber("")
+        }
         // the call screen took over: after the call the app returns to the call history, not to an empty dialer
         if (callStarted && !isChangingConfigurations) {
             finish()
