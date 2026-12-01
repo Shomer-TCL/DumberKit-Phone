@@ -351,8 +351,8 @@ class CallActivity : SimpleActivity() {
     private fun canToggleRecording() = CallRecorder.isRecording || CallManager.getPrimaryCall()?.getStateCompat() == Call.STATE_ACTIVE
 
     /**
-     * ↑ record, ↓ mute, ← add call (swap with two calls), → hold (merge with two calls), OK speaker.
-     * The key that woke the display up is skipped, like the green key's.
+     * ↑ record, ↓ mute, ← add call (swap with two calls), → hold (merge with two calls). OK does nothing: the speaker
+     * is on the right softkey and in Call options. The key that woke the display up is skipped, like the green key's.
      */
     private fun handleCallDpadKey(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || SystemClock.uptimeMillis() - resumedAt <= WAKE_KEY_GRACE_MS) {
@@ -365,7 +365,6 @@ class CallActivity : SimpleActivity() {
                 KeyEvent.KEYCODE_DPAD_DOWN -> callToggleMicrophone.performClick()
                 KeyEvent.KEYCODE_DPAD_LEFT -> dpadLeftRow()?.performClick()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> dpadRightRow()?.performClick()
-                else -> callToggleSpeaker.performClick()
             }
         }
         return true
@@ -373,7 +372,6 @@ class CallActivity : SimpleActivity() {
 
     /** The diamond under the round buttons: each key's action as it stands now, greyed out when it can't be used. */
     private fun updateDpadDiamond() = binding.apply {
-        val bluetoothConnected = CallManager.getSupportedAudioRoutes().contains(AudioRoute.BLUETOOTH)
         val up = if (CallRecorder.isRecording) R.string.port_dpad_stop_record else R.string.port_dpad_record
         val down = if (isMicrophoneOff) R.string.port_dpad_unmute else R.string.port_dpad_mute
         val left = if (callSwap.isVisible()) R.string.port_dpad_swap else R.string.port_dpad_add_call
@@ -382,21 +380,11 @@ class CallActivity : SimpleActivity() {
             holdLabel == R.string.resume_call -> R.string.port_dpad_resume
             else -> R.string.port_dpad_hold
         }
-        val ok = when {
-            bluetoothConnected -> R.string.port_dpad_audio
-            isSpeakerOn -> R.string.port_dpad_earpiece
-            else -> R.string.port_dpad_speaker
-        }
 
         setDpadLabel(callDpadUp, R.string.port_dpad_key_up, up, canToggleRecording())
         setDpadLabel(callDpadDown, R.string.port_dpad_key_down, down, true)
         setDpadLabel(callDpadLeft, R.string.port_dpad_key_left, left, dpadLeftRow() != null)
         setDpadLabel(callDpadRight, R.string.port_dpad_key_right, right, dpadRightRow() != null)
-        setDpadLabel(callDpadOk, R.string.port_dpad_key_ok, ok, true)
-        callDpadOk.background = GradientDrawable().apply {
-            cornerRadius = resources.getDimension(R.dimen.small_margin)
-            setStroke(resources.displayMetrics.density.toInt().coerceAtLeast(1), getProperTextColor().adjustAlpha(0.5f))
-        }
     }
 
     private fun setDpadLabel(label: TextView, keyFormat: Int, action: Int, usable: Boolean) {
@@ -579,7 +567,7 @@ class CallActivity : SimpleActivity() {
                 return true
             }
 
-            // the D-pad diamond: each key is one action, nothing to move between
+            // the D-pad diamond: each arrow is one action, nothing to move between; OK does nothing
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                 if (isCallEnded || !binding.ongoingCallHolder.isVisible()) {

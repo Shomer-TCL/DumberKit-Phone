@@ -212,7 +212,6 @@
     <string name="port_dpad_key_down">▼ %s</string>
     <string name="port_dpad_key_left">◀ %s</string>
     <string name="port_dpad_key_right">%s ▶</string>
-    <string name="port_dpad_key_ok">OK %s</string>
     <string name="port_dpad_record">Record</string>
     <string name="port_dpad_stop_record">Stop rec</string>
     <string name="port_dpad_mute">Mute</string>
@@ -222,7 +221,4 @@
     <string name="port_dpad_hold">Hold</string>
     <string name="port_dpad_resume">Resume</string>
     <string name="port_dpad_merge">Merge</string>
-    <string name="port_dpad_speaker">Speaker</string>
-    <string name="port_dpad_earpiece">Earpiece</string>
-    <string name="port_dpad_audio">Audio</string>
 </resources>

@@ -312,7 +312,7 @@
 
         </LinearLayout>
 
-        <!-- the D-pad diamond: one label per key, the middle one is OK -->
+        <!-- the D-pad diamond: one label per arrow key (OK does nothing during a call) -->
         <LinearLayout
             android:id="@+id/call_dpad_diamond"
             android:layout_width="match_parent"
@@ -340,24 +340,16 @@
                     style="@style/PortCallDpadLabel"
                     android:layout_width="0dp"
                     android:layout_weight="1"
+                    android:layout_marginEnd="@dimen/medium_margin"
                     android:gravity="end"
                     tools:text="◀ Add call" />
-
-                <TextView
-                    android:id="@+id/call_dpad_ok"
-                    style="@style/PortCallDpadLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_marginStart="@dimen/small_margin"
-                    android:layout_marginEnd="@dimen/small_margin"
-                    android:paddingStart="@dimen/small_margin"
-                    android:paddingEnd="@dimen/small_margin"
-                    tools:text="OK Speaker" />
 
                 <TextView
                     android:id="@+id/call_dpad_right"
                     style="@style/PortCallDpadLabel"
                     android:layout_width="0dp"
                     android:layout_weight="1"
+                    android:layout_marginStart="@dimen/medium_margin"
                     android:gravity="start"
                     tools:text="Hold ▶" />
             </LinearLayout>

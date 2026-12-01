@@ -82,13 +82,18 @@ Android only silences the ringing with it.
 
 ### During a call
 
-On many keypad phones the arrows ↑ / ↓ set the volume during a call, so the call screen uses a row of round buttons
-instead: **← / →** pick one, **OK** uses it, and its name and state are shown underneath (*Speaker: On*).
+Each arrow key does one thing; the labels under the round buttons show what each arrow does right now, greyed out
+when it can't be used. The round buttons only show what is on.
 
 | Key | What it does |
 | --- | --- |
-| **← / →** | Speaker, mute, hold, add call, hang up (swap and merge with two calls) |
-| **OK** | Use the selected button |
+| **↑** | Record the call, or stop recording |
+| **↓** | Mute or unmute |
+| **←** | Add a call (swap with two calls) |
+| **→** | Hold or resume (merge with two calls) |
+| **OK** | Nothing |
+| **Left soft key** | Call options: every action of the call screen in one list, and the hang-up timer |
+| **Right soft key** | Speaker or earpiece (a list of audio routes with Bluetooth connected) |
 | **0–9**, **\***, **#** | Send tones, for automated lines |
 | **Call** (green key) | Turn the screen off; green or Back turns it on again |
 | **End** (red key) | Hang up – with the screen on and Android's *Power button ends call* switched on |
