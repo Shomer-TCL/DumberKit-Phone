@@ -194,4 +194,8 @@
     <string name="port_contacts_menu">Contacts</string>
     <string name="port_softkey_options">Options</string>
     <string name="port_call_options">Call options</string>
+    <string name="port_ringer_vibrate">Vibrate</string>
+    <string name="port_ringer_normal">Ringer on</string>
+    <string name="port_ringer_silent">Silent</string>
+    <string name="port_vibrate_needs_dnd">Allow Do Not Disturb access for Phone, then hold # again</string>
 </resources>

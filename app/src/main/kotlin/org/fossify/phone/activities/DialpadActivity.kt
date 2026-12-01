@@ -284,7 +284,11 @@ class DialpadActivity : SimpleActivity() {
             KeyEvent.KEYCODE_POUND -> {
                 digitLongPressed = true
                 stopTone()
-                if (number.endsWith("#")) {
+                // hold # with nothing else typed: vibrate on, or back to how the ringer was
+                if (number == "#") {
+                    setNumber("")
+                    toggleVibrate()
+                } else if (number.endsWith("#")) {
                     setNumber(number.dropLast(1) + ";")
                 }
                 return true
@@ -577,6 +581,39 @@ class DialpadActivity : SimpleActivity() {
             delay(1000)
             setNumber("")
         }
+    }
+
+    /** Ringer to vibrate, or from vibrate back to the mode it had before (ring, unless it was silent). */
+    private fun toggleVibrate() {
+        val audioManager = getSystemService(android.media.AudioManager::class.java) ?: return
+        val current = audioManager.ringerMode
+        val target = if (current == android.media.AudioManager.RINGER_MODE_VIBRATE) {
+            config.ringerBeforeVibrate.takeIf { it != android.media.AudioManager.RINGER_MODE_VIBRATE }
+                ?: android.media.AudioManager.RINGER_MODE_NORMAL
+        } else {
+            android.media.AudioManager.RINGER_MODE_VIBRATE
+        }
+        try {
+            audioManager.ringerMode = target
+        } catch (e: SecurityException) {
+            // leaving or entering silent counts as Do Not Disturb: Android asks for that access first
+            toast(R.string.port_vibrate_needs_dnd, android.widget.Toast.LENGTH_LONG)
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            } catch (e: Exception) {
+            }
+            return
+        }
+        if (target == android.media.AudioManager.RINGER_MODE_VIBRATE) {
+            config.ringerBeforeVibrate = current
+        }
+        toast(
+            when (audioManager.ringerMode) {
+                android.media.AudioManager.RINGER_MODE_VIBRATE -> R.string.port_ringer_vibrate
+                android.media.AudioManager.RINGER_MODE_SILENT -> R.string.port_ringer_silent
+                else -> R.string.port_ringer_normal
+            }
+        )
     }
 
     @android.annotation.SuppressLint("MissingPermission")

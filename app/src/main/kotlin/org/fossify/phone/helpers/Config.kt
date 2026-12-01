@@ -212,6 +212,11 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getInt(ANSWER_WITH, ANSWER_WITH_TALK)
         set(answerWith) = prefs.edit().putInt(ANSWER_WITH, answerWith).apply()
 
+    /** The ringer mode before holding # in the dialer switched to vibrate, to go back to. */
+    var ringerBeforeVibrate: Int
+        get() = prefs.getInt("port_ringer_before_vibrate", android.media.AudioManager.RINGER_MODE_NORMAL)
+        set(mode) = prefs.edit().putInt("port_ringer_before_vibrate", mode).apply()
+
     /** On a flip phone, opening the flip answers a ringing call. */
     var flipOpenAnswer: Boolean
         get() = prefs.getBoolean(FLIP_OPEN_ANSWER, true)
