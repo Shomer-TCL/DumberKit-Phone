@@ -67,6 +67,7 @@ class CallActivity : SimpleActivity() {
     private var isSpeakerOn = false
     private var isMicrophoneOff = false
     private var isCallEnded = false
+    private var ringingKeyDownTime = -1L
     private var autoRecordStarted = false
     private var isRingingSilenced = false
     private var callContact: CallContact? = null
@@ -499,7 +500,16 @@ class CallActivity : SimpleActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isRinging) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                ringingKeyDownTime = event.downTime
+            }
             return handleRingingKey(event)
+        }
+
+        // the rest of a press that began while the call was ringing (it answered or declined it): its key up must not
+        // also open the Call options or switch the speaker on the screen that follows
+        if (event.downTime == ringingKeyDownTime) {
+            return true
         }
 
         // the green key turns the display off during a call; the key that woke the display up (it may come in right
