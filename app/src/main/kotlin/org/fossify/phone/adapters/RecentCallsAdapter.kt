@@ -837,6 +837,13 @@ class RecentCallsAdapter(
                 RecordingsDialog(activity, only = recordings, onDone = { refreshShade(call) })
             })
         }
+        // block straight from the list (asks first); unblocking stays in the menu's "Blocked numbers"
+        if (!call.isUnknownNumber && isNougatPlus()) {
+            actions.add(R.string.block_number to {
+                selectedKeys.add(call.id)
+                tryBlocking()
+            })
+        }
         actions.add(R.string.port_more_actions to { showPopupMenu(binding.overflowMenuAnchor, call) })
 
         val padding = resources.getDimension(R.dimen.normal_margin).toInt()
