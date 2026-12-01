@@ -41,6 +41,10 @@ object CallRecorder {
     private var number = ""
     var isRecording = false
         private set
+
+    /** When the running recording started (elapsedRealtime), for the timer on the call screen; 0 when none. */
+    var startedAt = 0L
+        private set
     var onChange: ((Boolean) -> Unit)? = null
 
     fun folder(context: Context): File {
@@ -191,6 +195,7 @@ object CallRecorder {
     private fun tryFrom(context: Context, order: List<Int>): Boolean {
         for ((index, source) in order.withIndex()) {
             if (begin(context, source)) {
+                startedAt = android.os.SystemClock.elapsedRealtime()
                 isRecording = true
                 onChange?.invoke(true)
                 context.toast(context.getString(R.string.port_recording_with, sourceName(context, source)))
@@ -221,6 +226,7 @@ object CallRecorder {
         release(deleteFile = true)
         if (!tryFrom(context, rest)) {
             isRecording = false
+            startedAt = 0L
             onChange?.invoke(false)
         }
     }
@@ -260,6 +266,7 @@ object CallRecorder {
         val saved = file
         release(deleteFile = false)
         isRecording = false
+        startedAt = 0L
         if (wasRecording) {
             onChange?.invoke(false)
             if (saved != null && saved.exists()) {

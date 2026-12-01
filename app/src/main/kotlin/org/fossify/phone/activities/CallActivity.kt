@@ -91,6 +91,7 @@ class CallActivity : SimpleActivity() {
 
     // a long call dims the screen (Android turns it off after the phone's screen timeout), Back or green lights it up
     private val dimHandler = Handler(Looper.getMainLooper())
+    private val recordTimerHandler = Handler(Looper.getMainLooper())
     private val shadeHandler = Handler(Looper.getMainLooper())
     private val screenOffHandler = Handler(Looper.getMainLooper())
     private var isScreenResumed = false
@@ -179,6 +180,7 @@ class CallActivity : SimpleActivity() {
         CallManager.removeListener(callCallback)
         disableProximitySensor()
         CallRecorder.onChange = null
+        recordTimerHandler.removeCallbacksAndMessages(null)
         if (CallManager.getState() != Call.STATE_RINGING) {
             OuterCallScreen.hide()
         }
@@ -228,10 +230,37 @@ class CallActivity : SimpleActivity() {
         }
         callEnd.setOnClickListener { endCall() }
         callRecord.setOnClickListener { toggleRecording() }
-        CallRecorder.onChange = { recording -> runOnUiThread { setRowActive(binding.callRecord, recording) } }
+        CallRecorder.onChange = { recording ->
+            runOnUiThread {
+                setRowActive(binding.callRecord, recording)
+                updateRecordTimer()
+            }
+        }
         if (CallRecorder.isRecording) {
             setRowActive(callRecord, true)
         }
+        updateRecordTimer()
+    }
+
+    /** "● REC 01:23" under the caller while the call is recorded, ticking each second; gone when it stops. */
+    private val recordTimerTick = object : Runnable {
+        override fun run() {
+            updateRecordTimer()
+        }
+    }
+
+    private fun updateRecordTimer() {
+        recordTimerHandler.removeCallbacks(recordTimerTick)
+        val label = binding.callRecordTimerLabel
+        val startedAt = CallRecorder.startedAt
+        if (!CallRecorder.isRecording || startedAt == 0L || isDestroyed) {
+            label.beGone()
+            return
+        }
+        val seconds = ((android.os.SystemClock.elapsedRealtime() - startedAt) / 1000).toInt().coerceAtLeast(0)
+        label.text = getString(R.string.port_rec_timer, seconds.getFormattedDuration())
+        label.beVisible()
+        recordTimerHandler.postDelayed(recordTimerTick, 1000L)
     }
 
     // ---- recording ----

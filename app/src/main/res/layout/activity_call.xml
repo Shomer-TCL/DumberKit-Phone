@@ -146,6 +146,20 @@
         android:textSize="@dimen/dpad_call_small_text_size"
         android:visibility="gone" />
 
+    <!-- while the call is recorded: "● REC 01:23", how long the recording runs -->
+    <TextView
+        android:id="@+id/call_record_timer_label"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:maxLines="1"
+        android:paddingStart="@dimen/activity_margin"
+        android:paddingEnd="@dimen/activity_margin"
+        android:textColor="#FFE53935"
+        android:textSize="@dimen/dpad_call_small_text_size"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- the caller's photo (or a letter / person icon) in the free space between the name and the buttons -->
     <FrameLayout
         android:id="@+id/caller_avatar_holder"

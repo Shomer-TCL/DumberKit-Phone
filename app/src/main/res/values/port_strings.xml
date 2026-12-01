@@ -138,6 +138,7 @@
     <string name="port_play_failed">Couldn\'t play it</string>
     <string name="port_delete_failed">Couldn\'t delete it</string>
     <string name="port_call_recording">Recording</string>
+    <string name="port_rec_timer">● REC %s</string>
     <string name="port_delete_recording_confirm">Delete this recording? Its copy in Music/phone-recordings goes too.</string>
     <string name="port_back_to_list">Back to the list</string>
     <string name="port_no_number">No number to call</string>
