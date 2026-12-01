@@ -928,6 +928,11 @@ class MainActivity : SimpleActivity() {
             }
 
             KeyEvent.KEYCODE_CALL -> {
+                // during a call the green key goes back to the call screen instead of dialing a second call
+                if (CallManager.hasActiveCall()) {
+                    startActivity(CallActivity.getStartIntent(this))
+                    return true
+                }
                 when (val item = getFocusedItem()) {
                     is Contact -> startCallWithConfirmationCheck(item)
                     is RecentCall -> if (!item.isUnknownNumber) startCallWithConfirmationCheck(item.phoneNumber, item.name)

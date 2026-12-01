@@ -45,6 +45,7 @@ import org.fossify.phone.extensions.startAddContactIntent
 import org.fossify.phone.extensions.startCallWithConfirmationCheck
 import org.fossify.phone.helpers.MAX_SPEED_DIAL_CODE
 import org.fossify.phone.helpers.DIALPAD_TONE_LENGTH_MS
+import org.fossify.phone.helpers.CallManager
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.helpers.ToneGeneratorHelper
 import org.fossify.phone.helpers.dpadPopupMenu
@@ -178,7 +179,13 @@ class DialpadActivity : SimpleActivity() {
 
             KeyEvent.KEYCODE_CALL -> {
                 if (event.repeatCount == 0) {
-                    callFocusedOrTyped()
+                    // during a call, with nothing typed and nothing picked, the green key goes back to the call
+                    val rowFocused = currentFocus?.let { binding.dialpadList.findContainingItemView(it) } != null
+                    if (number.isEmpty() && !rowFocused && CallManager.hasActiveCall()) {
+                        startActivity(CallActivity.getStartIntent(this))
+                    } else {
+                        callFocusedOrTyped()
+                    }
                 }
                 return true
             }

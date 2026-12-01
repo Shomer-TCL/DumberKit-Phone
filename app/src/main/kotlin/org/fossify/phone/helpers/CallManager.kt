@@ -105,6 +105,9 @@ class CallManager {
             }
         }
 
+        /** True while a call is ringing, dialing, held or talking: the green key then goes back to it. */
+        fun hasActiveCall(): Boolean = getPhoneState() != NoCall
+
         fun getPhoneState(): PhoneState {
             return when (calls.size) {
                 0 -> NoCall
