@@ -13,6 +13,7 @@ import org.fossify.phone.activities.SimpleActivity
 import org.fossify.phone.adapters.RecentCallsAdapter
 import org.fossify.phone.databinding.DialogNumberHistoryBinding
 import org.fossify.phone.extensions.config
+import org.fossify.phone.helpers.CallArchive
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.models.RecentCall
 
@@ -70,12 +71,12 @@ class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val 
     }
 
     companion object {
-        // the call log holds a few thousand rows at most, so look them all through
+        // the call log holds a few thousand rows at most, so look them all through; older calls come from the archive
         private const val ALL_CALLS_LIMIT = 10000
 
         fun loadCallsForNumber(activity: SimpleActivity, number: String, callback: (List<RecentCall>) -> Unit) {
             RecentsHelper(activity).getRecentCalls(queryLimit = ALL_CALLS_LIMIT) { calls ->
-                callback(calls.filter { PhoneNumberUtils.compare(it.phoneNumber, number) })
+                callback(CallArchive.get(activity).mergeWith(calls.filter { PhoneNumberUtils.compare(it.phoneNumber, number) }, number))
             }
         }
     }

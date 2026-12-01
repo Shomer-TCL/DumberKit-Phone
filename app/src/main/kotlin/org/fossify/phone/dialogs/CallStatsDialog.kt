@@ -10,6 +10,7 @@ import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.RadioItem
 import org.fossify.phone.R
 import org.fossify.phone.activities.SimpleActivity
+import org.fossify.phone.helpers.CallArchive
 import org.fossify.phone.helpers.RecentsHelper
 
 /** Call counts and talk time for a period, as plain text: no charts, nothing to scroll sideways. */
@@ -26,7 +27,8 @@ class CallStatsDialog(val activity: SimpleActivity) {
     }
 
     private fun showStats(days: Int) {
-        RecentsHelper(activity).getRecentCalls(queryLimit = 10000) { allCalls ->
+        RecentsHelper(activity).getRecentCalls(queryLimit = 10000) { logCalls ->
+            val allCalls = CallArchive.get(activity).mergeWith(logCalls)
             val since = if (days > 0) System.currentTimeMillis() - days * 86_400_000L else 0L
             val calls = allCalls.filter { it.startTS >= since }
             val incoming = calls.filter { it.type == Calls.INCOMING_TYPE }

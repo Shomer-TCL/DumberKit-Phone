@@ -37,6 +37,7 @@ import androidx.viewpager.widget.ViewPager
 import me.grantland.widget.AutofitHelper
 import org.fossify.commons.dialogs.ChangeViewTypeDialog
 import org.fossify.commons.dialogs.ConfirmationDialog
+import org.fossify.phone.dialogs.CallArchiveDialog
 import org.fossify.phone.dialogs.CallStatsDialog
 import org.fossify.phone.dialogs.CallBackListDialog
 import org.fossify.phone.dialogs.DpadRadioGroupDialog
@@ -355,6 +356,7 @@ class MainActivity : SimpleActivity() {
             findItem(R.id.clear_call_history).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_search_history).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_call_stats).isVisible = currentFragment is RecentsFragment
+            findItem(R.id.port_call_archive).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_call_back_list).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_call_filter).apply {
                 isVisible = currentFragment is RecentsFragment
@@ -376,6 +378,7 @@ class MainActivity : SimpleActivity() {
             R.id.clear_call_history -> clearCallHistory()
             R.id.port_call_filter -> showCallFilterDialog()
             R.id.port_call_stats -> CallStatsDialog(this)
+            R.id.port_call_archive -> CallArchiveDialog(this)
             R.id.port_call_back_list -> CallBackListDialog(this)
             R.id.port_search_history -> openSearch(historyOnly = true)
             R.id.create_new_contact -> launchCreateNewContactIntent()

@@ -87,4 +87,10 @@
     <string name="port_remotely_held">They put you on hold</string>
     <string name="port_assisted_dialing">Abroad, add my country code</string>
     <string name="port_assisted_dialing_used">Calling %s</string>
+    <string name="port_call_archive">Full call history</string>
+    <string name="port_call_archive_empty">No calls kept yet</string>
+    <plurals name="port_call_archive_summary">
+        <item quantity="one">%d call kept, including ones the phone has dropped</item>
+        <item quantity="other">%d calls kept, including ones the phone has dropped</item>
+    </plurals>
 </resources>

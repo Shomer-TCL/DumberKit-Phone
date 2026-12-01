@@ -38,6 +38,11 @@ class RecentsHelper(private val context: Context) {
 
         ContactsHelper(context).getContacts(getAll = true, showOnlyContactsWithNumbers = true) { contacts ->
             ensureBackgroundThread {
+                try {
+                    CallArchive.get(context).sync()
+                } catch (ignored: Exception) {
+                }
+
                 val privateContacts = MyContactsContentProvider.getContacts(context, privateCursor)
                 if (privateContacts.isNotEmpty()) {
                     contacts.addAll(privateContacts)
@@ -291,6 +296,10 @@ class RecentsHelper(private val context: Context) {
                 val selectionArgs = chunk.map { it.toString() }.toTypedArray()
                 context.contentResolver.delete(contentUri, selection, selectionArgs)
             }
+            try {
+                CallArchive.get(context).removeByLogIds(ids)
+            } catch (ignored: Exception) {
+            }
             callback()
         }
     }
@@ -301,6 +310,10 @@ class RecentsHelper(private val context: Context) {
             if (it) {
                 ensureBackgroundThread {
                     context.contentResolver.delete(contentUri, null, null)
+                    try {
+                        CallArchive.get(context).clear()
+                    } catch (ignored: Exception) {
+                    }
                     callback()
                 }
             }

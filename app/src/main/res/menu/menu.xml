@@ -32,6 +32,10 @@
         android:title="@string/port_call_back_list"
         app:showAsAction="never" />
     <item
+        android:id="@+id/port_call_archive"
+        android:title="@string/port_call_archive"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/port_call_stats"
         android:title="@string/port_call_stats"
         app:showAsAction="never" />
