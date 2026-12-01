@@ -120,6 +120,19 @@
         tools:text="1 2 #"
         tools:visibility="visible" />
 
+    <!-- the sleep timer: Menu sets it, here the time the call hangs up at -->
+    <TextView
+        android:id="@+id/call_sleep_timer_label"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:alpha="0.7"
+        android:gravity="center"
+        android:maxLines="1"
+        android:paddingStart="@dimen/activity_margin"
+        android:paddingEnd="@dimen/activity_margin"
+        android:textSize="@dimen/dpad_call_small_text_size"
+        android:visibility="gone" />
+
     <!-- the caller's photo (or a letter / person icon) in the free space between the name and the buttons -->
     <FrameLayout
         android:id="@+id/caller_avatar_holder"

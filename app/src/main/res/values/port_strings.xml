@@ -49,4 +49,12 @@
     <string name="port_call_sim">SIM for calls</string>
     <string name="port_call_sim_phone_default">The phone\'s own setting</string>
     <string name="port_call_sim_ask">Ask on every call</string>
+    <string name="port_sleep_timer">Hang up by itself after</string>
+    <string name="port_sleep_timer_off">Off</string>
+    <string name="port_sleep_timer_hint">Menu: hang-up timer</string>
+    <string name="port_sleep_timer_set">Hangs up at %s (Menu to change)</string>
+    <plurals name="port_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
 </resources>

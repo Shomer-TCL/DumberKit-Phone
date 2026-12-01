@@ -2,6 +2,7 @@ package org.fossify.phone.helpers
 
 import android.annotation.SuppressLint
 import android.os.Handler
+import android.os.Looper
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
@@ -43,8 +44,41 @@ class CallManager {
         }
 
         fun onCallRemoved(call: Call) {
+            if (call == sleepTimerCall) {
+                setSleepTimer(0)
+            }
             calls.remove(call)
             updateState()
+        }
+
+        // ---- sleep timer: hang up this call by itself after a set time ----
+        private val sleepTimerHandler = Handler(Looper.getMainLooper())
+        private var sleepTimerCall: Call? = null
+
+        /** Wall clock time the call will be hung up at, 0 with no timer. */
+        var sleepTimerEndsAt = 0L
+            private set
+
+        fun setSleepTimer(minutes: Int) {
+            sleepTimerHandler.removeCallbacksAndMessages(null)
+            sleepTimerCall = null
+            sleepTimerEndsAt = 0L
+            val target = call ?: return
+            if (minutes <= 0) {
+                return
+            }
+
+            val delay = minutes * 60_000L
+            sleepTimerCall = target
+            sleepTimerEndsAt = System.currentTimeMillis() + delay
+            sleepTimerHandler.postDelayed({
+                val state = target.getStateCompat()
+                if (state != Call.STATE_DISCONNECTED && state != Call.STATE_DISCONNECTING) {
+                    target.disconnect()
+                }
+                sleepTimerCall = null
+                sleepTimerEndsAt = 0L
+            }, delay)
         }
 
         fun onAudioStateChanged(audioState: CallAudioState) {

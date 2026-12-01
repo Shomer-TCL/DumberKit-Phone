@@ -34,6 +34,7 @@ import org.fossify.commons.models.RadioItem
 import org.fossify.phone.R
 import org.fossify.phone.databinding.ActivityCallBinding
 import org.fossify.phone.extensions.*
+import org.fossify.phone.helpers.SLEEP_TIMER_MINUTES
 import org.fossify.phone.helpers.*
 import org.fossify.phone.models.AudioRoute
 import org.fossify.phone.models.CallContact
@@ -408,6 +409,13 @@ class CallActivity : SimpleActivity() {
 
             // nothing to call during a call
             KeyEvent.KEYCODE_CALL -> return true
+
+            KeyEvent.KEYCODE_MENU -> {
+                if (event.action == KeyEvent.ACTION_UP && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
+                    showSleepTimerDialog()
+                }
+                return true
+            }
         }
 
         return super.dispatchKeyEvent(event)
@@ -742,6 +750,26 @@ class CallActivity : SimpleActivity() {
         incomingCallHolder.beGone()
         callIncomingLabel.beGone()
         ongoingCallHolder.beVisible()
+        updateSleepTimerLabel()
+    }
+
+    private fun showSleepTimerDialog() {
+        val items = arrayListOf(RadioItem(0, getString(R.string.port_sleep_timer_off)))
+        SLEEP_TIMER_MINUTES.forEach { items.add(RadioItem(it, resources.getQuantityString(R.plurals.port_minutes, it, it))) }
+        DpadRadioGroupDialog(this, items, -1, R.string.port_sleep_timer) {
+            CallManager.setSleepTimer(it as Int)
+            updateSleepTimerLabel()
+        }
+    }
+
+    private fun updateSleepTimerLabel() = binding.callSleepTimerLabel.apply {
+        val endsAt = CallManager.sleepTimerEndsAt
+        text = if (endsAt > 0) {
+            getString(R.string.port_sleep_timer_set, android.text.format.DateFormat.getTimeFormat(this@CallActivity).format(java.util.Date(endsAt)))
+        } else {
+            getString(R.string.port_sleep_timer_hint)
+        }
+        beVisibleIf(!isCallEnded && binding.ongoingCallHolder.isVisible())
     }
 
     /** A row keeps the focus while the call goes on, the first usable one gets it when the rows show up. */
