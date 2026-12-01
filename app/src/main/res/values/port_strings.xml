@@ -205,4 +205,6 @@
     <string name="port_block_hidden_confirm">A hidden caller sends no number, so they cannot be blocked one by one. Turn away every call with a hidden, private or unknown number? Emergency services still get through. You can switch it off again here or under Blocked numbers.</string>
     <string name="port_hidden_blocked">Hidden numbers are blocked</string>
     <string name="port_hidden_unblocked">Hidden numbers ring again</string>
+    <string name="port_secret_code_sent">%s sent to the phone</string>
+    <string name="port_secret_code_failed">Android did not accept this code</string>
 </resources>

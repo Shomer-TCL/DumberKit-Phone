@@ -482,17 +482,7 @@ class DialpadActivity : SimpleActivity() {
         }
 
         if (text.length > 8 && text.startsWith("*#*#") && text.endsWith("#*#*")) {
-            val secretCode = text.substring(4, text.length - 4)
-            if (isOreoPlus()) {
-                if (isOwnDefaultDialer()) {
-                    getSystemService(TelephonyManager::class.java)?.sendDialerSpecialCode(secretCode)
-                } else {
-                    askToBeDefaultDialer()
-                }
-            } else {
-                val intent = Intent(SECRET_CODE_ACTION, "android_secret_code://$secretCode".toUri())
-                sendBroadcast(intent)
-            }
+            runSecretCode(text, text.substring(4, text.length - 4))
             return
         }
 
@@ -627,6 +617,30 @@ class DialpadActivity : SimpleActivity() {
             callStarted = false
             toast(R.string.port_voicemail_failed)
         }
+    }
+
+    /**
+     * *#*#<code>#*#*, run as soon as the last * is typed, no Call press: Android hands it to whichever app answers that
+     * code (test menus and the like). Only the phone app may send it on Android 8 and later. The code is then cleared,
+     * so a Call press afterwards does not dial it. USSD codes such as *123# do not match and still need Call.
+     */
+    private fun runSecretCode(typed: String, secretCode: String) {
+        if (isOreoPlus() && !isOwnDefaultDialer()) {
+            askToBeDefaultDialer()
+            return
+        }
+
+        try {
+            if (isOreoPlus()) {
+                getSystemService(TelephonyManager::class.java)?.sendDialerSpecialCode(secretCode)
+            } else {
+                sendBroadcast(Intent(SECRET_CODE_ACTION, "android_secret_code://$secretCode".toUri()))
+            }
+            toast(getString(R.string.port_secret_code_sent, typed))
+        } catch (e: Exception) {
+            toast(R.string.port_secret_code_failed)
+        }
+        setNumber("")
     }
 
     /** *#06#: the phone's IMEI numbers, or where to find them when Android keeps them from the app. */
