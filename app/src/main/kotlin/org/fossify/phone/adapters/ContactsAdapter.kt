@@ -267,23 +267,20 @@ class ContactsAdapter(
                 R.string.block_contact
             }
 
-            callback(activity.addLockedLabelIfNeeded(cabItemTitleRes))
+            callback(activity.getString(cabItemTitleRes))
         }
     }
 
     private fun tryBlockingUnblocking() {
         val contact = getSelectedItems().firstOrNull() ?: return
 
-        if (activity.isOrWasThankYouInstalled()) {
-            activity.isContactBlocked(contact) { blocked ->
-                if (blocked) {
-                    tryUnblocking(contact)
-                } else {
-                    tryBlocking(contact)
-                }
+        // blocking is part of the phone app here, not a paid extra
+        activity.isContactBlocked(contact) { blocked ->
+            if (blocked) {
+                tryUnblocking(contact)
+            } else {
+                tryBlocking(contact)
             }
-        } else {
-            FeatureLockedDialog(activity) { }
         }
     }
 

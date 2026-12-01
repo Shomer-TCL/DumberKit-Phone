@@ -28,6 +28,18 @@
         android:title="@string/port_search_history"
         app:showAsAction="never" />
     <item
+        android:id="@+id/port_voicemail"
+        android:title="@string/port_visual_voicemail"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/port_recordings"
+        android:title="@string/port_recordings"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/port_blocked_numbers"
+        android:title="@string/manage_blocked_numbers"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/port_call_back_list"
         android:title="@string/port_call_back_list"
         app:showAsAction="never" />

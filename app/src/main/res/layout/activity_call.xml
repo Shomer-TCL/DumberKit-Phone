@@ -274,6 +274,18 @@
             </FrameLayout>
 
             <FrameLayout
+                android:id="@+id/call_record"
+                style="@style/DpadCallTile"
+                android:contentDescription="@string/port_record_call"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/call_record_icon"
+                    style="@style/DpadCallTileIcon"
+                    android:src="@drawable/port_ic_record_vector" />
+            </FrameLayout>
+
+            <FrameLayout
                 android:id="@+id/call_end"
                 style="@style/DpadCallTile"
                 android:contentDescription="@string/dpad_hang_up">

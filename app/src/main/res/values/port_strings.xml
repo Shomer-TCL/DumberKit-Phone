@@ -100,4 +100,64 @@
     <string name="port_answer_with">Answer with</string>
     <string name="port_answer_with_talk">Call key only</string>
     <string name="port_answer_with_any">Any key (End, Back, Menu and volume keep their jobs)</string>
+    <!-- flip -->
+    <string name="port_flip_open_answer">Open flip to answer</string>
+    <string name="port_flip_close_end">Close flip to end the call</string>
+    <string name="port_flip_close_end_off">Off</string>
+    <string name="port_flip_close_end_always">Always</string>
+    <string name="port_flip_close_end_not_speaker">Only when the speaker is off</string>
+    <string name="port_flip_status">Flip sensor</string>
+    <string name="port_flip_status_none">None found. Opening and closing the flip may still work if the phone reports it as the keys being hidden</string>
+    <string name="port_flip_status_hinge">Hinge sensor: %s</string>
+    <string name="port_flip_status_learning">%s, not set up yet: open the phone app once with the flip open</string>
+    <string name="port_flip_status_ready">%s, set up</string>
+    <string name="port_outer_screen_caller">Show the caller on the outside screen</string>
+    <string name="port_outer_screen_none">This phone doesn\'t let apps use its outside screen</string>
+    <string name="port_outer_incoming">Incoming call</string>
+
+    <!-- call recording -->
+    <string name="port_record_call">Record</string>
+    <string name="port_show_record_button">Show the Record button during calls</string>
+    <string name="port_record_every_call">Record every call</string>
+    <string name="port_record_no_permission">Recording needs the microphone permission</string>
+    <string name="port_record_failed">This phone doesn\'t let the app record calls</string>
+    <string name="port_recording_now">Recording the call</string>
+    <string name="port_recording_saved">Recording saved</string>
+    <string name="port_recording_with">Recording: %s</string>
+    <string name="port_source_both">both sides</string>
+    <string name="port_source_voice">call voice (may be your side only)</string>
+    <string name="port_source_mic">microphone (your side, the other only on speaker)</string>
+    <string name="port_recordings">Call recordings</string>
+    <string name="port_recordings_none">No recordings yet</string>
+    <plurals name="port_recordings_count">
+        <item quantity="one">%d recording</item>
+        <item quantity="other">%d recordings</item>
+    </plurals>
+    <string name="port_play">Play</string>
+    <string name="port_stop">Stop</string>
+    <string name="port_play_failed">Couldn\'t play it</string>
+    <string name="port_delete_failed">Couldn\'t delete it</string>
+    <string name="port_back_to_list">Back to the list</string>
+    <string name="port_no_number">No number to call</string>
+
+    <!-- visual voicemail -->
+    <string name="port_visual_voicemail">Voicemail</string>
+    <string name="port_voicemail_call">Call voicemail</string>
+    <string name="port_voicemail_count">%1$d voicemails, %2$d new</string>
+    <string name="port_voicemail_empty">No voicemails</string>
+    <string name="port_voicemail_not_offered">Visual voicemail isn\'t set up by your carrier; use Call voicemail</string>
+    <string name="port_voicemail_new">New</string>
+    <string name="port_voicemail_mark_heard">Mark as heard</string>
+    <string name="port_voicemail_downloading">Not downloaded yet; asked the carrier for it, try again in a moment</string>
+
+    <!-- blocked numbers -->
+    <string name="port_blocking_needs_default">Only the default phone app can block numbers</string>
+    <string name="port_block_add">Add a number</string>
+    <string name="port_block_unknown">Block everyone not in contacts</string>
+    <string name="port_block_hidden">Block hidden numbers</string>
+    <string name="port_on">On</string>
+    <string name="port_off">Off</string>
+    <string name="port_blocked_done">Blocked</string>
+    <string name="port_block_failed">Couldn\'t block it</string>
+    <string name="port_unblock">Unblock</string>
 </resources>

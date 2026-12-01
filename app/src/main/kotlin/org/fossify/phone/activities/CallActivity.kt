@@ -67,6 +67,7 @@ class CallActivity : SimpleActivity() {
     private var isSpeakerOn = false
     private var isMicrophoneOff = false
     private var isCallEnded = false
+    private var autoRecordStarted = false
     private var isRingingSilenced = false
     private var callContact: CallContact? = null
     private var proximityWakeLock: PowerManager.WakeLock? = null
@@ -75,11 +76,11 @@ class CallActivity : SimpleActivity() {
     private var dtmfTyped = ""
     private val callDurationHandler = Handler(Looper.getMainLooper())
 
-    private val rows get() = with(binding) { listOf(callToggleSpeaker, callToggleMicrophone, callToggleHold, callAdd, callSwap, callMerge, callManage, callEnd) }
+    private val rows get() = with(binding) { listOf(callToggleSpeaker, callToggleMicrophone, callToggleHold, callAdd, callSwap, callMerge, callManage, callRecord, callEnd) }
     private val rowIcons get() = with(binding) {
         mapOf(
             callToggleSpeaker to callToggleSpeakerIcon, callToggleMicrophone to callToggleMicrophoneIcon, callToggleHold to callToggleHoldIcon,
-            callAdd to callAddIcon, callSwap to callSwapIcon, callMerge to callMergeIcon, callManage to callManageIcon, callEnd to callEndIcon
+            callAdd to callAddIcon, callSwap to callSwapIcon, callMerge to callMergeIcon, callManage to callManageIcon, callRecord to callRecordIcon, callEnd to callEndIcon
         )
     }
 
@@ -177,6 +178,10 @@ class CallActivity : SimpleActivity() {
         screenOffHandler.removeCallbacksAndMessages(null)
         CallManager.removeListener(callCallback)
         disableProximitySensor()
+        CallRecorder.onChange = null
+        if (CallManager.getState() != Call.STATE_RINGING) {
+            OuterCallScreen.hide()
+        }
 
         if (screenOnWakeLock?.isHeld == true) {
             screenOnWakeLock!!.release()
@@ -222,6 +227,37 @@ class CallActivity : SimpleActivity() {
             startActivity(Intent(this@CallActivity, ConferenceActivity::class.java))
         }
         callEnd.setOnClickListener { endCall() }
+        callRecord.setOnClickListener { toggleRecording() }
+        CallRecorder.onChange = { recording -> runOnUiThread { setRowActive(binding.callRecord, recording) } }
+        if (CallRecorder.isRecording) {
+            setRowActive(callRecord, true)
+        }
+    }
+
+    // ---- recording ----
+
+    private fun callNumberForFile() = callContact?.number ?: ""
+
+    private fun toggleRecording() {
+        if (CallRecorder.isRecording) {
+            CallRecorder.stop(this)
+            return
+        }
+        handlePermission(PERMISSION_RECORD_AUDIO) { granted ->
+            if (granted) {
+                CallRecorder.start(this, callNumberForFile())
+            } else {
+                toast(R.string.port_record_no_permission)
+            }
+        }
+    }
+
+    /** Settings, Record every call: starts on its own once the call is answered (only with the microphone allowed). */
+    private fun startAutoRecording() {
+        if (config.recordEveryCall && !CallRecorder.isRecording && !autoRecordStarted && hasPermission(PERMISSION_RECORD_AUDIO)) {
+            autoRecordStarted = true
+            CallRecorder.start(this, callNumberForFile())
+        }
     }
 
     private fun updateColors() = binding.apply {
@@ -273,6 +309,7 @@ class CallActivity : SimpleActivity() {
             callToggleSpeaker -> "${callToggleSpeaker.contentDescription}: $speakerState"
             callToggleMicrophone -> "${getString(R.string.dpad_mute)}: ${onOff(callToggleMicrophone)}"
             callToggleHold -> getString(holdLabel)
+            callRecord -> "${getString(R.string.port_record_call)}: ${onOff(callRecord)}"
             else -> focused.contentDescription
         }
     }
@@ -393,6 +430,10 @@ class CallActivity : SimpleActivity() {
         }
 
         if (char != null) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                // the inner keypad can only be pressed with the flip open
+                FlipWatcher.learnOpen(this)
+            }
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !isCallEnded) {
                 dialpadPressed(char)
             }
@@ -770,6 +811,9 @@ class CallActivity : SimpleActivity() {
             runOnUiThread {
                 updateOtherPersonsInfo()
                 updateCallerAvatar(contact, isConference)
+                if (isRinging) {
+                    showOnOuterScreen()
+                }
                 checkCalledSIMCard()
             }
         }
@@ -795,9 +839,19 @@ class CallActivity : SimpleActivity() {
         callIncomingLabel.beVisible()
         ongoingCallHolder.beGone()
         callSilencedLabel.beVisibleIf(isRingingSilenced)
+        showOnOuterScreen()
+    }
+
+    /** The caller on the outside screen of a flip, while it rings (when the phone has one Android can draw on). */
+    private fun showOnOuterScreen() {
+        val contact = callContact ?: return
+        OuterCallScreen.show(this, contact.name, contact.number)
     }
 
     private fun callStarted() {
+        OuterCallScreen.hide()
+        binding.callRecord.beVisibleIf(config.showRecordButton || CallRecorder.isRecording)
+        startAutoRecording()
         enableProximitySensor()
         showOngoing()
         scheduleScreenOff()
@@ -856,6 +910,7 @@ class CallActivity : SimpleActivity() {
 
     private fun endCall() {
         CallManager.reject()
+        OuterCallScreen.hide()
         disableProximitySensor()
 
         if (isCallEnded) {

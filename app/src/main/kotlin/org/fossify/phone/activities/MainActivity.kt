@@ -38,6 +38,9 @@ import me.grantland.widget.AutofitHelper
 import org.fossify.commons.dialogs.ChangeViewTypeDialog
 import org.fossify.commons.dialogs.ConfirmationDialog
 import org.fossify.phone.dialogs.CallArchiveDialog
+import org.fossify.phone.dialogs.BlockedNumbersDialog
+import org.fossify.phone.dialogs.RecordingsDialog
+import org.fossify.phone.dialogs.VoicemailDialog
 import org.fossify.phone.dialogs.CallStatsDialog
 import org.fossify.phone.dialogs.CallBackListDialog
 import org.fossify.phone.dialogs.DpadRadioGroupDialog
@@ -70,6 +73,7 @@ import org.fossify.phone.helpers.CALL_FILTER_ALL
 import org.fossify.phone.helpers.CALL_FILTER_MISSED
 import org.fossify.phone.helpers.CallManager
 import org.fossify.phone.helpers.EXTRA_SHOW_MISSED_CALLS
+import org.fossify.phone.helpers.FlipWatcher
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.helpers.applyDpadFocusHighlight
 import org.fossify.phone.helpers.dpadPopupMenu
@@ -146,6 +150,8 @@ class MainActivity : SimpleActivity() {
 
     override fun onResume() {
         super.onResume()
+        // the app is on the inner screen, so the flip is open: let the flip sensor learn its "open" value
+        FlipWatcher.learnOpen(this)
         // a ringing call hidden with Back comes back when the phone app is opened
         if (CallManager.getState() == Call.STATE_RINGING) {
             startActivity(CallActivity.getStartIntent(this))
@@ -358,6 +364,7 @@ class MainActivity : SimpleActivity() {
             findItem(R.id.port_call_stats).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_call_archive).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_call_back_list).isVisible = currentFragment is RecentsFragment
+            findItem(R.id.port_recordings).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_call_filter).apply {
                 isVisible = currentFragment is RecentsFragment
                 val filter = getRecentsFragment()?.callFilter ?: CALL_FILTER_ALL
@@ -380,6 +387,9 @@ class MainActivity : SimpleActivity() {
             R.id.port_call_stats -> CallStatsDialog(this)
             R.id.port_call_archive -> CallArchiveDialog(this)
             R.id.port_call_back_list -> CallBackListDialog(this)
+            R.id.port_voicemail -> VoicemailDialog(this)
+            R.id.port_recordings -> RecordingsDialog(this)
+            R.id.port_blocked_numbers -> BlockedNumbersDialog(this)
             R.id.port_search_history -> openSearch(historyOnly = true)
             R.id.create_new_contact -> launchCreateNewContactIntent()
             R.id.sort -> showSortingDialog(showCustomSorting = getCurrentFragment() is FavoritesFragment)

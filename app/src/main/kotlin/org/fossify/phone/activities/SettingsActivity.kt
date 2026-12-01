@@ -28,16 +28,17 @@ import android.view.Menu
 import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import org.fossify.commons.activities.ManageBlockedNumbersActivity
 import org.fossify.commons.dialogs.ChangeDateTimeFormatDialog
-import org.fossify.commons.dialogs.FeatureLockedDialog
 import org.fossify.phone.dialogs.DpadRadioGroupDialog
-import org.fossify.commons.extensions.addLockedLabelIfNeeded
+import org.fossify.phone.dialogs.BlockedNumbersDialog
+import org.fossify.phone.dialogs.RecordingsDialog
+import org.fossify.phone.dialogs.VoicemailDialog
+import org.fossify.phone.helpers.*
+import org.fossify.commons.helpers.PERMISSION_RECORD_AUDIO
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getFontSizeText
 import org.fossify.commons.extensions.getProperPrimaryColor
-import org.fossify.commons.extensions.isOrWasThankYouInstalled
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.updateTextColors
@@ -126,6 +127,10 @@ class SettingsActivity : SimpleActivity() {
         setupQuickReplies()
         setupCallSIM()
         setupAssistedDialing()
+        setupAnswerWith()
+        setupFlip()
+        setupRecording()
+        setupVoicemail()
         setupChangeDateTimeFormat()
         setupFontSize()
         setupManageShownTabs()
@@ -214,16 +219,10 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupManageBlockedNumbers() {
         binding.apply {
-            settingsManageBlockedNumbersLabel.text = addLockedLabelIfNeeded(R.string.manage_blocked_numbers)
+            settingsManageBlockedNumbersLabel.setText(R.string.manage_blocked_numbers)
             settingsManageBlockedNumbersHolder.beVisibleIf(isNougatPlus())
             settingsManageBlockedNumbersHolder.setOnClickListener {
-                if (isOrWasThankYouInstalled()) {
-                    Intent(this@SettingsActivity, ManageBlockedNumbersActivity::class.java).apply {
-                        startActivity(this)
-                    }
-                } else {
-                    FeatureLockedDialog(this@SettingsActivity) { }
-                }
+                BlockedNumbersDialog(this@SettingsActivity)
             }
         }
     }
@@ -255,6 +254,101 @@ class SettingsActivity : SimpleActivity() {
                 settingsAssistedDialing.toggle()
                 config.assistedDialing = settingsAssistedDialing.isChecked
             }
+        }
+    }
+
+    private fun setupAnswerWith() {
+        val items = arrayListOf(
+            RadioItem(ANSWER_WITH_TALK, getString(R.string.port_answer_with_talk)),
+            RadioItem(ANSWER_WITH_ANY_KEY, getString(R.string.port_answer_with_any))
+        )
+        binding.settingsAnswerWith.text = items.first { it.id == config.answerWith }.title
+        binding.settingsAnswerWithHolder.setOnClickListener {
+            DpadRadioGroupDialog(this@SettingsActivity, items, config.answerWith, R.string.port_answer_with) {
+                config.answerWith = it as Int
+                setupAnswerWith()
+            }
+        }
+    }
+
+    private fun setupFlip(): ActivitySettingsBinding = binding.apply {
+        settingsFlipOpenAnswer.isChecked = config.flipOpenAnswer
+        settingsFlipOpenAnswerHolder.setOnClickListener {
+            settingsFlipOpenAnswer.toggle()
+            config.flipOpenAnswer = settingsFlipOpenAnswer.isChecked
+        }
+
+        val items = arrayListOf(
+            RadioItem(FLIP_CLOSE_END_OFF, getString(R.string.port_flip_close_end_off)),
+            RadioItem(FLIP_CLOSE_END_ALWAYS, getString(R.string.port_flip_close_end_always)),
+            RadioItem(FLIP_CLOSE_END_NOT_SPEAKER, getString(R.string.port_flip_close_end_not_speaker))
+        )
+        settingsFlipCloseEnd.text = items.firstOrNull { it.id == config.flipCloseEnd }?.title
+        settingsFlipCloseEndHolder.setOnClickListener {
+            DpadRadioGroupDialog(this@SettingsActivity, items, config.flipCloseEnd, R.string.port_flip_close_end) {
+                config.flipCloseEnd = it as Int
+                setupFlip()
+            }
+        }
+
+        settingsFlipStatus.text = FlipWatcher.describe(this@SettingsActivity)
+        settingsFlipStatusHolder.setOnClickListener {
+            toast(FlipWatcher.describe(this@SettingsActivity))
+        }
+
+        settingsOuterScreenCaller.isChecked = config.outerScreenCaller
+        settingsOuterScreenCallerHolder.setOnClickListener {
+            settingsOuterScreenCaller.toggle()
+            config.outerScreenCaller = settingsOuterScreenCaller.isChecked
+            if (config.outerScreenCaller && !OuterCallScreen.hasOuterDisplay(this@SettingsActivity)) {
+                toast(R.string.port_outer_screen_none)
+            } else if (config.outerScreenCaller && !android.provider.Settings.canDrawOverlays(this@SettingsActivity)) {
+                // drawing on the outside screen before the call screen opens needs "display over other apps"
+                try {
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
+                    )
+                } catch (ignored: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun setupRecording(): ActivitySettingsBinding = binding.apply {
+        settingsShowRecordButton.isChecked = config.showRecordButton
+        settingsShowRecordButtonHolder.setOnClickListener {
+            settingsShowRecordButton.toggle()
+            config.showRecordButton = settingsShowRecordButton.isChecked
+        }
+
+        settingsRecordEveryCall.isChecked = config.recordEveryCall
+        settingsRecordEveryCallHolder.setOnClickListener {
+            if (!settingsRecordEveryCall.isChecked) {
+                // asked for here, while the screen is up: during a ringing call there is no good moment to ask
+                handlePermission(PERMISSION_RECORD_AUDIO) { granted ->
+                    if (granted) {
+                        settingsRecordEveryCall.isChecked = true
+                        config.recordEveryCall = true
+                    } else {
+                        toast(R.string.port_record_no_permission)
+                    }
+                }
+            } else {
+                settingsRecordEveryCall.isChecked = false
+                config.recordEveryCall = false
+            }
+        }
+
+        settingsRecordings.text = CallRecorder.describeRecordings(this@SettingsActivity)
+        settingsRecordingsHolder.setOnClickListener {
+            RecordingsDialog(this@SettingsActivity) { setupRecording() }
+        }
+    }
+
+    private fun setupVoicemail(): ActivitySettingsBinding = binding.apply {
+        settingsVoicemail.text = VisualVoicemail.describe(this@SettingsActivity)
+        settingsVoicemailHolder.setOnClickListener {
+            VoicemailDialog(this@SettingsActivity) { setupVoicemail() }
         }
     }
 

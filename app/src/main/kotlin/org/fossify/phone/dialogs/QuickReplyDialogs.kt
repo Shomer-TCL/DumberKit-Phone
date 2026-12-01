@@ -16,6 +16,7 @@ class DpadTextInputDialog(
     val titleId: Int,
     val text: String = "",
     val allowEmpty: Boolean = false,
+    val inputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
     val callback: (String) -> Unit
 ) {
     init {
@@ -23,7 +24,7 @@ class DpadTextInputDialog(
         val input = EditText(activity).apply {
             setText(text)
             setSelection(text.length)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            inputType = this@DpadTextInputDialog.inputType
             maxLines = 4
         }
         val holder = FrameLayout(activity).apply {
