@@ -114,6 +114,20 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
 - **Language** – on Android 13 and newer the app's own language can be picked; it comes in over 50 languages
   from Fossify's translations, the keypad texts are in English and Slovak.
 
+## Still to fix
+
+- Nothing after e39e629 has been built or tried on a phone yet.
+- Holding a digit from the call history (1 = voicemail, 2-9 = speed dial) doesn't work. Deferred: the owner's call.
+- Hold with two calls: there is no plain Hold, Right merges them. Open question.
+- Not checked on a phone: does opening or closing the flip keep the highlighted row?
+- Not checked on a phone: does the Left soft key close menus and dialogs?
+- Not checked on a phone: pressing End just after declining a waiting call may do nothing for a moment.
+- Not checked on a phone: when you split someone off a conference, their row may come back for a moment.
+- Round 6 not seen on a phone yet: the light look (also on the settings and dialog screens) and the new D-pad keys during a call.
+- Call history: card corners can stay out of date after deleting a call, until the list redraws.
+- Call history: OK on a private (unknown) number does nothing.
+- Item 8 of the feature list: not decided yet, not started.
+
 ## Install
 
 1. Download `dumberkit-phone.apk` from the [latest release](../../releases/latest).
