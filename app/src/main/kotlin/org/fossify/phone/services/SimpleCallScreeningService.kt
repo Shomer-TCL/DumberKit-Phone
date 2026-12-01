@@ -7,12 +7,18 @@ import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.isNumberBlocked
 import org.fossify.commons.helpers.ContactLookupResult
 import org.fossify.commons.helpers.SimpleContactsHelper
+import org.fossify.phone.extensions.isEmergencyNumberHere
 
 class SimpleCallScreeningService : CallScreeningService() {
 
     override fun onScreenCall(callDetails: Call.Details) {
         val number = callDetails.handle?.schemeSpecificPart
         when {
+            // emergency services calling back always ring through, whatever is blocked
+            isEmergencyNumberHere(number) -> {
+                respondToCall(callDetails, isBlocked = false)
+            }
+
             number != null && isNumberBlocked(number) -> {
                 respondToCall(callDetails, isBlocked = true)
             }

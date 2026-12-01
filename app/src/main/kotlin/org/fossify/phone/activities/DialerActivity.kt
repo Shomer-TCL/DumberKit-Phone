@@ -15,6 +15,7 @@ import org.fossify.phone.R
 import org.fossify.phone.extensions.config
 import org.fossify.phone.extensions.isOwnDefaultDialer
 import org.fossify.phone.extensions.getHandleToUse
+import org.fossify.phone.extensions.isEmergencyNumberHere
 
 class DialerActivity : SimpleActivity() {
     private var callNumber: Uri? = null
@@ -52,6 +53,16 @@ class DialerActivity : SimpleActivity() {
     @SuppressLint("MissingPermission")
     private fun initOutgoingCall() {
         try {
+            // emergency numbers always go through: no block, no SIM question, the number exactly as dialled
+            if (isEmergencyNumberHere(callNumber?.schemeSpecificPart)) {
+                Bundle().apply {
+                    putBoolean(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, false)
+                    telecomManager.placeCall(callNumber, this)
+                }
+                finish()
+                return
+            }
+
             if (isNumberBlocked(callNumber.toString().replace("tel:", ""), getBlockedNumbers())) {
                 toast(R.string.calling_blocked_number)
                 finish()

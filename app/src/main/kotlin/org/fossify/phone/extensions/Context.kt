@@ -121,3 +121,25 @@ fun Context.hasProximitySensor(): Boolean {
     val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return false
     return sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY) != null
 }
+
+/**
+ * An emergency number (112, 911, 999 ... as the SIM and the network know them). These always go through: no blocking,
+ * no SIM question, no number rewriting.
+ */
+fun Context.isEmergencyNumberHere(number: String?): Boolean {
+    val digits = android.telephony.PhoneNumberUtils.stripSeparators(number?.removePrefix("tel:") ?: return false)
+    if (digits.isNullOrEmpty()) {
+        return false
+    }
+    return try {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            (getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager).isEmergencyNumber(digits)
+        } else {
+            @Suppress("DEPRECATION")
+            android.telephony.PhoneNumberUtils.isEmergencyNumber(digits)
+        }
+    } catch (e: Exception) {
+        @Suppress("DEPRECATION")
+        android.telephony.PhoneNumberUtils.isEmergencyNumber(digits)
+    }
+}

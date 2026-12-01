@@ -28,7 +28,8 @@ fun SimpleActivity.startCallIntent(
     recipient: String,
     forceSimSelector: Boolean = false
 ) {
-    if (isOwnDefaultDialer()) {
+    // an emergency number goes straight out: no SIM question
+    if (isOwnDefaultDialer() && !isEmergencyNumberHere(recipient)) {
         getHandleToUse(
             intent = null,
             phoneNumber = recipient,
@@ -46,7 +47,8 @@ fun SimpleActivity.startCallWithConfirmationCheck(
     name: String,
     forceSimSelector: Boolean = false
 ) {
-    if (config.showCallConfirmation) {
+    // an emergency number is never held up by "Confirm before calling"
+    if (config.showCallConfirmation && !isEmergencyNumberHere(recipient)) {
         CallConfirmationDialog(this, name) {
             startCallIntent(recipient, forceSimSelector)
         }

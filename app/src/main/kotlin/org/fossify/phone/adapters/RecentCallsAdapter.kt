@@ -67,6 +67,7 @@ import org.fossify.phone.dialogs.RecordingsDialog
 import org.fossify.phone.extensions.areMultipleSIMsAvailable
 import org.fossify.phone.extensions.callContactWithSimWithConfirmationCheck
 import org.fossify.phone.extensions.config
+import org.fossify.phone.extensions.isEmergencyNumberHere
 import org.fossify.phone.extensions.getDayCode
 import org.fossify.phone.extensions.startAddContactIntent
 import org.fossify.phone.extensions.startCallWithConfirmationCheck
@@ -291,7 +292,8 @@ class RecentCallsAdapter(
 
         val callsToBlock = getSelectedItems()
         ensureBackgroundThread {
-            callsToBlock.map { it.phoneNumber }.forEach { number ->
+            // an emergency number is never blocked, even when picked with others
+            callsToBlock.map { it.phoneNumber }.filterNot { activity.isEmergencyNumberHere(it) }.forEach { number ->
                 activity.addBlockedNumber(number)
             }
 
@@ -838,7 +840,7 @@ class RecentCallsAdapter(
             })
         }
         // block straight from the list (asks first); unblocking stays in the menu's "Blocked numbers"
-        if (!call.isUnknownNumber && isNougatPlus()) {
+        if (!call.isUnknownNumber && isNougatPlus() && !activity.isEmergencyNumberHere(call.phoneNumber)) {
             actions.add(R.string.block_number to {
                 selectedKeys.add(call.id)
                 tryBlocking()
