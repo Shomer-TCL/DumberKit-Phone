@@ -17,6 +17,7 @@ import org.fossify.phone.databinding.ItemConferenceCallBinding
 import org.fossify.phone.dialogs.DpadRadioGroupDialog
 import org.fossify.phone.extensions.hasCapability
 import org.fossify.phone.helpers.applyDpadFocusHighlight
+import org.fossify.phone.helpers.listCardBackground
 import org.fossify.phone.helpers.getCallContact
 
 private const val SPLIT = 1
@@ -87,7 +88,7 @@ class ConferenceCallsAdapter(
                 }
 
                 // keys: each person is one full-width stop with a clear frame; OK lists what can be done with them
-                root.background = null
+                root.background = activity.listCardBackground()
                 root.isFocusable = true
                 root.applyDpadFocusHighlight()
             }

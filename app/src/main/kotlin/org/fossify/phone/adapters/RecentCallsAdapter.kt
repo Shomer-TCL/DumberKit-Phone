@@ -74,6 +74,7 @@ import org.fossify.phone.extensions.startCallWithConfirmationCheck
 import org.fossify.phone.extensions.startContactDetailsIntent
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.helpers.applyDpadFocusHighlight
+import org.fossify.phone.helpers.listCardBackground
 import org.fossify.phone.helpers.dpadPopupMenu
 import org.fossify.phone.interfaces.RefreshItemsListener
 import org.fossify.phone.models.CallLogItem
@@ -527,7 +528,7 @@ class RecentCallsAdapter(
             binding.apply {
                 // only the focus frame: Commons' grey focused background faded out slowly and left grey trails on
                 // the rows when an arrow was held
-                root.background = null
+                root.background = activity.listCardBackground()
                 root.applyDpadFocusHighlight()
 
                 val currentFontSize = fontSize

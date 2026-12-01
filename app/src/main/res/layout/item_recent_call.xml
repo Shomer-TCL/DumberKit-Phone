@@ -8,6 +8,8 @@
     android:id="@+id/item_recents_holder"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:layout_marginHorizontal="@dimen/small_margin"
+    android:layout_marginVertical="2dp"
     android:clickable="true"
     android:focusable="true"
     android:orientation="vertical">

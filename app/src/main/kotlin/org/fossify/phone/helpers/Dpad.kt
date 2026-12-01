@@ -43,7 +43,21 @@ fun Context.dpadHighlight(): Drawable {
     return GradientDrawable().apply {
         setColor(ColorUtils.setAlphaComponent(primary, 0x38))
         setStroke(strokeWidth, primary)
-        cornerRadius = 4 * resources.displayMetrics.density
+        cornerRadius = DPAD_CORNER_DP * resources.displayMetrics.density
+    }
+}
+
+/** Corner radius shared by the focus frame and the list cards, so the frame sits exactly on the card's edge. */
+const val DPAD_CORNER_DP = 12
+
+/**
+ * A soft rounded card behind a list row (call history, conference): a faint wash of the text color over the
+ * background, no state animation, so it leaves no trails while an arrow is held.
+ */
+fun Context.listCardBackground(): Drawable {
+    return GradientDrawable().apply {
+        setColor(ColorUtils.setAlphaComponent(getProperTextColor(), 0x0F))
+        cornerRadius = DPAD_CORNER_DP * resources.displayMetrics.density
     }
 }
 
