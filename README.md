@@ -88,17 +88,18 @@ the settings under **Answer with**:
 | Key | **Call key only** (the default) | **Any key** |
 | --- | --- | --- |
 | **Call** (green key) | Answer | Answer |
-| **Left soft key** | Answer | Answer |
-| **Right soft key** | Decline | Decline (no label shown) |
+| **Left soft key** | Answer | Decline with a message (label *Message*) |
+| **Right soft key** | Decline | Decline (no label) |
 | **↓** | Decline with a message | Answer |
 | **Menu** key | Decline with a message | Decline with a message |
 | **Back** | First press: silence the ringing · second press: hide the screen, the call keeps ringing silently | the same |
 | **Volume** keys | Volume, as usual | the same |
 | Any other key (digits, OK, ←, →, ↑…) | Nothing | Answer |
 
-In *Call key only* mode the screen shows *Decline (End)* on the right and the hint *Menu or ↓: decline with a
-message*. In *Any key* mode the right side and the right soft key label stay empty, and the hint reads *Menu: decline
-with a message*. With a second call waiting, ↓ / Menu offers the choices for the waiting call instead.
+In *Call key only* mode the screen shows *Decline (End)* on the right, the soft key labels read *Answer* and
+*Decline*, and the hint says *Menu or ↓: decline with a message*. In *Any key* mode the right side stays empty, the
+left soft key label reads *Message*, and the hint says *Left key: decline with a message*. With a second call
+waiting, the key that declines with a message offers the choices for the waiting call instead.
 
 Opening the app while a call rings brings the call screen back. Phones with an **End** key (ENDCALL) decline with it;
 on the TCL flips the red key is the power key, and while a call rings the phone handles it itself.

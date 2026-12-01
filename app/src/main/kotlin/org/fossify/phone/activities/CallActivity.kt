@@ -583,9 +583,14 @@ class CallActivity : SimpleActivity() {
         val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
         when (event.keyCode) {
-            // the softkeys, as their labels say: left answers, right declines
+            // the softkeys, as their labels say: left answers ("any key": it opens the decline-with-a-message
+            // choices, as Menu does, since every other key answers then), right declines
             KeyEvent.KEYCODE_SOFT_LEFT -> {
-                if (down) {
+                if (anyKey) {
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                        showDeclineChoices()
+                    }
+                } else if (down) {
                     acceptCall()
                 }
                 return true
@@ -623,11 +628,7 @@ class CallActivity : SimpleActivity() {
                     return true
                 }
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                    if (CallManager.hasWaitingCall()) {
-                        showWaitingCallChoices()
-                    } else {
-                        declineWithMessage()
-                    }
+                    showDeclineChoices()
                 }
                 return true
             }
@@ -666,6 +667,15 @@ class CallActivity : SimpleActivity() {
         KeyEvent.KEYCODE_CAMERA, KeyEvent.KEYCODE_FOCUS, KeyEvent.KEYCODE_HOME -> false
 
         else -> true
+    }
+
+    /** Decline with a message, or with a second call ringing during a call the choices for it. */
+    private fun showDeclineChoices() {
+        if (CallManager.hasWaitingCall()) {
+            showWaitingCallChoices()
+        } else {
+            declineWithMessage()
+        }
     }
 
     /** Menu or ↓ while a second call rings during a call: answer it (holding or ending the first), or decline it. */
@@ -981,9 +991,11 @@ class CallActivity : SimpleActivity() {
         val bar = binding.callSoftkeys.root
         when {
             isCallEnded -> SoftKeys.setLabels(bar, 0, 0)
-            isRinging -> SoftKeys.setLabels(
-                bar, R.string.port_softkey_answer, if (config.answerWith == ANSWER_WITH_ANY_KEY) 0 else R.string.port_softkey_decline
-            )
+            isRinging -> if (config.answerWith == ANSWER_WITH_ANY_KEY) {
+                SoftKeys.setLabels(bar, R.string.port_softkey_message, 0)
+            } else {
+                SoftKeys.setLabels(bar, R.string.port_softkey_answer, R.string.port_softkey_decline)
+            }
             else -> SoftKeys.setLabels(
                 bar, R.string.port_softkey_options, if (isSpeakerOn) R.string.port_softkey_earpiece else R.string.port_softkey_speaker
             )
