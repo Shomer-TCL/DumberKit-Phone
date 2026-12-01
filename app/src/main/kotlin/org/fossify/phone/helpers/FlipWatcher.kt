@@ -20,7 +20,8 @@ import kotlin.math.max
  * - a sensor whose name says hall, flip, lid or cover (a magnet sensor in the hinge). Its value for "open" is learned
  *   whenever a key of the inner keypad is pressed, since the keypad can only be pressed with the flip open;
  * - the "keyboard hidden" or "navigation hidden" change Android sends when a lid switch is set up to hide the keys.
- * Phones that keep the flip to themselves (some do) send none of these; then nothing happens.
+ * Phones that keep the flip to themselves (some do) send none of these; then the display going off and on during a
+ * call stands in for the flip (FlipScreenFallback), until Android reports a lid change itself.
  */
 class FlipWatcher(private val context: Context, private val onFlip: (open: Boolean) -> Unit) : SensorEventListener {
     companion object {
@@ -93,6 +94,7 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
     private var lastOpen: Boolean? = null
     private var keyboardHidden = Configuration.HARDKEYBOARDHIDDEN_UNDEFINED
     private var navigationHidden = Configuration.NAVIGATIONHIDDEN_UNDEFINED
+    private var fallback: FlipScreenFallback? = null
 
     fun start() {
         val configuration = context.resources.configuration
@@ -100,9 +102,14 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
         navigationHidden = configuration.navigationHidden
         sensor = findSensor(context)
         sensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        if (sensor == null) {
+            fallback = FlipScreenFallback(context) { open -> changed(open) }.also { it.start() }
+        }
     }
 
     fun stop() {
+        fallback?.stop()
+        fallback = null
         sensorManager?.unregisterListener(this)
         sensor = null
         lastOpen = null
@@ -112,9 +119,11 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
     fun onConfigurationChanged(configuration: Configuration) {
         if (configuration.hardKeyboardHidden != keyboardHidden && configuration.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_UNDEFINED) {
             keyboardHidden = configuration.hardKeyboardHidden
+            stopFallback()
             changed(keyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO)
         } else if (configuration.navigationHidden != navigationHidden && configuration.navigationHidden != Configuration.NAVIGATIONHIDDEN_UNDEFINED) {
             navigationHidden = configuration.navigationHidden
+            stopFallback()
             changed(navigationHidden == Configuration.NAVIGATIONHIDDEN_NO)
         }
     }
@@ -136,6 +145,12 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    /** Android reports the lid itself: the display changes no longer stand in for it. */
+    private fun stopFallback() {
+        fallback?.stop()
+        fallback = null
+    }
 
     /** A change Android announced itself: it counts even as the first thing heard. */
     private fun changed(open: Boolean) {

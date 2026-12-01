@@ -127,6 +127,12 @@ class CallActivity : SimpleActivity() {
         updateCallContactInfo(CallManager.getPrimaryCall())
     }
 
+    /** Any key on the call screen: the screen timeout starts over, so a display going off soon after is not it. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        FlipScreenFallback.markUserActivity()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         updateState()
@@ -386,6 +392,7 @@ class CallActivity : SimpleActivity() {
     /** The display really off (device admin, see ScreenOffAdminReceiver), only during a call. */
     private fun turnScreenOff() {
         if (isScreenResumed && !isCallEnded && !isRinging && binding.ongoingCallHolder.isVisible()) {
+            FlipScreenFallback.markAppScreenOff()
             ScreenOffAdminReceiver.turnScreenOff(this)
         }
     }
@@ -1092,6 +1099,7 @@ class CallActivity : SimpleActivity() {
             try {
                 proximityWakeLock = powerManager.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "org.fossify.phone:wake_lock")
                 proximityWakeLock!!.acquire(60 * MINUTE_SECONDS * 1000L)
+                FlipScreenFallback.proximityHeld = true
             } catch (ignored: Exception) {
                 proximityWakeLock = null
             }
@@ -1102,6 +1110,7 @@ class CallActivity : SimpleActivity() {
         if (proximityWakeLock?.isHeld == true) {
             proximityWakeLock!!.release()
         }
+        FlipScreenFallback.proximityHeld = false
     }
 
     private fun disableAllRows() {
