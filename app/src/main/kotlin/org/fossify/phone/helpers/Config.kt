@@ -98,6 +98,21 @@ class Config(context: Context) : BaseConfig(context) {
         }
     }
 
+    /** The SIM picked in Settings for every call, or null for the phone's own choice. */
+    var defaultCallSIM: PhoneAccountHandle?
+        get() = prefs.getPhoneAccountHandleModel(DEFAULT_CALL_SIM, null)?.toPhoneAccountHandle()
+        set(handle) {
+            if (handle == null) {
+                prefs.edit().remove(DEFAULT_CALL_SIM).apply()
+            } else {
+                prefs.edit().putPhoneAccountHandle(key = DEFAULT_CALL_SIM, parcelable = handle).apply()
+            }
+        }
+
+    var askSIMEveryCall: Boolean
+        get() = prefs.getBoolean(DEFAULT_CALL_SIM_ASK, false)
+        set(ask) = prefs.edit().putBoolean(DEFAULT_CALL_SIM_ASK, ask).apply()
+
     fun removeCustomSIM(number: String) {
         prefs.edit().remove(getKeyForCustomSIM(number)).apply()
     }

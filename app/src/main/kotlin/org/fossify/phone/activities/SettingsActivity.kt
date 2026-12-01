@@ -63,6 +63,7 @@ import org.fossify.phone.dialogs.ExportCallHistoryDialog
 import org.fossify.phone.dialogs.ManageVisibleTabsDialog
 import org.fossify.phone.extensions.canLaunchAccountsConfiguration
 import org.fossify.phone.extensions.config
+import org.fossify.phone.extensions.getAvailableSIMCardLabels
 import org.fossify.phone.extensions.launchAccountsConfiguration
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.models.RecentCall
@@ -123,6 +124,7 @@ class SettingsActivity : SimpleActivity() {
         setupManageBlockedNumbers()
         setupManageSpeedDial()
         setupQuickReplies()
+        setupCallSIM()
         setupChangeDateTimeFormat()
         setupFontSize()
         setupManageShownTabs()
@@ -242,6 +244,32 @@ class SettingsActivity : SimpleActivity() {
     private fun setupChangeDateTimeFormat() {
         binding.settingsChangeDateTimeFormatHolder.setOnClickListener {
             ChangeDateTimeFormatDialog(this) {}
+        }
+    }
+
+    private fun setupCallSIM() {
+        val sims = getAvailableSIMCardLabels()
+        binding.settingsCallSimHolder.beVisibleIf(sims.size > 1)
+        if (sims.size <= 1) {
+            return
+        }
+
+        val phoneDefault = 0
+        val ask = -1
+        val current = when {
+            config.askSIMEveryCall -> ask
+            else -> sims.firstOrNull { it.handle == config.defaultCallSIM }?.id ?: phoneDefault
+        }
+        val items = arrayListOf(RadioItem(phoneDefault, getString(R.string.port_call_sim_phone_default)), RadioItem(ask, getString(R.string.port_call_sim_ask)))
+        sims.forEach { items.add(RadioItem(it.id, "${it.id} - ${it.label}")) }
+        binding.settingsCallSim.text = items.first { it.id == current }.title
+
+        binding.settingsCallSimHolder.setOnClickListener {
+            DpadRadioGroupDialog(this@SettingsActivity, items, current) { picked ->
+                config.askSIMEveryCall = picked == ask
+                config.defaultCallSIM = sims.firstOrNull { it.id == picked }?.handle
+                setupCallSIM()
+            }
         }
     }
 

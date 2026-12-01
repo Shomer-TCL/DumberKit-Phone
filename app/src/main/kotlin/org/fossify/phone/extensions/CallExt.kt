@@ -117,6 +117,12 @@ fun SimpleActivity.getHandleToUse(
                     callback(config.getCustomSIM(phoneNumber))
                 }
 
+                config.askSIMEveryCall -> showSelectSimDialog(phoneNumber, callback)
+
+                config.defaultCallSIM != null && getAvailableSIMCardLabels().any { it.handle == config.defaultCallSIM } -> {
+                    callback(config.defaultCallSIM)
+                }
+
                 defaultHandle != null -> callback(defaultHandle)
                 else -> showSelectSimDialog(phoneNumber, callback)
             }

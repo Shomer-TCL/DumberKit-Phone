@@ -164,7 +164,7 @@ class RecentsHelper(private val context: Context) {
             context.contentResolver.query(contentUri, projection, selection, selectionParams, sortOrder)
         }
 
-        val contactsWithMultipleNumbers = contacts.filter { it.phoneNumbers.size > 1 }
+        val contactsWithMultipleNumbers = contacts.filter { it.phoneNumbers.isNotEmpty() }
         val numbersToContactIDMap = HashMap<String, Int>()
         contactsWithMultipleNumbers.forEach { contact ->
             contact.phoneNumbers.forEach { phoneNumber ->

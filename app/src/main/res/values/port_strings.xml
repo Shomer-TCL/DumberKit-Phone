@@ -46,4 +46,7 @@
     </plurals>
     <string name="port_delete_number_calls">Delete all calls with this number</string>
     <string name="port_delete_number_calls_confirm">Delete every call with %s from the call history?</string>
+    <string name="port_call_sim">SIM for calls</string>
+    <string name="port_call_sim_phone_default">The phone\'s own setting</string>
+    <string name="port_call_sim_ask">Ask on every call</string>
 </resources>
