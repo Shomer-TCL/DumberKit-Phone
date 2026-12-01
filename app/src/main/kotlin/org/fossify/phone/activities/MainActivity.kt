@@ -69,6 +69,7 @@ import org.fossify.phone.fragments.ContactsFragment
 import org.fossify.phone.fragments.FavoritesFragment
 import org.fossify.phone.fragments.MyViewPagerFragment
 import org.fossify.phone.fragments.RecentsFragment
+import org.fossify.phone.helpers.showStatusBar
 import org.fossify.phone.helpers.CALL_FILTER_ALL
 import org.fossify.phone.helpers.CALL_FILTER_MISSED
 import org.fossify.phone.helpers.AppForeground
@@ -362,7 +363,7 @@ class MainActivity : SimpleActivity() {
         binding.mainSearchInput.setTextColor(textColor)
         binding.mainSearchInput.setHintTextColor(textColor.adjustAlpha(0.5f))
         (toolbarButtons + binding.mainSearchClose).forEach { it.applyColorFilter(textColor) }
-        window.statusBarColor = barColor
+        showStatusBar(barColor)
     }
 
     private fun showMoreMenu() {

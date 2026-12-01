@@ -43,6 +43,7 @@ import org.fossify.phone.extensions.areMultipleSIMsAvailable
 import org.fossify.phone.extensions.config
 import org.fossify.phone.extensions.startAddContactIntent
 import org.fossify.phone.extensions.startCallWithConfirmationCheck
+import org.fossify.phone.helpers.showStatusBar
 import org.fossify.phone.helpers.MAX_SPEED_DIAL_CODE
 import org.fossify.phone.helpers.MIN_SPEED_DIAL_CODE
 import org.fossify.phone.helpers.DIALPAD_TONE_LENGTH_MS
@@ -125,7 +126,7 @@ class DialpadActivity : SimpleActivity() {
         listOf(binding.dialpadNumber, binding.dialpadName).forEach { it.setTextColor(textColor) }
         binding.dialpadNumberIcon.applyColorFilter(getProperPrimaryColor())
         restartCursorBlink()
-        window.statusBarColor = getProperBackgroundColor()
+        showStatusBar(getProperBackgroundColor())
         // speed dials changed in the settings while the dialer stayed open count right away
         speedDialValues = config.getSpeedDialValues()
     }

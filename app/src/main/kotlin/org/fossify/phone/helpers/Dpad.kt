@@ -1,5 +1,6 @@
 package org.fossify.phone.helpers
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.view.ContextThemeWrapper
@@ -18,6 +19,8 @@ import android.graphics.drawable.StateListDrawable
 import android.view.KeyEvent
 import android.view.View
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -146,6 +149,18 @@ private const val FOCUS_RETRY_DELAY_MS = 50L
 
 /** Light or dark theme for popups/dialogs, following the app's background color (or Material You). */
 fun Context.isDpadDarkTheme(): Boolean = getProperBackgroundColor().getContrastColor() == Color.WHITE
+
+/**
+ * The status bar (time, battery, signal) always shows, in [color], with dark icons on a light color and light icons on
+ * a dark one, so the time can be read on every screen, during a call too.
+ */
+fun Activity.showStatusBar(color: Int) {
+    window.statusBarColor = color
+    WindowInsetsControllerCompat(window, window.decorView).apply {
+        show(WindowInsetsCompat.Type.statusBars())
+        isAppearanceLightStatusBars = color.getContrastColor() != Color.WHITE
+    }
+}
 
 fun Context.dpadPopupTheme(): Int = if (isDpadDarkTheme()) R.style.DpadPopupOverlay_Dark else R.style.DpadPopupOverlay_Light
 

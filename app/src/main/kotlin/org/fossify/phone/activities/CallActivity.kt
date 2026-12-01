@@ -20,10 +20,6 @@ import android.widget.TextView
 import android.graphics.drawable.GradientDrawable
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.os.postDelayed
 import org.fossify.phone.dialogs.DpadRadioGroupDialog
@@ -34,6 +30,7 @@ import org.fossify.commons.models.RadioItem
 import org.fossify.phone.R
 import org.fossify.phone.databinding.ActivityCallBinding
 import org.fossify.phone.extensions.*
+import org.fossify.phone.helpers.showStatusBar
 import org.fossify.phone.helpers.SLEEP_TIMER_MINUTES
 import org.fossify.phone.helpers.*
 import org.fossify.phone.models.AudioRoute
@@ -100,7 +97,6 @@ class CallActivity : SimpleActivity() {
     private var isScreenResumed = false
     private var screenOffScheduled = false
     private var resumedAt = 0L
-    private var statusBarWatched = false
     private var screenDimLevel = SCREEN_BRIGHT
     private val isRinging get() = CallManager.getState() == Call.STATE_RINGING && !isCallEnded
 
@@ -120,7 +116,6 @@ class CallActivity : SimpleActivity() {
 
         initButtons()
         updateColors()
-        hideStatusBar()
         audioManager.mode = AudioManager.MODE_IN_CALL
         addLockScreenFlags()
         CallManager.addListener(callCallback)
@@ -141,7 +136,8 @@ class CallActivity : SimpleActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            hideStatusBar()
+            // the status bar stays on screen, the time must be readable during a call
+            showStatusBar(getProperBackgroundColor())
         } else if (isScreenResumed) {
             // the window lost the focus while still on screen: the ear may have pulled down the notification shade
             shadeHandler.postDelayed({ closeShadeIfOpen() }, SHADE_CHECK_DELAY_MS)
@@ -301,7 +297,7 @@ class CallActivity : SimpleActivity() {
     private fun updateColors() = binding.apply {
         val textColor = getProperTextColor()
         callHolder.setBackgroundColor(getProperBackgroundColor())
-        window.statusBarColor = getProperBackgroundColor()
+        showStatusBar(getProperBackgroundColor())
         callHolder.allTextViews().forEach { it.setTextColor(textColor) }
         callSimImage.applyColorFilter(textColor)
         updateRowColors()
@@ -375,30 +371,6 @@ class CallActivity : SimpleActivity() {
             } else {
                 showSleepTimerDialog()
             }
-        }
-    }
-
-    /**
-     * No status bar during a call: the ear on a touchscreen could pull down the notifications and tap something.
-     * A swipe only shows it for a moment.
-     */
-    private fun hideStatusBar() {
-        if (!statusBarWatched) {
-            statusBarWatched = true
-            // a swipe from the top shows the bar for a moment: hide it again right away, before a second swipe can
-            // pull down the shade from it
-            ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
-                if (insets.isVisible(WindowInsetsCompat.Type.statusBars())) {
-                    view.postDelayed({ hideStatusBar() }, 300)
-                }
-                ViewCompat.onApplyWindowInsets(view, insets)
-            }
-        }
-
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.statusBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
     }
 
