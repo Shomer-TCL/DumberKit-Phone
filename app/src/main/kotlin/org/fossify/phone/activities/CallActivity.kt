@@ -46,7 +46,7 @@ import org.fossify.phone.receivers.ScreenOffAdminReceiver
  * and adding a call (↑ / ↓ and OK), the digits send tones, the red key hangs up.
  */
 class CallActivity : SimpleActivity() {
-    // the softkeys here are Answer / Decline, then Timer / Speaker: handled below, not turned into MENU
+    // the softkeys here are Answer / Decline, then Options / Speaker: handled below, not turned into MENU
     override val leftSoftkeyIsMenu = false
 
     companion object {
@@ -340,15 +340,41 @@ class CallActivity : SimpleActivity() {
     }
 
     /** The name of the selected button, with its state for the switches. */
-    private fun updateActionLabel() = binding.apply {
-        val focused = currentFocus?.takeIf { it in rows } ?: return@apply
-        val onOff = { row: View -> getString(if (row in activeRows) R.string.dpad_on else R.string.dpad_off) }
-        callActionLabel.text = when (focused) {
+    private fun updateActionLabel() {
+        val focused = currentFocus?.takeIf { it in rows } ?: return
+        binding.callActionLabel.text = rowLabel(focused)
+    }
+
+    private fun rowLabel(row: View): CharSequence = binding.run {
+        val onOff = { view: View -> getString(if (view in activeRows) R.string.dpad_on else R.string.dpad_off) }
+        when (row) {
             callToggleSpeaker -> "${callToggleSpeaker.contentDescription}: $speakerState"
             callToggleMicrophone -> "${getString(R.string.dpad_mute)}: ${onOff(callToggleMicrophone)}"
             callToggleHold -> getString(holdLabel)
             callRecord -> "${getString(R.string.port_record_call)}: ${onOff(callRecord)}"
-            else -> focused.contentDescription
+            else -> row.contentDescription ?: ""
+        }
+    }
+
+    /**
+     * The left softkey (or Menu) during a call: every action of the call screen in one list, moved through with ↑ / ↓
+     * and picked with OK, the hang-up timer at its end.
+     */
+    private fun showCallOptions() {
+        val usable = rows.filter { it.isVisible() && it.isEnabled }
+        val items = ArrayList<RadioItem>()
+        usable.forEachIndexed { index, row -> items.add(RadioItem(index, rowLabel(row).toString())) }
+        items.add(RadioItem(usable.size, getString(R.string.port_sleep_timer)))
+        DpadRadioGroupDialog(this, items, -1, R.string.port_call_options) {
+            if (isCallEnded) {
+                return@DpadRadioGroupDialog
+            }
+            val picked = usable.getOrNull(it as Int)
+            if (picked != null) {
+                picked.performClick()
+            } else {
+                showSleepTimerDialog()
+            }
         }
     }
 
@@ -490,10 +516,10 @@ class CallActivity : SimpleActivity() {
             // nothing to call during a call
             KeyEvent.KEYCODE_CALL -> return true
 
-            // the left softkey is the Menu here too (the sleep timer)
+            // the left softkey is the Menu here too: the call's options (the hang-up timer is one of them)
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SOFT_LEFT -> {
                 if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
-                    showSleepTimerDialog()
+                    showCallOptions()
                 }
                 return true
             }
@@ -914,7 +940,7 @@ class CallActivity : SimpleActivity() {
             isCallEnded -> SoftKeys.setLabels(bar, 0, 0)
             isRinging -> SoftKeys.setLabels(bar, R.string.port_softkey_answer, R.string.port_softkey_decline)
             else -> SoftKeys.setLabels(
-                bar, R.string.port_softkey_timer, if (isSpeakerOn) R.string.port_softkey_earpiece else R.string.port_softkey_speaker
+                bar, R.string.port_softkey_options, if (isSpeakerOn) R.string.port_softkey_earpiece else R.string.port_softkey_speaker
             )
         }
     }

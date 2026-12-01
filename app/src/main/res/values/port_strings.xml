@@ -51,7 +51,7 @@
     <string name="port_call_sim_ask">Ask on every call</string>
     <string name="port_sleep_timer">Hang up by itself after</string>
     <string name="port_sleep_timer_off">Off</string>
-    <string name="port_sleep_timer_hint">Menu: hang-up timer</string>
+    <string name="port_sleep_timer_hint">Options: hang-up timer</string>
     <string name="port_sleep_timer_set">Hangs up at %s (Menu to change)</string>
     <plurals name="port_minutes">
         <item quantity="one">%d minute</item>
@@ -192,4 +192,6 @@
     <string name="port_contacts_exported">%1$d contacts saved to %2$s</string>
     <string name="port_contacts_imported">%1$d contacts added, %2$d skipped (already saved or unreadable)</string>
     <string name="port_contacts_menu">Contacts</string>
+    <string name="port_softkey_options">Options</string>
+    <string name="port_call_options">Call options</string>
 </resources>
