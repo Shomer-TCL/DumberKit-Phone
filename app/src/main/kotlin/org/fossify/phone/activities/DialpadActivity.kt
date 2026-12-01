@@ -440,7 +440,7 @@ class DialpadActivity : SimpleActivity() {
             arrayListOf()
         } else {
             allContacts.filter { contact ->
-                var convertedName = KeypadHelper.convertKeypadLettersToDigits(contact.name.normalizeString()).filterNot { it.isWhitespace() }
+                var convertedName = KeypadHelper.convertKeypadLettersToDigits(hebrewLettersToDigits(contact.name.normalizeString())).filterNot { it.isWhitespace() }
                 if (hasRussianLocale) {
                     convertedName = convertedName.lowercase(Locale.getDefault()).map { russianCharsMap.getOrElse(it) { it } }.joinToString("")
                 }
@@ -573,5 +573,21 @@ class DialpadActivity : SimpleActivity() {
             }
         }
         return false
+    }
+
+    /** Hebrew names on the keypad: the letters as printed on Israeli phone keys (2 דהו, 3 אבג ... 9 סעפ). */
+    private fun hebrewLettersToDigits(name: String): String {
+        if (name.none { it in '\u05D0'..'\u05EA' }) {
+            return name
+        }
+        return name.map { hebrewKeys[it] ?: it }.joinToString("")
+    }
+
+    private val hebrewKeys: Map<Char, Char> by lazy {
+        val keys = mapOf(
+            '2' to "דהו", '3' to "אבג", '4' to "מםנן", '5' to "יכךל",
+            '6' to "זחט", '7' to "רשת", '8' to "צץק", '9' to "סעפף"
+        )
+        keys.flatMap { (digit, letters) -> letters.map { it to digit } }.toMap()
     }
 }
