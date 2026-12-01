@@ -39,9 +39,11 @@ class Config(context: Context) : BaseConfig(context) {
     fun getSpeedDialValues(): ArrayList<SpeedDial> {
         val speedDialType = object : TypeToken<List<SpeedDial>>() {}.type
         val speedDialValues = Gson().fromJson<ArrayList<SpeedDial>>(speedDial, speedDialType) ?: ArrayList(1)
+        // 1 is always the voicemail: an old speed dial saved on it is left out
+        speedDialValues.removeAll { it.id < MIN_SPEED_DIAL_CODE || it.id > MAX_SPEED_DIAL_CODE }
 
-        // quick dial codes 1–99: hold the last digit of the code
-        for (i in 1..MAX_SPEED_DIAL_CODE) {
+        // quick dial codes 2–99: hold the last digit of the code
+        for (i in MIN_SPEED_DIAL_CODE..MAX_SPEED_DIAL_CODE) {
             val speedDial = SpeedDial(i, "", "")
             if (speedDialValues.firstOrNull { it.id == i } == null) {
                 speedDialValues.add(speedDial)

@@ -25,6 +25,7 @@ const val OUTER_SCREEN_CALLER = "outer_screen_caller"
 const val SHOW_RECORD_BUTTON = "show_record_button"
 const val RECORD_EVERY_CALL = "record_every_call"
 const val RECORDING_SOURCE = "recording_source"
+const val MIN_SPEED_DIAL_CODE = 2 // 1 is always the voicemail
 const val MAX_SPEED_DIAL_CODE = 99
 const val NUMBER_NOTE_PREFIX = "number_note_"
 const val GROUP_SUBSEQUENT_CALLS = "group_subsequent_calls"

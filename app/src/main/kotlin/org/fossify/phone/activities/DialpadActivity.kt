@@ -44,6 +44,7 @@ import org.fossify.phone.extensions.config
 import org.fossify.phone.extensions.startAddContactIntent
 import org.fossify.phone.extensions.startCallWithConfirmationCheck
 import org.fossify.phone.helpers.MAX_SPEED_DIAL_CODE
+import org.fossify.phone.helpers.MIN_SPEED_DIAL_CODE
 import org.fossify.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import org.fossify.phone.helpers.CallManager
 import org.fossify.phone.extensions.startContactDetailsIntent
@@ -125,6 +126,8 @@ class DialpadActivity : SimpleActivity() {
         binding.dialpadNumberIcon.applyColorFilter(getProperPrimaryColor())
         restartCursorBlink()
         window.statusBarColor = getProperBackgroundColor()
+        // speed dials changed in the settings while the dialer stayed open count right away
+        speedDialValues = config.getSpeedDialValues()
     }
 
     override fun onStop() {
@@ -290,9 +293,11 @@ class DialpadActivity : SimpleActivity() {
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
                 digitLongPressed = true
                 stopTone()
-                // hold 1 with no speed dial on it: the voicemail
-                if (!speedDial() && number == "1") {
+                // hold 1 alone: always the voicemail; hold the last digit of 2 to 99: the speed dial on it
+                if (number == "1") {
                     callVoicemail()
+                } else {
+                    speedDial()
                 }
                 return true
             }
@@ -616,10 +621,10 @@ class DialpadActivity : SimpleActivity() {
         setNumber("")
     }
 
-    /** Hold the last digit of a quick dial code (1 to 99, typed alone): call the number saved on it. */
+    /** Hold the last digit of a quick dial code (2 to 99, typed alone): call the number saved on it. */
     private fun speedDial(): Boolean {
         val code = number.toIntOrNull()
-        if (number.length <= 2 && !number.startsWith("0") && code != null && code in 1..MAX_SPEED_DIAL_CODE) {
+        if (number.length <= 2 && !number.startsWith("0") && code != null && code in MIN_SPEED_DIAL_CODE..MAX_SPEED_DIAL_CODE) {
             val speedDial = speedDialValues.firstOrNull { it.id == code }
             if (speedDial?.isValid() == true) {
                 setNumber("")
