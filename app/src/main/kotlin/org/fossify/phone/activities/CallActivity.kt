@@ -968,6 +968,8 @@ class CallActivity : SimpleActivity() {
         val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
         callAcceptLabel.setText(if (anyKey) R.string.port_answer_any_key else R.string.port_answer_talk_key)
         callDeclineLabel.setText(R.string.port_decline_end_key)
+        // "any key": no Decline shown on the right (neither here nor on the right softkey label); the keys stay as they are
+        callDecline.visibility = if (anyKey) View.INVISIBLE else View.VISIBLE
         callDeclineMessageHint.setText(if (anyKey) R.string.port_decline_message_hint_menu else R.string.port_decline_message_hint)
         incomingCallHolder.beVisible()
         callIncomingLabel.beVisible()
@@ -982,7 +984,9 @@ class CallActivity : SimpleActivity() {
         val bar = binding.callSoftkeys.root
         when {
             isCallEnded -> SoftKeys.setLabels(bar, 0, 0)
-            isRinging -> SoftKeys.setLabels(bar, R.string.port_softkey_answer, R.string.port_softkey_decline)
+            isRinging -> SoftKeys.setLabels(
+                bar, R.string.port_softkey_answer, if (config.answerWith == ANSWER_WITH_ANY_KEY) 0 else R.string.port_softkey_decline
+            )
             else -> SoftKeys.setLabels(
                 bar, R.string.port_softkey_options, if (isSpeakerOn) R.string.port_softkey_earpiece else R.string.port_softkey_speaker
             )
