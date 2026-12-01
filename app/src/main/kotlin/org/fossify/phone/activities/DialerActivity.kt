@@ -6,10 +6,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.telecom.TelecomManager
+import android.telephony.PhoneNumberUtils
+import android.telephony.TelephonyManager
 import android.widget.Toast
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.REQUEST_CODE_SET_DEFAULT_DIALER
 import org.fossify.phone.R
+import org.fossify.phone.extensions.config
 import org.fossify.phone.extensions.isOwnDefaultDialer
 import org.fossify.phone.extensions.getHandleToUse
 
@@ -55,6 +58,7 @@ class DialerActivity : SimpleActivity() {
                 return
             }
 
+            applyAssistedDialing()
             getHandleToUse(intent, callNumber.toString()) { handle ->
                 if (handle != null) {
                     Bundle().apply {
@@ -69,6 +73,38 @@ class DialerActivity : SimpleActivity() {
         } catch (e: Exception) {
             showErrorToast(e)
             finish()
+        }
+    }
+
+    /** Abroad (the network's country isn't the SIM's), a number without a country code gets the SIM country's code. */
+    private fun applyAssistedDialing() {
+        if (!config.assistedDialing) {
+            return
+        }
+
+        try {
+            val number = callNumber?.schemeSpecificPart ?: return
+            val telephony = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
+            val home = telephony.simCountryIso.orEmpty().uppercase()
+            val network = telephony.networkCountryIso.orEmpty().uppercase()
+            if (home.isEmpty() || network.isEmpty() || home == network) {
+                return
+            }
+
+            val digits = PhoneNumberUtils.stripSeparators(number)
+            if (digits.isEmpty() || digits.startsWith("+") || digits.startsWith("00") || digits.startsWith("*") || digits.startsWith("#")) {
+                return
+            }
+            @Suppress("DEPRECATION")
+            if (PhoneNumberUtils.isEmergencyNumber(digits)) {
+                return
+            }
+
+            val international = PhoneNumberUtils.formatNumberToE164(digits, home) ?: return
+            callNumber = Uri.fromParts("tel", international, null)
+            toast(getString(R.string.port_assisted_dialing_used, international))
+        } catch (ignored: Exception) {
+            // anything odd: the number goes as it was dialled
         }
     }
 

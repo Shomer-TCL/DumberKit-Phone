@@ -428,6 +428,21 @@
             </RelativeLayout>
 
             <RelativeLayout
+                android:id="@+id/settings_assisted_dialing_holder"
+                style="@style/SettingsHolderSwitchStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <org.fossify.commons.views.MyMaterialSwitch
+                    android:id="@+id/settings_assisted_dialing"
+                    style="@style/SettingsSwitchStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/port_assisted_dialing" />
+
+            </RelativeLayout>
+
+            <RelativeLayout
                 android:id="@+id/settings_call_sim_holder"
                 style="@style/SettingsHolderTextViewStyle"
                 android:layout_width="match_parent"

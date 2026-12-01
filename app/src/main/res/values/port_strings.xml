@@ -85,4 +85,6 @@
     <string name="port_answer_end_current">Answer, hang up the current call</string>
     <string name="port_decline_waiting">Decline</string>
     <string name="port_remotely_held">They put you on hold</string>
+    <string name="port_assisted_dialing">Abroad, add my country code</string>
+    <string name="port_assisted_dialing_used">Calling %s</string>
 </resources>

@@ -196,4 +196,9 @@ class Config(context: Context) : BaseConfig(context) {
             return context.resources.getStringArray(org.fossify.phone.R.array.port_default_quick_replies).toList()
         }
         set(quickReplies) = prefs.edit().putString(QUICK_REPLIES, Gson().toJson(quickReplies)).apply()
+
+    /** Abroad, a number dialled without a country code gets the home country's code. */
+    var assistedDialing: Boolean
+        get() = prefs.getBoolean(ASSISTED_DIALING, false)
+        set(assistedDialing) = prefs.edit().putBoolean(ASSISTED_DIALING, assistedDialing).apply()
 }

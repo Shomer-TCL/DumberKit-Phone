@@ -125,6 +125,7 @@ class SettingsActivity : SimpleActivity() {
         setupManageSpeedDial()
         setupQuickReplies()
         setupCallSIM()
+        setupAssistedDialing()
         setupChangeDateTimeFormat()
         setupFontSize()
         setupManageShownTabs()
@@ -244,6 +245,16 @@ class SettingsActivity : SimpleActivity() {
     private fun setupChangeDateTimeFormat() {
         binding.settingsChangeDateTimeFormatHolder.setOnClickListener {
             ChangeDateTimeFormatDialog(this) {}
+        }
+    }
+
+    private fun setupAssistedDialing() {
+        binding.apply {
+            settingsAssistedDialing.isChecked = config.assistedDialing
+            settingsAssistedDialingHolder.setOnClickListener {
+                settingsAssistedDialing.toggle()
+                config.assistedDialing = settingsAssistedDialing.isChecked
+            }
         }
     }
 
