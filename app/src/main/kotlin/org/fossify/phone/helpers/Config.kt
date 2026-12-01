@@ -38,13 +38,15 @@ class Config(context: Context) : BaseConfig(context) {
         val speedDialType = object : TypeToken<List<SpeedDial>>() {}.type
         val speedDialValues = Gson().fromJson<ArrayList<SpeedDial>>(speedDial, speedDialType) ?: ArrayList(1)
 
-        for (i in 1..9) {
+        // quick dial codes 1–99: hold the last digit of the code
+        for (i in 1..MAX_SPEED_DIAL_CODE) {
             val speedDial = SpeedDial(i, "", "")
             if (speedDialValues.firstOrNull { it.id == i } == null) {
                 speedDialValues.add(speedDial)
             }
         }
 
+        speedDialValues.sortBy { it.id }
         return speedDialValues
     }
 

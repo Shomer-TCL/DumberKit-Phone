@@ -43,6 +43,7 @@ import org.fossify.phone.extensions.areMultipleSIMsAvailable
 import org.fossify.phone.extensions.config
 import org.fossify.phone.extensions.startAddContactIntent
 import org.fossify.phone.extensions.startCallWithConfirmationCheck
+import org.fossify.phone.helpers.MAX_SPEED_DIAL_CODE
 import org.fossify.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.helpers.ToneGeneratorHelper
@@ -227,6 +228,9 @@ class DialpadActivity : SimpleActivity() {
                 // hold 0: + for international numbers, instead of the 0 typed on the press
                 digitLongPressed = true
                 stopTone()
+                if (speedDial()) {
+                    return true
+                }
                 if (number.endsWith("0")) {
                     setNumber(number.dropLast(1) + "+")
                 }
@@ -254,9 +258,8 @@ class DialpadActivity : SimpleActivity() {
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
                 digitLongPressed = true
                 stopTone()
-                val id = keyCode - KeyEvent.KEYCODE_0
                 // hold 1 with no speed dial on it: the voicemail
-                if (!speedDial(id) && id == 1 && number == "1") {
+                if (!speedDial() && number == "1") {
                     callVoicemail()
                 }
                 return true
@@ -558,10 +561,11 @@ class DialpadActivity : SimpleActivity() {
         setNumber("")
     }
 
-    /** Hold 1–9 with only that digit typed: call its speed dial number. */
-    private fun speedDial(id: Int): Boolean {
-        if (number.length == 1) {
-            val speedDial = speedDialValues.firstOrNull { it.id == id }
+    /** Hold the last digit of a quick dial code (1 to 99, typed alone): call the number saved on it. */
+    private fun speedDial(): Boolean {
+        val code = number.toIntOrNull()
+        if (number.length <= 2 && !number.startsWith("0") && code != null && code in 1..MAX_SPEED_DIAL_CODE) {
+            val speedDial = speedDialValues.firstOrNull { it.id == code }
             if (speedDial?.isValid() == true) {
                 setNumber("")
                 initCall(speedDial.number, speedDial.getName(this))
