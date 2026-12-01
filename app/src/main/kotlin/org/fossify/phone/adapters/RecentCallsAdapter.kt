@@ -77,6 +77,8 @@ import org.fossify.phone.extensions.startContactDetailsIntent
 import org.fossify.phone.helpers.RecentsHelper
 import org.fossify.phone.helpers.applyDpadFocusHighlight
 import org.fossify.phone.helpers.listCardBackground
+import org.fossify.phone.helpers.dpadCardColor
+import org.fossify.phone.helpers.isDpadDarkTheme
 import org.fossify.phone.helpers.dpadPopupMenu
 import org.fossify.phone.interfaces.RefreshItemsListener
 import org.fossify.phone.models.CallLogItem
@@ -243,11 +245,13 @@ class RecentCallsAdapter(
 
     fun initDrawables() {
         val theme = activity.theme
-        missedCallColor = resources.getColor(R.color.color_missed_call, theme)
+        // the standard arrow colors are made for a dark background, a light one gets deeper shades of them
+        val onLight = !activity.isDpadDarkTheme()
+        missedCallColor = resources.getColor(if (onLight) R.color.port_missed_call_on_light else R.color.color_missed_call, theme)
         secondaryTextColor = textColor.adjustAlpha(0.6f)
 
-        val outgoingCallColor = resources.getColor(R.color.color_outgoing_call, theme)
-        val incomingCallColor = resources.getColor(R.color.color_incoming_call, theme)
+        val outgoingCallColor = resources.getColor(if (onLight) R.color.port_outgoing_call_on_light else R.color.color_outgoing_call, theme)
+        val incomingCallColor = resources.getColor(if (onLight) R.color.port_incoming_call_on_light else R.color.color_incoming_call, theme)
         outgoingCallIcon = resources.getColoredDrawableWithColor(R.drawable.ic_call_made_vector, outgoingCallColor)
         incomingCallIcon = resources.getColoredDrawableWithColor(R.drawable.ic_call_received_vector, incomingCallColor)
         incomingMissedCallIcon = resources.getColoredDrawableWithColor(R.drawable.ic_call_missed_vector, missedCallColor)
@@ -727,7 +731,7 @@ class RecentCallsAdapter(
         val bottom = if (nextIsCall) 0f else cardRadius
         row.background = GradientDrawable().apply {
             cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
-            setColor(textColor.adjustAlpha(CARD_ALPHA))
+            setColor(activity.dpadCardColor())
         }
 
         (row.layoutParams as? ViewGroup.MarginLayoutParams)?.apply {
@@ -968,7 +972,6 @@ class RecentCallsAdapter(
         private const val VIEW_TYPE_DATE = 0
         private const val VIEW_TYPE_CALL = 1
         private const val NO_EXPANDED = Int.MIN_VALUE
-        private const val CARD_ALPHA = 0.07f
         private const val MINUTE_MS = 60_000L
         private const val HOUR_MS = 3_600_000L
     }

@@ -30,7 +30,9 @@ import org.fossify.commons.extensions.toggleAppIconColor
 import org.fossify.commons.helpers.appIconColorStrings
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.setFillWithStroke
+import org.fossify.commons.helpers.BACKGROUND_COLOR
 import org.fossify.commons.helpers.IS_SYSTEM_THEME_ENABLED
+import org.fossify.commons.helpers.TEXT_COLOR
 import org.fossify.commons.helpers.ON_CLICK_VIEW_CONTACT
 import org.fossify.commons.helpers.PREFS_KEY
 import org.fossify.commons.helpers.SIDELOADING_FALSE
@@ -43,6 +45,11 @@ import org.fossify.phone.helpers.removeModdedAppWarning
 // Commons' preference key of "On contact click"
 private const val ON_CONTACT_CLICK_KEY = "on_contact_click"
 
+// the dark colors Commons used as the default look before this app got its own light one
+private const val OLD_DEFAULT_BACKGROUND = 0xFF161616.toInt()
+private const val OLD_DEFAULT_TEXT = 0xFFEEEEEE.toInt()
+private const val LIGHT_DEFAULT_CHECKED_KEY = "port_light_default_checked"
+
 class App : FossifyApp() {
 
     override fun onCreate() {
@@ -50,6 +57,7 @@ class App : FossifyApp() {
         // Commons' check for old installs with an orange icon switches the icon to green, never wanted here
         baseConfig.wasOrangeIconChecked = true
         useSystemThemeByDefault()
+        dropOldDarkDefaultColors()
         openContactOnClickByDefault()
         syncLauncherIconColor()
         warmUpLibraries()
@@ -217,6 +225,24 @@ class App : FossifyApp() {
         if (!prefs.contains(IS_SYSTEM_THEME_ENABLED)) {
             baseConfig.isSystemThemeEnabled = true
         }
+    }
+
+    /**
+     * The default look changed from Commons' near-black to a light grey (see colors.xml). Colors saved earlier that are
+     * exactly the old dark defaults were never picked by hand, so they are dropped once and the new defaults show;
+     * any other saved colors stay.
+     */
+    private fun dropOldDarkDefaultColors() {
+        val prefs = getSharedPreferences(PREFS_KEY, MODE_PRIVATE)
+        if (prefs.getBoolean(LIGHT_DEFAULT_CHECKED_KEY, false)) {
+            return
+        }
+
+        val editor = prefs.edit().putBoolean(LIGHT_DEFAULT_CHECKED_KEY, true)
+        if (prefs.getInt(BACKGROUND_COLOR, 0) == OLD_DEFAULT_BACKGROUND && prefs.getInt(TEXT_COLOR, OLD_DEFAULT_TEXT) == OLD_DEFAULT_TEXT) {
+            editor.remove(BACKGROUND_COLOR).remove(TEXT_COLOR)
+        }
+        editor.apply()
     }
 
     /** OK on a contact opens it, like in DumberKit Contacts (the green Call key calls); changeable in the settings. */

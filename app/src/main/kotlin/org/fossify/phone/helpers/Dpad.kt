@@ -56,8 +56,17 @@ const val DPAD_CORNER_DP = 12
  */
 fun Context.listCardBackground(): Drawable {
     return GradientDrawable().apply {
-        setColor(ColorUtils.setAlphaComponent(getProperTextColor(), 0x0F))
+        setColor(dpadCardColor())
         cornerRadius = DPAD_CORNER_DP * resources.displayMetrics.density
+    }
+}
+
+/** Card color: a faint light wash on a dark background, a near-white card on a light one (like paper on a desk). */
+fun Context.dpadCardColor(): Int {
+    return if (isDpadDarkTheme()) {
+        ColorUtils.setAlphaComponent(getProperTextColor(), 0x0F)
+    } else {
+        ColorUtils.setAlphaComponent(Color.WHITE, 0xC0)
     }
 }
 
