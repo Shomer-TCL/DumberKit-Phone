@@ -429,7 +429,10 @@ class CallActivity : SimpleActivity() {
             }
             val picked = usable.getOrNull(it as Int)
             if (picked != null) {
-                picked.performClick()
+                // The calls may have changed while the list was open: skip a row that is gone or greyed out now.
+                if (picked.isVisible() && picked.isEnabled) {
+                    picked.performClick()
+                }
             } else {
                 showSleepTimerDialog()
             }
