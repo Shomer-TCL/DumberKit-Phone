@@ -178,8 +178,8 @@
     </FrameLayout>
 
     <!--
-      ongoing (and outgoing) call: a row of round buttons, ← / → and OK (↑ / ↓ set the volume during calls);
-      the name and state of the selected one under them
+      ongoing (and outgoing) call: a row of round buttons that show what is on (speaker, mute, hold, recording);
+      under them the D-pad diamond: what ↑ ↓ ← → and OK do right now
     -->
     <LinearLayout
         android:id="@+id/ongoing_call_holder"
@@ -312,18 +312,62 @@
 
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/call_action_label"
+        <!-- the D-pad diamond: one label per key, the middle one is OK -->
+        <LinearLayout
+            android:id="@+id/call_dpad_diamond"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingStart="@dimen/activity_margin"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/small_margin"
             android:paddingTop="@dimen/medium_margin"
-            android:paddingEnd="@dimen/activity_margin"
-            android:textSize="@dimen/dpad_call_action_text_size"
-            tools:text="Speaker: Off" />
+            android:paddingEnd="@dimen/small_margin">
+
+            <TextView
+                android:id="@+id/call_dpad_up"
+                style="@style/PortCallDpadLabel"
+                android:layout_width="wrap_content"
+                tools:text="▲ Record" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/call_dpad_left"
+                    style="@style/PortCallDpadLabel"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:gravity="end"
+                    tools:text="◀ Add call" />
+
+                <TextView
+                    android:id="@+id/call_dpad_ok"
+                    style="@style/PortCallDpadLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_marginStart="@dimen/small_margin"
+                    android:layout_marginEnd="@dimen/small_margin"
+                    android:paddingStart="@dimen/small_margin"
+                    android:paddingEnd="@dimen/small_margin"
+                    tools:text="OK Speaker" />
+
+                <TextView
+                    android:id="@+id/call_dpad_right"
+                    style="@style/PortCallDpadLabel"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:gravity="start"
+                    tools:text="Hold ▶" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/call_dpad_down"
+                style="@style/PortCallDpadLabel"
+                android:layout_width="wrap_content"
+                tools:text="▼ Mute" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- ringing: answer ← · → decline -->

@@ -162,6 +162,16 @@
     <dimen name="dpad_call_tile_size">52dp</dimen>
     <dimen name="dpad_call_tile_icon_padding">13dp</dimen>
 
+    <!-- one label of the D-pad diamond on the call screen -->
+    <style name="PortCallDpadLabel">
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingTop">2dp</item>
+        <item name="android:paddingBottom">2dp</item>
+        <item name="android:textSize">@dimen/dpad_call_small_text_size</item>
+    </style>
+
     <style name="DpadCallTile">
         <!-- the round ring on the icon marks the focus, not Android's grey box -->
         <item name="android:defaultFocusHighlightEnabled">false</item>

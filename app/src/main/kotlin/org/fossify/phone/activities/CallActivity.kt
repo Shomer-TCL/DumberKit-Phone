@@ -15,6 +15,7 @@ import android.telecom.CallAudioState
 import android.telecom.TelecomManager
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.TextView
 import android.graphics.drawable.GradientDrawable
@@ -206,14 +207,8 @@ class CallActivity : SimpleActivity() {
     }
 
     private fun initButtons() = binding.apply {
-        rowIcons.values.forEach { it.applyDpadRoundFocusHighlight() }
-        rows.forEach { row ->
-            row.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) {
-                    updateActionLabel()
-                }
-            }
-        }
+        // the D-pad keys act directly (see handleCallDpadKey), the round buttons only show what is on: no focus on them
+        callRows.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
 
         callAccept.setOnClickListener { acceptCall() }
         callDecline.setOnClickListener { endCall() }
@@ -237,6 +232,9 @@ class CallActivity : SimpleActivity() {
         callRecord.setOnClickListener { toggleRecording() }
         CallRecorder.onChange = { recording ->
             runOnUiThread {
+                if (recording) {
+                    binding.callRecord.beVisible()
+                }
                 setRowActive(binding.callRecord, recording)
                 updateRecordTimer()
             }
@@ -332,13 +330,78 @@ class CallActivity : SimpleActivity() {
     private fun setRowActive(row: View, active: Boolean) {
         if (active) activeRows.add(row) else activeRows.remove(row)
         updateRowColors()
-        updateActionLabel()
+        updateDpadDiamond()
     }
 
-    /** The name of the selected button, with its state for the switches. */
-    private fun updateActionLabel() {
-        val focused = currentFocus?.takeIf { it in rows } ?: return
-        binding.callActionLabel.text = rowLabel(focused)
+    // ---- the D-pad during a call ----
+
+    /** What ← does now: swap with two calls, else add a call; null when it can't be used right now. */
+    private fun dpadLeftRow(): View? = binding.run {
+        val row = if (callSwap.isVisible()) callSwap else callAdd
+        row.takeIf { it.isVisible() && it.isEnabled }
+    }
+
+    /** What → does now: merge with two calls, else hold or resume (a merged conference too). */
+    private fun dpadRightRow(): View? = binding.run {
+        val row = if (callMerge.isVisible()) callMerge else callToggleHold
+        row.takeIf { it.isVisible() && it.isEnabled }
+    }
+
+    /** Recording can start once the call is answered, and stop any time. */
+    private fun canToggleRecording() = CallRecorder.isRecording || CallManager.getPrimaryCall()?.getStateCompat() == Call.STATE_ACTIVE
+
+    /**
+     * ↑ record, ↓ mute, ← add call (swap with two calls), → hold (merge with two calls), OK speaker.
+     * The key that woke the display up is skipped, like the green key's.
+     */
+    private fun handleCallDpadKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || SystemClock.uptimeMillis() - resumedAt <= WAKE_KEY_GRACE_MS) {
+            return true
+        }
+
+        binding.apply {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> if (canToggleRecording()) toggleRecording()
+                KeyEvent.KEYCODE_DPAD_DOWN -> callToggleMicrophone.performClick()
+                KeyEvent.KEYCODE_DPAD_LEFT -> dpadLeftRow()?.performClick()
+                KeyEvent.KEYCODE_DPAD_RIGHT -> dpadRightRow()?.performClick()
+                else -> callToggleSpeaker.performClick()
+            }
+        }
+        return true
+    }
+
+    /** The diamond under the round buttons: each key's action as it stands now, greyed out when it can't be used. */
+    private fun updateDpadDiamond() = binding.apply {
+        val bluetoothConnected = CallManager.getSupportedAudioRoutes().contains(AudioRoute.BLUETOOTH)
+        val up = if (CallRecorder.isRecording) R.string.port_dpad_stop_record else R.string.port_dpad_record
+        val down = if (isMicrophoneOff) R.string.port_dpad_unmute else R.string.port_dpad_mute
+        val left = if (callSwap.isVisible()) R.string.port_dpad_swap else R.string.port_dpad_add_call
+        val right = when {
+            callMerge.isVisible() -> R.string.port_dpad_merge
+            holdLabel == R.string.resume_call -> R.string.port_dpad_resume
+            else -> R.string.port_dpad_hold
+        }
+        val ok = when {
+            bluetoothConnected -> R.string.port_dpad_audio
+            isSpeakerOn -> R.string.port_dpad_earpiece
+            else -> R.string.port_dpad_speaker
+        }
+
+        setDpadLabel(callDpadUp, R.string.port_dpad_key_up, up, canToggleRecording())
+        setDpadLabel(callDpadDown, R.string.port_dpad_key_down, down, true)
+        setDpadLabel(callDpadLeft, R.string.port_dpad_key_left, left, dpadLeftRow() != null)
+        setDpadLabel(callDpadRight, R.string.port_dpad_key_right, right, dpadRightRow() != null)
+        setDpadLabel(callDpadOk, R.string.port_dpad_key_ok, ok, true)
+        callDpadOk.background = GradientDrawable().apply {
+            cornerRadius = resources.getDimension(R.dimen.small_margin)
+            setStroke(resources.displayMetrics.density.toInt().coerceAtLeast(1), getProperTextColor().adjustAlpha(0.5f))
+        }
+    }
+
+    private fun setDpadLabel(label: TextView, keyFormat: Int, action: Int, usable: Boolean) {
+        label.text = getString(keyFormat, getString(action))
+        label.alpha = if (usable) 1.0f else LOWER_ALPHA
     }
 
     private fun rowLabel(row: View): CharSequence = binding.run {
@@ -502,6 +565,15 @@ class CallActivity : SimpleActivity() {
                     changeCallAudioRoute()
                 }
                 return true
+            }
+
+            // the D-pad diamond: each key is one action, nothing to move between
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (isCallEnded || !binding.ongoingCallHolder.isVisible()) {
+                    return true
+                }
+                return handleCallDpadKey(event)
             }
         }
 
@@ -838,7 +910,7 @@ class CallActivity : SimpleActivity() {
         }
 
         updateCallAudioState(CallManager.getCallAudioRoute())
-        focusFirstRowIfNeeded()
+        updateDpadDiamond()
         if (screenDimLevel == SCREEN_BRIGHT) {
             restartDimTimer()
         }
@@ -959,21 +1031,6 @@ class CallActivity : SimpleActivity() {
             getString(R.string.port_sleep_timer_hint)
         }
         beVisibleIf(!isCallEnded && binding.ongoingCallHolder.isVisible())
-    }
-
-    /** A row keeps the focus while the call goes on, the first usable one gets it when the rows show up. */
-    private fun focusFirstRowIfNeeded() {
-        if (!binding.ongoingCallHolder.isVisible()) {
-            return
-        }
-
-        binding.callRows.post {
-            val focused = currentFocus
-            if (focused == null || focused !in rows || !focused.isShown || !focused.isFocusable) {
-                rows.firstOrNull { it.isShown && it.isFocusable }?.requestFocusFromTouch()
-            }
-            updateActionLabel()
-        }
     }
 
     private fun showPhoneAccountPicker() {
@@ -1118,10 +1175,6 @@ class CallActivity : SimpleActivity() {
     /** A disabled row is dimmed and skipped by the arrows. */
     private fun setRowEnabled(row: View, enabled: Boolean) {
         row.isEnabled = enabled
-        row.isFocusable = enabled
         row.alpha = if (enabled) 1.0f else LOWER_ALPHA
-        if (!enabled && row.isFocused) {
-            rows.firstOrNull { it != row && it.isShown && it.isFocusable }?.requestFocus()
-        }
     }
 }
