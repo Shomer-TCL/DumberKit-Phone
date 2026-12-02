@@ -1,0 +1,35 @@
+Shomer Phone (com.shomer.phone)
+Modifications (C) 2026 Shomer
+
+This program is a modified version of DumberKit: Phone
+(https://github.com/lbockaj/DumberKit-Phone, by Lukas / lbockaj, GPL-3.0),
+which is itself a modified version of Fossify Phone
+(https://github.com/FossifyOrg/Phone, by the Fossify team, GPL-3.0),
+built on Fossify Commons (https://github.com/FossifyOrg/Commons, GPL-3.0).
+
+Modified by Shomer in 2026 for the Shomer ROM on the TCL Flip 2 (4058G): keypad
+fixes, the package name com.shomer.phone (Kotlin package com.shomer.phone, was
+org.fossify.phone) and the link to com.shomer.contacts. The git history of this
+repository lists every change.
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, version 3 of the License (see LICENSE). It is distributed WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE.
+
+Translations come from Fossify Phone and Fossify Commons and their translators
+(GPL-3.0).
+
+Libraries built into the app (fetched by Gradle, not stored in this repository):
+- Fossify Commons, org.fossify:commons - GPL-3.0 - https://github.com/FossifyOrg/Commons
+- IndicatorFastScroll (Fossify fork), org.fossify:IndicatorFastScroll - MIT
+  - https://github.com/FossifyOrg/IndicatorFastScroll (originally reddit/IndicatorFastScroll)
+- AutofitTextView, me.grantland:autofittextview - Apache-2.0
+  - https://github.com/grantland/android-autofittextview
+- EventBus, org.greenrobot:eventbus - Apache-2.0 - https://github.com/greenrobot/EventBus
+- libphonenumber and geocoder, com.googlecode.libphonenumber - Apache-2.0
+  - https://github.com/google/libphonenumber
+- kotlinx.serialization, org.jetbrains.kotlinx:kotlinx-serialization-json - Apache-2.0
+  - https://github.com/Kotlin/kotlinx.serialization
+- AndroidX and Kotlin standard libraries - Apache-2.0

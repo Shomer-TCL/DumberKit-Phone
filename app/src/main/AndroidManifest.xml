@@ -46,8 +46,8 @@
         tools:node="remove" />
 
     <queries>
-        <package android:name="com.dumberkit.contacts.debug" />
-        <package android:name="com.dumberkit.contacts" />
+        <package android:name="com.shomer.contacts.debug" />
+        <package android:name="com.shomer.contacts" />
 
         <!-- Required for loading contact accounts -->
         <intent>
@@ -132,7 +132,7 @@
             android:configChanges="orientation|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="@string/conference"
-            android:parentActivityName="org.fossify.phone.activities.CallActivity" />
+            android:parentActivityName="com.shomer.phone.activities.CallActivity" />
 
         <activity
             android:name=".activities.SettingsActivity"
@@ -148,7 +148,7 @@
         </activity>
 
         <activity
-            android:name="org.fossify.phone.activities.CallActivity"
+            android:name="com.shomer.phone.activities.CallActivity"
             android:configChanges="keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:exported="false"
@@ -289,7 +289,7 @@
             android:exported="false" />
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Red"
+            android:name="com.shomer.phone.activities.SplashActivity.Red"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_red"
@@ -303,7 +303,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Pink"
+            android:name="com.shomer.phone.activities.SplashActivity.Pink"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_pink"
@@ -317,7 +317,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Purple"
+            android:name="com.shomer.phone.activities.SplashActivity.Purple"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_purple"
@@ -331,7 +331,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Deep_purple"
+            android:name="com.shomer.phone.activities.SplashActivity.Deep_purple"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_deep_purple"
@@ -345,7 +345,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Indigo"
+            android:name="com.shomer.phone.activities.SplashActivity.Indigo"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_indigo"
@@ -359,7 +359,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Blue"
+            android:name="com.shomer.phone.activities.SplashActivity.Blue"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_blue"
@@ -373,7 +373,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Light_blue"
+            android:name="com.shomer.phone.activities.SplashActivity.Light_blue"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_light_blue"
@@ -387,7 +387,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Cyan"
+            android:name="com.shomer.phone.activities.SplashActivity.Cyan"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_cyan"
@@ -401,7 +401,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Teal"
+            android:name="com.shomer.phone.activities.SplashActivity.Teal"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_teal"
@@ -415,7 +415,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Green"
+            android:name="com.shomer.phone.activities.SplashActivity.Green"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
@@ -429,7 +429,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Light_green"
+            android:name="com.shomer.phone.activities.SplashActivity.Light_green"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_light_green"
@@ -443,7 +443,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Lime"
+            android:name="com.shomer.phone.activities.SplashActivity.Lime"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_lime"
@@ -457,7 +457,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Yellow"
+            android:name="com.shomer.phone.activities.SplashActivity.Yellow"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_yellow"
@@ -471,7 +471,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Amber"
+            android:name="com.shomer.phone.activities.SplashActivity.Amber"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_amber"
@@ -485,7 +485,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Orange"
+            android:name="com.shomer.phone.activities.SplashActivity.Orange"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_orange"
@@ -498,7 +498,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Deep_orange"
+            android:name="com.shomer.phone.activities.SplashActivity.Deep_orange"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_deep_orange"
@@ -512,7 +512,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Brown"
+            android:name="com.shomer.phone.activities.SplashActivity.Brown"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_brown"
@@ -526,7 +526,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Blue_grey"
+            android:name="com.shomer.phone.activities.SplashActivity.Blue_grey"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_blue_grey"
@@ -540,7 +540,7 @@
         </activity-alias>
 
         <activity-alias
-            android:name="com.dumberkit.phone.activities.SplashActivity.Grey_black"
+            android:name="com.shomer.phone.activities.SplashActivity.Grey_black"
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_grey_black"

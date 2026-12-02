@@ -1,0 +1,85 @@
+package com.shomer.phone.activities
+
+import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import org.fossify.commons.activities.BaseSimpleActivity
+import org.fossify.commons.extensions.showErrorToast
+import org.fossify.commons.helpers.isQPlus
+import com.shomer.phone.R
+import com.shomer.phone.extensions.openSettingsSafely
+import com.shomer.phone.helpers.SoftKeys
+
+open class SimpleActivity : BaseSimpleActivity() {
+    /** False for a screen whose left softkey is not Menu (the call screen); it then handles SOFT_LEFT itself. */
+    protected open val leftSoftkeyIsMenu = true
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (leftSoftkeyIsMenu) {
+            SoftKeys.leftKeyOpensMenu(this)
+        }
+    }
+
+    override fun getAppIconIDs() = arrayListOf(
+        R.mipmap.ic_launcher_red,
+        R.mipmap.ic_launcher_pink,
+        R.mipmap.ic_launcher_purple,
+        R.mipmap.ic_launcher_deep_purple,
+        R.mipmap.ic_launcher_indigo,
+        R.mipmap.ic_launcher_blue,
+        R.mipmap.ic_launcher_light_blue,
+        R.mipmap.ic_launcher_cyan,
+        R.mipmap.ic_launcher_teal,
+        R.mipmap.ic_launcher,
+        R.mipmap.ic_launcher_light_green,
+        R.mipmap.ic_launcher_lime,
+        R.mipmap.ic_launcher_yellow,
+        R.mipmap.ic_launcher_amber,
+        R.mipmap.ic_launcher_orange,
+        R.mipmap.ic_launcher_deep_orange,
+        R.mipmap.ic_launcher_brown,
+        R.mipmap.ic_launcher_blue_grey,
+        R.mipmap.ic_launcher_grey_black
+    )
+
+    override fun getAppLauncherName() = getString(R.string.app_launcher_name)
+
+    override fun getRepositoryName() = "Phone"
+
+    /**
+     * Commons starts Android's "default phone app" screen without a guard on Android 10+. Some trimmed systems
+     * (DumberOS and other keypad-phone builds among them) leave that screen out, and the app crashed on its very
+     * first start. Returns false when no such screen was opened, so the caller can go on without the role.
+     */
+    fun askToBeDefaultDialer(): Boolean {
+        // Commons does nothing when the role is not offered at all, and then no answer ever comes back
+        if (isQPlus() && getSystemService(RoleManager::class.java)?.isRoleAvailable(RoleManager.ROLE_DIALER) != true) {
+            return false
+        }
+
+        return try {
+            launchSetDefaultDialerIntent()
+            true
+        } catch (e: ActivityNotFoundException) {
+            openSettingsSafely { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+            false
+        } catch (e: SecurityException) {
+            showErrorToast(e)
+            false
+        }
+    }
+
+    /** The same guard for the caller-ID (call blocking) role. */
+    fun askToBeCallerIdApp() {
+        try {
+            setDefaultCallerIdApp()
+        } catch (e: ActivityNotFoundException) {
+            openSettingsSafely { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+        } catch (e: SecurityException) {
+            showErrorToast(e)
+        }
+    }
+}

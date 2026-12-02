@@ -5,7 +5,7 @@
   square, then Cancel / Save rows replacing the dialog buttons, see DpadColorPickerScrollView.
   All Commons view ids are kept, its dialog code still uses them.
 -->
-<org.fossify.phone.views.DpadColorPickerScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<com.shomer.phone.views.DpadColorPickerScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/color_picker_scrollview"
     android:layout_width="match_parent"
@@ -185,4 +185,4 @@
             android:layout_height="wrap_content"
             android:layout_below="@id/color_picker_bottom_holder" />
     </RelativeLayout>
-</org.fossify.phone.views.DpadColorPickerScrollView>
+</com.shomer.phone.views.DpadColorPickerScrollView>

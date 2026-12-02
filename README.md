@@ -1,27 +1,21 @@
-# DumberKit: Phone
+# Shomer Phone
+
 <img alt="Logo" src="graphics/icon.png" width="120" />
 
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://ko-fi.com/lbockaj)
+The phone app of the **Shomer ROM** for the **TCL Flip 2** (4058G, Android 11, 240×320 screen, D-pad, soft keys,
+no touch). Dialing, the call history, contacts and the calls themselves work with the keys alone: the digits start
+dialing right away, the green key calls, and the two soft keys do what the labels above them say. Touch input is
+off inside the app by default.
 
-A phone app made for **keypad phones** – the TCL Flip 2 (4058G), the Qin F21, Dumber Mini, Doov R77 Pro and other
-small Android phones with a D-pad and a T9 keypad. Dialing, the call history, contacts and the calls themselves work
-with the keys alone: the digits start dialing right away, the green key calls, and the two keys under the screen
-(the soft keys) do what the labels above them say. There are no floating buttons, no swiping and no on-screen dialpad,
-and the layout fits a 240×320 screen.
+- Package name: `com.shomer.phone` (debug builds: `com.shomer.phone.debug`)
+- Based on [DumberKit: Phone](https://github.com/lbockaj/DumberKit-Phone), itself based on
+  [Fossify Phone](https://github.com/FossifyOrg/Phone)
+- Requires Android 8.0 (API 26) or newer
 
-It's built on [Fossify Phone](https://github.com/FossifyOrg/Phone), and its contact lists look and behave like
-[DumberKit: Contacts](https://github.com/lbockaj/DumberKit-Contacts). Touch is switched off inside the app, so
-nothing gets pressed by accident in your pocket.
+Contacts open in [Shomer Contacts](https://github.com/Shomer-TCL/DumberKit-Contacts) (`com.shomer.contacts`) when it
+is installed.
 
-<div align="center">
-<img alt="Call history" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="19%">
-<img alt="Contacts" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="19%">
-<img alt="Jump to letter" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="19%">
-<img alt="Contact actions" src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="19%">
-<img alt="Favorites" src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="19%">
-</div>
-
-## Using it with the keys
+## Keys
 
 The **left soft key** sends *SOFT_LEFT* and the **right soft key** *SOFT_RIGHT*; on the main list and the dialer the
 left one opens the menu (phones with a real **Menu** key can use that too). **Call** is the green key, **Back** the
@@ -49,7 +43,7 @@ The app opens on the call history with the newest call selected, ready for the g
 | **Back** | Close the search or the open actions; on the contacts back to the call history; jump to the first row; Back again leaves the app |
 
 Search, **Ab** and **\*** always look for contacts. Started from the call history, the history stays on screen while
-you type or pick a letter, and the contacts show up once you confirm with **OK**. A contact opens in DumberKit Contacts.
+you type or pick a letter, and the contacts show up once you confirm with **OK**. A contact opens in the Shomer Contacts app (`com.shomer.contacts`) when it is installed.
 
 ### Dialing
 
@@ -71,14 +65,6 @@ get in the way.
 | **Hold 1** | Voicemail, with nothing typed |
 | **Hold 2–9** | Speed dial (also two-digit numbers up to 99) |
 | **Left soft key** (or **Menu**) | Open the contact, pick the SIM, add to contacts, send SMS, add a pause or a wait, speed dial numbers |
-
-<div align="center">
-<img alt="Dialing with T9 matches" src="fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="19%">
-<img alt="Incoming call" src="fastlane/metadata/android/en-US/images/phoneScreenshots/7.png" width="19%">
-<img alt="During a call" src="fastlane/metadata/android/en-US/images/phoneScreenshots/8.png" width="19%">
-<img alt="Settings" src="fastlane/metadata/android/en-US/images/phoneScreenshots/9.png" width="19%">
-<img alt="About" src="fastlane/metadata/android/en-US/images/phoneScreenshots/10.png" width="19%">
-</div>
 
 ### Incoming call
 
@@ -157,52 +143,28 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
 - **Language** – on Android 13 and newer the app's own language can be picked; it comes in over 50 languages
   from Fossify's translations, the keypad texts are in English and Slovak.
 
-## Still to fix
-
-- Nothing after e39e629 has been built or tried on a phone yet.
-- Holding a digit from the call history (1 = voicemail, 2-9 = speed dial) doesn't work. Deferred: the owner's call.
-- Hold with two calls: there is no plain Hold, Right merges them. Open question.
-- Not checked on a phone: does opening or closing the flip keep the highlighted row?
-- Not checked on a phone: does the Left soft key close menus and dialogs?
-- Not checked on a phone: pressing End just after declining a waiting call may do nothing for a moment.
-- Not checked on a phone: when you split someone off a conference, their row may come back for a moment.
-- Not checked on a phone: the caller on the outside screen only while the flip is closed (the TCL flips' open/close
-  broadcast may not reach apps; then the inner screen going off counts as closed).
-- Round 6 not seen on a phone yet: the light look (also on the settings and dialog screens) and the new D-pad keys during a call.
-- Call history: card corners can stay out of date after deleting a call, until the list redraws.
-- Item 8 of the feature list: not decided yet, not started.
-
-## Install
-
-1. Download `dumberkit-phone.apk` from the [latest release](../../releases/latest).
-2. Open it on the phone and allow installing apps from that source when Android asks.
-3. Start **Phone** with the green icon, let it become the default phone app and allow access to the call history
-   and contacts.
-4. On phones without a proximity sensor allow *Turn the screen off during calls* when the app asks (it can also be
-   switched on later in the settings).
-
-Requires Android 8.0 or newer.
-
-> **The green key on the home screen:** on many keypad phones the green Call key opens the phone app from the
-> launcher. If on your phone it doesn't open DumberKit Phone (nothing happens, or the old phone app opens), map the
-> Call key to open *Phone* with [Key Mapper](https://github.com/keymapperorg/KeyMapper) or a similar app.
-
 ## Build
 
+Needs JDK 17 or newer (CI uses 21) and the Android SDK (compileSdk 36).
+
 ```bash
-./gradlew assembleFossRelease
+./gradlew assembleFossRelease   # release APK: app/build/outputs/apk/foss/release/
+./gradlew assembleFossDebug     # debug APK:   app/build/outputs/apk/foss/debug/ (what CI builds)
 ```
 
-The release build is signed with the key from `keystore.properties` (see `keystore.properties_sample`), the APK ends
-up in `app/build/outputs/apk/foss/release/`.
+The release build is signed with the key from `keystore.properties` (see `keystore.properties_sample`) or the
+`SIGNING_*` environment variables; without either it comes out unsigned (`*-release-unsigned.apk`) and has to be
+signed before it can be installed.
 
 ## License
 
-DumberKit: Phone is free software under the [GNU General Public License v3.0](LICENSE).
+GNU General Public License v3.0, see [LICENSE](LICENSE). See [NOTICE](NOTICE) for the upstream projects, the
+changes and the libraries the app uses.
 
 ## Credits
 
-The core of the app is [Fossify Phone](https://github.com/FossifyOrg/Phone) and its
-[Commons](https://github.com/FossifyOrg/Commons) library (GPL-3.0) – calling, the call history, blocking, themes and
-translations come from there. DumberKit: Phone is a modified version, reworked in 2026 for keypad navigation and
-small screens. Thanks to the Fossify team and its translators.
+- [Fossify Phone](https://github.com/FossifyOrg/Phone) and [Fossify Commons](https://github.com/FossifyOrg/Commons)
+  (GPL-3.0) by the Fossify team and its translators: calling, the call history, blocking, themes and translations.
+- [DumberKit: Phone](https://github.com/lbockaj/DumberKit-Phone) by Lukas (lbockaj) (GPL-3.0): the rework for keypad
+  phones.
+- Modified for the Shomer ROM by Shomer in 2026.

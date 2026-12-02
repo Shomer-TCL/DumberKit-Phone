@@ -1,0 +1,1205 @@
+package com.shomer.phone.activities
+
+import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.telecom.Call
+import android.telecom.CallAudioState
+import android.telecom.TelecomManager
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.TextView
+import android.graphics.drawable.GradientDrawable
+import com.bumptech.glide.Glide
+import com.bumptech.glide.request.RequestOptions
+import androidx.core.os.postDelayed
+import com.shomer.phone.dialogs.DpadRadioGroupDialog
+import com.shomer.phone.dialogs.QuickReplyPickerDialog
+import org.fossify.commons.extensions.*
+import org.fossify.commons.helpers.*
+import org.fossify.commons.models.RadioItem
+import com.shomer.phone.R
+import com.shomer.phone.databinding.ActivityCallBinding
+import com.shomer.phone.extensions.*
+import com.shomer.phone.helpers.showStatusBar
+import com.shomer.phone.helpers.SLEEP_TIMER_MINUTES
+import com.shomer.phone.helpers.*
+import com.shomer.phone.models.AudioRoute
+import com.shomer.phone.models.CallContact
+import com.shomer.phone.receivers.ScreenOffAdminReceiver
+
+/**
+ * The call screen for keypad phones. Ringing: Call / OK / ← answer, End / → decline, Back silences the ringing and
+ * a second Back hides the screen (the call keeps ringing silently). During a call: rows for the speaker, mute, hold
+ * and adding a call (↑ / ↓ and OK), the digits send tones, the red key hangs up.
+ */
+class CallActivity : SimpleActivity() {
+    // the softkeys here are Answer / Decline, then Options / Speaker: handled below, not turned into MENU
+    override val leftSoftkeyIsMenu = false
+
+    companion object {
+        private const val SCREEN_BRIGHT = 0
+        private const val SCREEN_DIMMED = 1
+        private const val DIM_AFTER_MS = 10_000L
+        private const val DIMMED_BRIGHTNESS = 0.05f
+        private const val SHADE_CHECK_DELAY_MS = 150L
+        private const val SCREEN_OFF_AFTER_MS = 2_000L
+        private const val WAKE_KEY_GRACE_MS = 700L
+
+        fun getStartIntent(context: Context): Intent {
+            val openAppIntent = Intent(context, CallActivity::class.java)
+            openAppIntent.flags = Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            return openAppIntent
+        }
+    }
+
+    private val binding by viewBinding(ActivityCallBinding::inflate)
+
+    private var isSpeakerOn = false
+    private var isMicrophoneOff = false
+    private var isCallEnded = false
+    private var ringingKeyDownTime = -1L
+    private var autoRecordStarted = false
+    private var isRingingSilenced = false
+    private var callContact: CallContact? = null
+    private var proximityWakeLock: PowerManager.WakeLock? = null
+    private var screenOnWakeLock: PowerManager.WakeLock? = null
+    private var callDuration = 0
+    private var dtmfTyped = ""
+    private val callDurationHandler = Handler(Looper.getMainLooper())
+
+    private val rows get() = with(binding) { listOf(callToggleSpeaker, callToggleMicrophone, callToggleHold, callAdd, callSwap, callMerge, callManage, callRecord, callEnd) }
+    private val rowIcons get() = with(binding) {
+        mapOf(
+            callToggleSpeaker to callToggleSpeakerIcon, callToggleMicrophone to callToggleMicrophoneIcon, callToggleHold to callToggleHoldIcon,
+            callAdd to callAddIcon, callSwap to callSwapIcon, callMerge to callMergeIcon, callManage to callManageIcon, callRecord to callRecordIcon, callEnd to callEndIcon
+        )
+    }
+
+    // round buttons that are switched on (speaker, mute, hold) are filled with the primary color
+    private val activeRows = mutableSetOf<View>()
+    private var holdLabel = R.string.hold_call
+    private var speakerState = ""
+
+    // a long call dims the screen (Android turns it off after the phone's screen timeout), Back or green lights it up
+    private val dimHandler = Handler(Looper.getMainLooper())
+    private val recordTimerHandler = Handler(Looper.getMainLooper())
+    private val shadeHandler = Handler(Looper.getMainLooper())
+    private val screenOffHandler = Handler(Looper.getMainLooper())
+    private var isScreenResumed = false
+    private var screenOffScheduled = false
+    private var resumedAt = 0L
+    private var screenDimLevel = SCREEN_BRIGHT
+    private val isRinging get() = CallManager.getState() == Call.STATE_RINGING && !isCallEnded
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(binding.root)
+
+        if (CallManager.getPhoneState() == NoCall) {
+            finish()
+            return
+        }
+
+        setupEdgeToEdge(
+            padTopSystem = listOf(binding.callHolder),
+            padBottomSystem = listOf(binding.callHolder),
+        )
+
+        initButtons()
+        updateColors()
+        audioManager.mode = AudioManager.MODE_IN_CALL
+        addLockScreenFlags()
+        CallManager.addListener(callCallback)
+        updateCallContactInfo(CallManager.getPrimaryCall())
+    }
+
+    /** Any key on the call screen: the screen timeout starts over, so a display going off soon after is not it. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        FlipScreenFallback.markUserActivity()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        updateState()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            // the status bar stays on screen, the time must be readable during a call
+            showStatusBar(getProperBackgroundColor())
+        } else if (isScreenResumed) {
+            // the window lost the focus while still on screen: the ear may have pulled down the notification shade
+            shadeHandler.postDelayed({ closeShadeIfOpen() }, SHADE_CHECK_DELAY_MS)
+        }
+    }
+
+    /**
+     * Without a proximity sensor the ear touches the screen during a call and can pull down the shade (and tap the
+     * quick settings). The shade is closed again right away, unless the focus is in one of this app's own dialogs.
+     * StatusBarManager.collapsePanels() isn't public API, but needs only the normal EXPAND_STATUS_BAR permission.
+     */
+    @SuppressLint("WrongConstant")
+    private fun closeShadeIfOpen() {
+        if (!isScreenResumed || hasWindowFocus() || appWindowHasFocus() || isCallEnded) {
+            return
+        }
+
+        try {
+            val statusBar = getSystemService("statusbar")
+            statusBar?.javaClass?.getMethod("collapsePanels")?.invoke(statusBar)
+        } catch (ignored: Exception) {
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumedAt = SystemClock.uptimeMillis()
+        isScreenResumed = true
+        updateState()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        isScreenResumed = false
+        shadeHandler.removeCallbacksAndMessages(null)
+        // back to normal for any other screen
+        dimHandler.removeCallbacksAndMessages(null)
+        setScreenDimLevel(SCREEN_BRIGHT)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        dimHandler.removeCallbacksAndMessages(null)
+        screenOffHandler.removeCallbacksAndMessages(null)
+        CallManager.removeListener(callCallback)
+        disableProximitySensor()
+        CallRecorder.onChange = null
+        recordTimerHandler.removeCallbacksAndMessages(null)
+        // the call may go on: the outside screen keeps showing it without this screen
+        OuterCallScreen.release(this)
+
+        if (screenOnWakeLock?.isHeld == true) {
+            screenOnWakeLock!!.release()
+        }
+    }
+
+    override fun onBackPressedCompat(): Boolean {
+        val callState = CallManager.getState()
+        if (callState == Call.STATE_CONNECTING || callState == Call.STATE_DIALING) {
+            toast(R.string.call_is_being_connected)
+        }
+
+        // leaving the call screen keeps the call going, the notification brings it back
+        return false
+    }
+
+    private fun initButtons() = binding.apply {
+        // the D-pad keys act directly (see handleCallDpadKey), the round buttons only show what is on: no focus on them
+        callRows.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+
+        callAccept.setOnClickListener { acceptCall() }
+        callDecline.setOnClickListener { endCall() }
+        callToggleMicrophone.setOnClickListener { toggleMicrophone() }
+        callToggleSpeaker.setOnClickListener { changeCallAudioRoute() }
+        callToggleHold.setOnClickListener { toggleHold() }
+
+        callAdd.setOnClickListener {
+            Intent(applicationContext, DialpadActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+                startActivity(this)
+            }
+        }
+
+        callSwap.setOnClickListener { CallManager.swap() }
+        callMerge.setOnClickListener { CallManager.merge() }
+        callManage.setOnClickListener {
+            startActivity(Intent(this@CallActivity, ConferenceActivity::class.java))
+        }
+        callEnd.setOnClickListener { endCall() }
+        callRecord.setOnClickListener { toggleRecording() }
+        CallRecorder.onChange = { recording ->
+            runOnUiThread {
+                if (recording) {
+                    binding.callRecord.beVisible()
+                }
+                setRowActive(binding.callRecord, recording)
+                updateRecordTimer()
+            }
+        }
+        if (CallRecorder.isRecording) {
+            setRowActive(callRecord, true)
+        }
+        updateRecordTimer()
+    }
+
+    /** "● REC 01:23" under the caller while the call is recorded, ticking each second; gone when it stops. */
+    private val recordTimerTick = object : Runnable {
+        override fun run() {
+            updateRecordTimer()
+        }
+    }
+
+    private fun updateRecordTimer() {
+        recordTimerHandler.removeCallbacks(recordTimerTick)
+        val label = binding.callRecordTimerLabel
+        val startedAt = CallRecorder.startedAt
+        if (!CallRecorder.isRecording || startedAt == 0L || isDestroyed) {
+            label.beGone()
+            return
+        }
+        val seconds = ((android.os.SystemClock.elapsedRealtime() - startedAt) / 1000).toInt().coerceAtLeast(0)
+        label.text = getString(R.string.port_rec_timer, seconds.getFormattedDuration())
+        label.beVisible()
+        recordTimerHandler.postDelayed(recordTimerTick, 1000L)
+    }
+
+    // ---- recording ----
+
+    private fun callNumberForFile() = callContact?.number ?: ""
+
+    private fun toggleRecording() {
+        if (CallRecorder.isRecording) {
+            CallRecorder.stop(this)
+            return
+        }
+        handlePermission(PERMISSION_RECORD_AUDIO) { granted ->
+            if (granted) {
+                CallRecorder.start(this, callNumberForFile())
+            } else {
+                toast(R.string.port_record_no_permission)
+            }
+        }
+    }
+
+    /** Settings, Record every call: starts on its own once the call is answered (only with the microphone allowed). */
+    private fun startAutoRecording() {
+        if (config.recordEveryCall && !CallRecorder.isRecording && !autoRecordStarted && hasPermission(PERMISSION_RECORD_AUDIO)) {
+            autoRecordStarted = true
+            CallRecorder.start(this, callNumberForFile())
+        }
+    }
+
+    private fun updateColors() = binding.apply {
+        val textColor = getProperTextColor()
+        callHolder.setBackgroundColor(getProperBackgroundColor())
+        showStatusBar(getProperBackgroundColor())
+        callHolder.allTextViews().forEach { it.setTextColor(textColor) }
+        callSimImage.applyColorFilter(textColor)
+        updateRowColors()
+        callDivider.setBackgroundColor(textColor)
+        callSimId.setTextColor(textColor.getContrastColor())
+
+        val green = dpadSaveGreen()
+        val red = dpadCancelRed()
+        callAcceptIcon.applyColorFilter(green)
+        callDeclineIcon.applyColorFilter(red)
+    }
+
+    /** Round buttons: switched on = primary color, hang up = red, the rest a faint circle. */
+    private fun updateRowColors() {
+        val textColor = getProperTextColor()
+        val primary = getProperPrimaryColor()
+        val red = dpadCancelRed()
+        rowIcons.forEach { (row, icon) ->
+            val fill = when {
+                row == binding.callEnd -> red
+                row in activeRows -> primary
+                else -> textColor.adjustAlpha(0.12f)
+            }
+            icon.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(fill)
+            }
+            icon.applyColorFilter(if (row == binding.callEnd || row in activeRows) fill.getContrastColor() else textColor)
+        }
+    }
+
+    private fun setRowActive(row: View, active: Boolean) {
+        if (active) activeRows.add(row) else activeRows.remove(row)
+        updateRowColors()
+        updateDpadDiamond()
+    }
+
+    // ---- the D-pad during a call ----
+
+    /** What ← does now: swap with two calls, else add a call; null when it can't be used right now. */
+    private fun dpadLeftRow(): View? = binding.run {
+        val row = if (callSwap.isVisible()) callSwap else callAdd
+        row.takeIf { it.isVisible() && it.isEnabled }
+    }
+
+    /** What → does now: merge with two calls, else hold or resume (a merged conference too). */
+    private fun dpadRightRow(): View? = binding.run {
+        val row = if (callMerge.isVisible()) callMerge else callToggleHold
+        row.takeIf { it.isVisible() && it.isEnabled }
+    }
+
+    /** Recording can start once the call is answered, and stop any time. */
+    private fun canToggleRecording() = CallRecorder.isRecording || CallManager.getPrimaryCall()?.getStateCompat() == Call.STATE_ACTIVE
+
+    /**
+     * ↑ record, ↓ mute, ← add call (swap with two calls), → hold (merge with two calls). OK does nothing: the speaker
+     * is on the right softkey and in Call options. The key that woke the display up is skipped, like the green key's.
+     */
+    private fun handleCallDpadKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || SystemClock.uptimeMillis() - resumedAt <= WAKE_KEY_GRACE_MS) {
+            return true
+        }
+
+        binding.apply {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> if (canToggleRecording()) toggleRecording()
+                KeyEvent.KEYCODE_DPAD_DOWN -> callToggleMicrophone.performClick()
+                KeyEvent.KEYCODE_DPAD_LEFT -> dpadLeftRow()?.performClick()
+                KeyEvent.KEYCODE_DPAD_RIGHT -> dpadRightRow()?.performClick()
+            }
+        }
+        return true
+    }
+
+    /** The diamond under the round buttons: each key's action as it stands now, greyed out when it can't be used. */
+    private fun updateDpadDiamond() = binding.apply {
+        val up = if (CallRecorder.isRecording) R.string.port_dpad_stop_record else R.string.port_dpad_record
+        val down = if (isMicrophoneOff) R.string.port_dpad_unmute else R.string.port_dpad_mute
+        val left = if (callSwap.isVisible()) R.string.port_dpad_swap else R.string.port_dpad_add_call
+        val right = when {
+            callMerge.isVisible() -> R.string.port_dpad_merge
+            holdLabel == R.string.resume_call -> R.string.port_dpad_resume
+            else -> R.string.port_dpad_hold
+        }
+
+        setDpadLabel(callDpadUp, R.string.port_dpad_key_up, up, canToggleRecording())
+        setDpadLabel(callDpadDown, R.string.port_dpad_key_down, down, true)
+        setDpadLabel(callDpadLeft, R.string.port_dpad_key_left, left, dpadLeftRow() != null)
+        setDpadLabel(callDpadRight, R.string.port_dpad_key_right, right, dpadRightRow() != null)
+    }
+
+    private fun setDpadLabel(label: TextView, keyFormat: Int, action: Int, usable: Boolean) {
+        label.text = getString(keyFormat, getString(action))
+        label.alpha = if (usable) 1.0f else LOWER_ALPHA
+    }
+
+    private fun rowLabel(row: View): CharSequence = binding.run {
+        val onOff = { view: View -> getString(if (view in activeRows) R.string.dpad_on else R.string.dpad_off) }
+        when (row) {
+            callToggleSpeaker -> "${callToggleSpeaker.contentDescription}: $speakerState"
+            callToggleMicrophone -> "${getString(R.string.dpad_mute)}: ${onOff(callToggleMicrophone)}"
+            callToggleHold -> getString(holdLabel)
+            callRecord -> "${getString(R.string.port_record_call)}: ${onOff(callRecord)}"
+            else -> row.contentDescription ?: ""
+        }
+    }
+
+    /**
+     * The left softkey (or Menu) during a call: every action of the call screen in one list, moved through with ↑ / ↓
+     * and picked with OK, the hang-up timer at its end.
+     */
+    private fun showCallOptions() {
+        val usable = rows.filter { it.isVisible() && it.isEnabled }
+        val items = ArrayList<RadioItem>()
+        usable.forEachIndexed { index, row -> items.add(RadioItem(index, rowLabel(row).toString())) }
+        items.add(RadioItem(usable.size, getString(R.string.port_sleep_timer)))
+        DpadRadioGroupDialog(this, items, -1, R.string.port_call_options) {
+            if (isCallEnded) {
+                return@DpadRadioGroupDialog
+            }
+            val picked = usable.getOrNull(it as Int)
+            if (picked != null) {
+                // The calls may have changed while the list was open: skip a row that is gone or greyed out now.
+                if (picked.isVisible() && picked.isEnabled) {
+                    picked.performClick()
+                }
+            } else {
+                showSleepTimerDialog()
+            }
+        }
+    }
+
+    /** Once per call: 2 s after it starts (dialing or answered) the display goes off, there's no proximity sensor. */
+    private fun scheduleScreenOff() {
+        // with a proximity sensor the display goes off at the ear by itself
+        if (hasProximitySensor()) {
+            return
+        }
+
+        if (!screenOffScheduled) {
+            screenOffScheduled = true
+            screenOffHandler.postDelayed({ turnScreenOff() }, SCREEN_OFF_AFTER_MS)
+        }
+    }
+
+    /** The display really off (device admin, see ScreenOffAdminReceiver), only during a call. */
+    private fun turnScreenOff() {
+        if (isScreenResumed && !isCallEnded && !isRinging && binding.ongoingCallHolder.isVisible()) {
+            FlipScreenFallback.markAppScreenOff()
+            ScreenOffAdminReceiver.turnScreenOff(this)
+        }
+    }
+
+    // ---- dimming during a long call ----
+
+    /** Restarts the countdown to dim the screen; only during a call, not while it rings. */
+    private fun restartDimTimer() {
+        dimHandler.removeCallbacksAndMessages(null)
+        if (isRinging || isCallEnded || !binding.ongoingCallHolder.isVisible()) {
+            setScreenDimLevel(SCREEN_BRIGHT)
+            return
+        }
+
+        dimHandler.postDelayed({ setScreenDimLevel(SCREEN_DIMMED) }, DIM_AFTER_MS)
+        // turning the display off is left to Android's own screen timeout from the phone's settings
+    }
+
+    /** Dimmed = the lowest backlight; the display itself turns off after the phone's screen timeout. */
+    private fun setScreenDimLevel(level: Int) {
+        if (screenDimLevel == level) {
+            return
+        }
+
+        screenDimLevel = level
+        window.attributes = window.attributes.apply {
+            screenBrightness = when (level) {
+                SCREEN_DIMMED -> DIMMED_BRIGHTNESS
+                else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+        }
+    }
+
+    private fun View.allTextViews(): List<TextView> = when (this) {
+        is TextView -> listOf(this)
+        is android.view.ViewGroup -> (0 until childCount).flatMap { getChildAt(it).allTextViews() }
+        else -> emptyList()
+    }
+
+    // ---- keys ----
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isRinging) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                ringingKeyDownTime = event.downTime
+            }
+            return handleRingingKey(event)
+        }
+
+        // the rest of a press that began while the call was ringing (it answered or declined it): its key up must not
+        // also open the Call options or switch the speaker on the screen that follows
+        if (event.downTime == ringingKeyDownTime) {
+            return true
+        }
+
+        // the green key turns the display off during a call; the key that woke the display up (it may come in right
+        // after) doesn't turn it off again
+        if (event.keyCode == KeyEvent.KEYCODE_CALL && screenDimLevel == SCREEN_BRIGHT && binding.ongoingCallHolder.isVisible() && !isCallEnded) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && SystemClock.uptimeMillis() - resumedAt > WAKE_KEY_GRACE_MS) {
+                turnScreenOff()
+            }
+            return true
+        }
+
+        // dimmed: Back and the green key only light the screen up, the other keys also do their job
+        if (screenDimLevel != SCREEN_BRIGHT && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_CALL)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                setScreenDimLevel(SCREEN_BRIGHT)
+                restartDimTimer()
+            }
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            setScreenDimLevel(SCREEN_BRIGHT)
+            restartDimTimer()
+        }
+
+        val char = when (event.keyCode) {
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> '0' + (event.keyCode - KeyEvent.KEYCODE_0)
+            KeyEvent.KEYCODE_STAR -> '*'
+            KeyEvent.KEYCODE_POUND -> '#'
+            else -> null
+        }
+
+        if (char != null) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                // the inner keypad can only be pressed with the flip open
+                FlipWatcher.learnOpen(this)
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !isCallEnded) {
+                dialpadPressed(char)
+            }
+            return true
+        }
+
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_ENDCALL -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    endCall()
+                }
+                return true
+            }
+
+            // nothing to call during a call
+            KeyEvent.KEYCODE_CALL -> return true
+
+            // the left softkey is the Menu here too: the call's options (the hang-up timer is one of them)
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SOFT_LEFT -> {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
+                    showCallOptions()
+                }
+                return true
+            }
+
+            // the right softkey: speaker on or off (the choice of routes with Bluetooth connected)
+            KeyEvent.KEYCODE_SOFT_RIGHT -> {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
+                    changeCallAudioRoute()
+                }
+                return true
+            }
+
+            // the D-pad diamond: each arrow is one action, nothing to move between; OK does nothing
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (isCallEnded || !binding.ongoingCallHolder.isVisible()) {
+                    return true
+                }
+                return handleCallDpadKey(event)
+            }
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleRingingKey(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
+        when (event.keyCode) {
+            // the softkeys, as their labels say: left answers ("any key": it opens the decline-with-a-message
+            // choices, as Menu does, since every other key answers then), right declines
+            KeyEvent.KEYCODE_SOFT_LEFT -> {
+                if (anyKey) {
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                        showDeclineChoices()
+                    }
+                } else if (down) {
+                    acceptCall()
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_SOFT_RIGHT -> {
+                if (down) {
+                    endCall()
+                }
+                return true
+            }
+
+            // the red key always declines, in every mode
+            KeyEvent.KEYCODE_ENDCALL -> {
+                if (down) {
+                    endCall()
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_CALL -> {
+                if (down) {
+                    acceptCall()
+                }
+                return true
+            }
+
+            // opened on key up: a dialog opened on key down gets the key up and stops reacting to keys; with "any key"
+            // ↓ answers, so only Menu opens the choices then
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && anyKey) {
+                    if (down) {
+                        acceptCall()
+                    }
+                    return true
+                }
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    showDeclineChoices()
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_BACK -> {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    if (!isRingingSilenced) {
+                        silenceRinging()
+                    } else {
+                        // hidden, the call keeps ringing silently; the notification or the phone app brings it back
+                        finish()
+                    }
+                }
+                return true
+            }
+
+            // the volume keys keep working (Android silences the ringing with them too)
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> return super.dispatchKeyEvent(event)
+        }
+
+        // "any key": every other key answers (the D-pad, OK, the digits, * and #); "Talk key only": they do nothing
+        if (anyKey && isAnswerKey(event.keyCode)) {
+            if (down) {
+                acceptCall()
+            }
+            return true
+        }
+
+        // no accidental actions while it rings
+        return true
+    }
+
+    private fun isAnswerKey(keyCode: Int) = when (keyCode) {
+        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ENDCALL, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_POWER,
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
+        KeyEvent.KEYCODE_CAMERA, KeyEvent.KEYCODE_FOCUS, KeyEvent.KEYCODE_HOME -> false
+
+        else -> true
+    }
+
+    /** Decline with a message, or with a second call ringing during a call the choices for it. */
+    private fun showDeclineChoices() {
+        if (CallManager.hasWaitingCall()) {
+            showWaitingCallChoices()
+        } else {
+            declineWithMessage()
+        }
+    }
+
+    /** Menu or ↓ while a second call rings during a call: answer it (holding or ending the first), or decline it. */
+    private fun showWaitingCallChoices() {
+        if (isFinishing || isDestroyed) {
+            return
+        }
+
+        val items = arrayListOf(
+            RadioItem(0, getString(R.string.port_answer_hold_current)),
+            RadioItem(1, getString(R.string.port_answer_end_current)),
+            RadioItem(2, getString(R.string.port_decline_with_message)),
+            RadioItem(3, getString(R.string.port_decline_waiting))
+        )
+        DpadRadioGroupDialog(this, items, -1, R.string.port_call_waiting) {
+            if (!isRinging) {
+                return@DpadRadioGroupDialog
+            }
+            when (it as Int) {
+                0 -> CallManager.accept()
+                1 -> CallManager.acceptAndEndOthers()
+                2 -> declineWithMessage()
+                else -> CallManager.reject()
+            }
+        }
+    }
+
+    /** Menu or ↓ while it rings: pick a message (or write one), the call is declined and the message goes to the caller. */
+    private fun declineWithMessage() {
+        if (isFinishing || isDestroyed) {
+            return
+        }
+
+        QuickReplyPickerDialog(this) { message ->
+            if (isRinging) {
+                CallManager.rejectWithMessage(message)
+                toast(R.string.port_declined_with_message)
+            }
+        }
+    }
+
+    /** Only the ringing (and vibration) stops, the call still waits to be answered. */
+    @SuppressLint("MissingPermission")
+    private fun silenceRinging() {
+        isRingingSilenced = true
+        try {
+            (getSystemService(Context.TELECOM_SERVICE) as TelecomManager).silenceRinger()
+        } catch (ignored: Exception) {
+        }
+        binding.callSilencedLabel.beVisible()
+    }
+
+    private fun dialpadPressed(char: Char) {
+        CallManager.keypad(char)
+        dtmfTyped += char
+        binding.callDtmfLabel.text = dtmfTyped
+        binding.callDtmfLabel.beVisible()
+    }
+
+    // ---- audio ----
+
+    private fun changeCallAudioRoute() {
+        val supportAudioRoutes = CallManager.getSupportedAudioRoutes()
+        if (supportAudioRoutes.contains(AudioRoute.BLUETOOTH)) {
+            showAudioRouteChooser(supportAudioRoutes)
+        } else {
+            val isSpeakerOn = !isSpeakerOn
+            val newRoute = if (isSpeakerOn) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_WIRED_OR_EARPIECE
+            CallManager.setAudioRoute(newRoute)
+        }
+    }
+
+    /** With a Bluetooth headset there are more than two routes: a list instead of on / off. */
+    private fun showAudioRouteChooser(routes: Array<AudioRoute>) {
+        val current = CallManager.getCallAudioRoute()
+        val items = routes.sortedByDescending { it.route }.map { RadioItem(it.route, getString(it.stringRes)) }
+        DpadRadioGroupDialog(this, ArrayList(items), current?.route ?: -1, R.string.choose_audio_route) {
+            CallManager.setAudioRoute(it as Int)
+        }
+    }
+
+    private fun updateCallAudioState(route: AudioRoute?) {
+        if (route != null) {
+            isMicrophoneOff = audioManager.isMicrophoneMute
+            updateMicrophoneRow()
+
+            isSpeakerOn = route == AudioRoute.SPEAKER
+            val bluetoothConnected = CallManager.getSupportedAudioRoutes().contains(AudioRoute.BLUETOOTH)
+            binding.apply {
+                callToggleSpeaker.contentDescription = getString(if (bluetoothConnected) R.string.choose_audio_route else R.string.dpad_speaker)
+                speakerState = when {
+                    bluetoothConnected -> getString(route.stringRes)
+                    isSpeakerOn -> getString(R.string.dpad_on)
+                    else -> getString(R.string.dpad_off)
+                }
+                callToggleSpeakerIcon.setImageResource(if (route == AudioRoute.WIRED_HEADSET) R.drawable.ic_volume_down_vector else route.iconRes)
+                setRowActive(callToggleSpeaker, isSpeakerOn || route == AudioRoute.BLUETOOTH)
+            }
+
+            if (isSpeakerOn) {
+                disableProximitySensor()
+            } else {
+                enableProximitySensor()
+            }
+            updateSoftkeyLabels()
+        }
+    }
+
+    private fun toggleMicrophone() {
+        isMicrophoneOff = !isMicrophoneOff
+        audioManager.isMicrophoneMute = isMicrophoneOff
+        CallManager.inCallService?.setMuted(isMicrophoneOff)
+        updateMicrophoneRow()
+    }
+
+    private fun updateMicrophoneRow() {
+        setRowActive(binding.callToggleMicrophone, isMicrophoneOff)
+    }
+
+    private fun toggleHold() {
+        val isOnHold = CallManager.toggleHold()
+        updateHoldRow(isOnHold)
+    }
+
+    private fun updateHoldRow(isOnHold: Boolean) = binding.apply {
+        holdLabel = if (isOnHold) R.string.resume_call else R.string.hold_call
+        callToggleHold.contentDescription = getString(holdLabel)
+        callToggleHoldIcon.setImageResource(if (isOnHold) R.drawable.ic_phone_vector else R.drawable.ic_pause_vector)
+        setRowActive(callToggleHold, isOnHold)
+        holdStatusLabel.beVisibleIf(isOnHold)
+    }
+
+    // ---- caller ----
+
+    private fun updateOtherPersonsInfo() {
+        val contact = callContact ?: return
+        binding.apply {
+            val (name, _, number, numberLabel) = contact
+            callerNameLabel.text = name.ifEmpty { getString(R.string.unknown_caller) }
+            if (number.isNotEmpty() && number != name) {
+                callerNumber.text = if (numberLabel.isNotEmpty()) "$number - $numberLabel" else number
+                callerNumber.beVisible()
+            } else {
+                callerNumber.beGone()
+            }
+        }
+    }
+
+    /** Only a real contact photo is shown, in a circle; without one (or for a conference) the middle stays empty. */
+    private fun updateCallerAvatar(contact: CallContact, isConference: Boolean) {
+        if (isFinishing || isDestroyed) {
+            return
+        }
+
+        val avatar = binding.callerAvatar
+        if (!isConference && contact.photoUri.isNotEmpty()) {
+            avatar.beVisible()
+            Glide.with(this)
+                .load(contact.photoUri)
+                .apply(RequestOptions.circleCropTransform())
+                .into(avatar)
+        } else {
+            avatar.beGone()
+        }
+    }
+
+    private fun getContactNameOrNumber(contact: CallContact): String {
+        return contact.name.ifEmpty {
+            contact.number.ifEmpty {
+                getString(R.string.unknown_caller)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun checkCalledSIMCard() {
+        try {
+            val simLabels = getAvailableSIMCardLabels()
+            if (simLabels.size > 1) {
+                simLabels.forEach { sim ->
+                    if (sim.handle == CallManager.getPrimaryCall()?.details?.accountHandle) {
+                        binding.apply {
+                            callSimId.text = sim.id.toString()
+                            callSimId.beVisible()
+                            callSimImage.beVisible()
+                            val simColor = sim.color.adjustForContrast(getProperBackgroundColor())
+                            callSimId.setTextColor(simColor.getContrastColor())
+                            callSimImage.applyColorFilter(simColor)
+                        }
+                    }
+                }
+            }
+        } catch (ignored: Exception) {
+        }
+    }
+
+    // ---- state ----
+
+    private fun updateCallState(call: Call) {
+        val state = call.getStateCompat()
+        when (state) {
+            Call.STATE_RINGING -> callRinging()
+            Call.STATE_ACTIVE -> callStarted()
+            Call.STATE_DISCONNECTED -> endCall()
+            Call.STATE_CONNECTING, Call.STATE_DIALING -> initOutgoingCallUI()
+            Call.STATE_SELECT_PHONE_ACCOUNT -> showPhoneAccountPicker()
+        }
+
+        val statusTextId = when (state) {
+            Call.STATE_RINGING -> R.string.is_calling
+            Call.STATE_CONNECTING, Call.STATE_DIALING -> R.string.dialing
+            else -> 0
+        }
+
+        binding.apply {
+            if (statusTextId != 0) {
+                callStatusLabel.text = getString(statusTextId)
+            }
+
+            callManage.beVisibleIf(!isCallEnded && call.hasCapability(Call.Details.CAPABILITY_MANAGE_CONFERENCE))
+            setRowEnabled(callSwap, enabled = !isCallEnded && state == Call.STATE_ACTIVE)
+            setRowEnabled(callMerge, enabled = !isCallEnded && state == Call.STATE_ACTIVE)
+        }
+    }
+
+    private fun updateState() {
+        val phoneState = CallManager.getPhoneState()
+        binding.callRemoteHoldLabel.beVisibleIf(!isCallEnded && CallManager.isRemotelyHeld())
+        if (phoneState is SingleCall) {
+            updateCallState(phoneState.call)
+            updateCallOnHoldState(null)
+            val state = phoneState.call.getStateCompat()
+            val isSingleCallActionsEnabled = !isCallEnded && (state == Call.STATE_ACTIVE || state == Call.STATE_DISCONNECTED
+                || state == Call.STATE_DISCONNECTING || state == Call.STATE_HOLDING)
+            setRowEnabled(binding.callToggleHold, isSingleCallActionsEnabled)
+            setRowEnabled(binding.callAdd, isSingleCallActionsEnabled)
+            updateHoldRow(state == Call.STATE_HOLDING)
+        } else if (phoneState is TwoCalls) {
+            updateCallState(phoneState.active)
+            updateCallOnHoldState(phoneState.onHold)
+        }
+
+        updateCallAudioState(CallManager.getCallAudioRoute())
+        updateDpadDiamond()
+        if (screenDimLevel == SCREEN_BRIGHT) {
+            restartDimTimer()
+        }
+    }
+
+    private fun updateCallOnHoldState(call: Call?) {
+        val hasCallOnHold = call != null
+        if (hasCallOnHold) {
+            getCallContact(applicationContext, call) { contact ->
+                runOnUiThread {
+                    binding.onHoldStatusHolder.text = "${getString(R.string.call_on_hold)}: ${getContactNameOrNumber(contact)}"
+                }
+            }
+        }
+        binding.apply {
+            onHoldStatusHolder.beVisibleIf(hasCallOnHold)
+            // one call: hold and add; two calls: swap and merge
+            callToggleHold.beVisibleIf(!hasCallOnHold)
+            callAdd.beVisibleIf(!hasCallOnHold)
+            callSwap.beVisibleIf(hasCallOnHold)
+            callMerge.beVisibleIf(hasCallOnHold)
+        }
+    }
+
+    private fun updateCallContactInfo(call: Call?) {
+        getCallContact(applicationContext, call) { contact ->
+            if (call != CallManager.getPrimaryCall()) {
+                return@getCallContact
+            }
+            callContact = contact
+            val isConference = call.isConference()
+            runOnUiThread {
+                updateOtherPersonsInfo()
+                updateCallerAvatar(contact, isConference)
+                showOnOuterScreen()
+                checkCalledSIMCard()
+            }
+        }
+    }
+
+    private fun acceptCall() {
+        CallManager.accept()
+    }
+
+    private fun initOutgoingCallUI() {
+        enableProximitySensor()
+        showOngoing()
+        // an outgoing call goes off already while it's dialing, an incoming one once it's answered (callStarted)
+        scheduleScreenOff()
+    }
+
+    private fun callRinging() = binding.apply {
+        val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
+        callAcceptLabel.setText(if (anyKey) R.string.port_answer_any_key else R.string.port_answer_talk_key)
+        callDeclineLabel.setText(R.string.port_decline_end_key)
+        // "any key": no Decline shown on the right (neither here nor on the right softkey label); the keys stay as they are
+        callDecline.visibility = if (anyKey) View.INVISIBLE else View.VISIBLE
+        callDeclineMessageHint.setText(if (anyKey) R.string.port_decline_message_hint_menu else R.string.port_decline_message_hint)
+        incomingCallHolder.beVisible()
+        callIncomingLabel.beVisible()
+        ongoingCallHolder.beGone()
+        callSilencedLabel.beVisibleIf(isRingingSilenced)
+        showOnOuterScreen()
+        updateSoftkeyLabels()
+    }
+
+    /** What the two keys under the screen do right now. */
+    private fun updateSoftkeyLabels() {
+        val bar = binding.callSoftkeys.root
+        when {
+            isCallEnded -> SoftKeys.setLabels(bar, 0, 0)
+            isRinging -> if (config.answerWith == ANSWER_WITH_ANY_KEY) {
+                SoftKeys.setLabels(bar, R.string.port_softkey_message, 0)
+            } else {
+                SoftKeys.setLabels(bar, R.string.port_softkey_answer, R.string.port_softkey_decline)
+            }
+            else -> SoftKeys.setLabels(
+                bar, R.string.port_softkey_options, if (isSpeakerOn) R.string.port_softkey_earpiece else R.string.port_softkey_speaker
+            )
+        }
+    }
+
+    /**
+     * The caller on the outside screen of a flip, while it rings or once it's answered (when the phone has one
+     * Android can draw on); OuterCallScreen draws it only while the flip is closed.
+     */
+    private fun showOnOuterScreen() {
+        val contact = callContact ?: return
+        val state = CallManager.getState()
+        val ongoing = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING
+        if (isRinging || ongoing) {
+            OuterCallScreen.show(this, contact.name, contact.number, ongoing = !isRinging)
+        }
+    }
+
+    private fun callStarted() {
+        showOnOuterScreen()
+        binding.callRecord.beVisibleIf(config.showRecordButton || CallRecorder.isRecording)
+        startAutoRecording()
+        enableProximitySensor()
+        showOngoing()
+        scheduleScreenOff()
+        callDurationHandler.removeCallbacks(updateCallDurationTask)
+        callDurationHandler.post(updateCallDurationTask)
+    }
+
+    private fun showOngoing() = binding.apply {
+        incomingCallHolder.beGone()
+        callIncomingLabel.beGone()
+        ongoingCallHolder.beVisible()
+        updateSleepTimerLabel()
+        updateSoftkeyLabels()
+    }
+
+    private fun showSleepTimerDialog() {
+        val items = arrayListOf(RadioItem(0, getString(R.string.port_sleep_timer_off)))
+        SLEEP_TIMER_MINUTES.forEach { items.add(RadioItem(it, resources.getQuantityString(R.plurals.port_minutes, it, it))) }
+        DpadRadioGroupDialog(this, items, -1, R.string.port_sleep_timer) {
+            CallManager.setSleepTimer(it as Int)
+            updateSleepTimerLabel()
+        }
+    }
+
+    private fun updateSleepTimerLabel() = binding.callSleepTimerLabel.apply {
+        val endsAt = CallManager.sleepTimerEndsAt
+        text = if (endsAt > 0) {
+            getString(R.string.port_sleep_timer_set, android.text.format.DateFormat.getTimeFormat(this@CallActivity).format(java.util.Date(endsAt)))
+        } else {
+            getString(R.string.port_sleep_timer_hint)
+        }
+        beVisibleIf(!isCallEnded && binding.ongoingCallHolder.isVisible())
+    }
+
+    private fun showPhoneAccountPicker() {
+        if (callContact != null) {
+            getHandleToUse(intent, callContact!!.number) { handle ->
+                CallManager.getPrimaryCall()?.phoneAccountSelected(handle, false)
+            }
+        }
+    }
+
+    private fun endCall() {
+        if (!isCallEnded && CallManager.getPhoneState() is TwoCalls) {
+            // Declining a waiting call, or ending one of two calls: the other call goes on, so the screen stays.
+            CallManager.reject()
+            return
+        }
+        CallManager.reject()
+        OuterCallScreen.hide()
+        disableProximitySensor()
+
+        if (isCallEnded) {
+            safeFinishAndRemoveTask()
+            return
+        }
+
+        try {
+            audioManager.mode = AudioManager.MODE_NORMAL
+        } catch (ignored: Exception) {
+        }
+
+        isCallEnded = true
+        updateSoftkeyLabels()
+        dimHandler.removeCallbacksAndMessages(null)
+        runOnUiThread {
+            setScreenDimLevel(SCREEN_BRIGHT)
+            disableAllRows()
+            binding.incomingCallHolder.beGone()
+            binding.callIncomingLabel.beGone()
+            if (callDuration > 0) {
+                @SuppressLint("SetTextI18n")
+                binding.callStatusLabel.text = "${callDuration.getFormattedDuration()} (${getString(R.string.call_ended)})"
+                Handler(mainLooper).postDelayed(3000) {
+                    safeFinishAndRemoveTask()
+                }
+            } else {
+                binding.callStatusLabel.text = getString(R.string.call_ended)
+                finish()
+            }
+        }
+    }
+
+    private fun safeFinishAndRemoveTask() {
+        try {
+            if (intent != null) {
+                finishAndRemoveTask()
+            } else {
+                finish()
+            }
+        } catch (_: Exception) {
+            finish()
+        }
+    }
+
+    private val callCallback = object : CallManagerListener {
+        override fun onStateChanged() {
+            updateState()
+        }
+
+        override fun onAudioStateChanged(audioState: AudioRoute) {
+            updateCallAudioState(audioState)
+        }
+
+        override fun onPrimaryCallChanged(call: Call) {
+            callDurationHandler.removeCallbacks(updateCallDurationTask)
+            updateCallContactInfo(call)
+            updateState()
+        }
+    }
+
+    private val updateCallDurationTask = object : Runnable {
+        override fun run() {
+            callDuration = CallManager.getPrimaryCall().getCallDuration()
+            if (!isCallEnded) {
+                binding.callStatusLabel.text = callDuration.getFormattedDuration()
+                callDurationHandler.postDelayed(this, 1000)
+            }
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun addLockScreenFlags() {
+        if (isOreoMr1Plus()) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                    or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    or WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                    or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            )
+        }
+
+        if (isOreoPlus()) {
+            (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).requestDismissKeyguard(this, null)
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD)
+        }
+
+        try {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            screenOnWakeLock = powerManager.newWakeLock(PowerManager.FULL_WAKE_LOCK, "com.shomer.phone:full_wake_lock")
+            screenOnWakeLock!!.acquire(5 * 1000L)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun enableProximitySensor() {
+        if (!config.disableProximitySensor && (proximityWakeLock == null || proximityWakeLock?.isHeld == false)) {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            // keypad phones often have no proximity sensor: the system then may refuse this lock, which closed the
+            // call screen; those phones turn the display off by scheduleScreenOff() instead
+            if (!powerManager.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+                return
+            }
+            try {
+                proximityWakeLock = powerManager.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "com.shomer.phone:wake_lock")
+                proximityWakeLock!!.acquire(60 * MINUTE_SECONDS * 1000L)
+                FlipScreenFallback.proximityHeld = true
+            } catch (ignored: Exception) {
+                proximityWakeLock = null
+            }
+        }
+    }
+
+    private fun disableProximitySensor() {
+        if (proximityWakeLock?.isHeld == true) {
+            proximityWakeLock!!.release()
+        }
+        FlipScreenFallback.proximityHeld = false
+    }
+
+    private fun disableAllRows() {
+        rows.forEach { setRowEnabled(it, enabled = false) }
+    }
+
+    /** A disabled row is dimmed and skipped by the arrows. */
+    private fun setRowEnabled(row: View, enabled: Boolean) {
+        row.isEnabled = enabled
+        row.alpha = if (enabled) 1.0f else LOWER_ALPHA
+    }
+}

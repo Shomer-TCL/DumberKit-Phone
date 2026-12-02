@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Overrides Commons' dialog_message (same ids) only to close its "fake version" warning, see DpadMessageScrollView -->
-<org.fossify.phone.views.DpadMessageScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<com.shomer.phone.views.DpadMessageScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/message_scrollview"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
@@ -16,4 +16,4 @@
         android:paddingBottom="@dimen/activity_margin"
         android:textSize="@dimen/bigger_text_size" />
 
-</org.fossify.phone.views.DpadMessageScrollView>
+</com.shomer.phone.views.DpadMessageScrollView>
