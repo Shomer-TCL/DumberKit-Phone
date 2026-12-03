@@ -5,10 +5,16 @@
     <color name="color_outgoing_call">@color/md_green_600</color>
     <color name="color_incoming_call">@color/md_blue_600</color>
 
-    <!-- Default look: a soft light grey screen with near-black text, close to the call history screen of the
+    <!-- Default look (Dec 2026): Shomer dark slate. Before: a soft light grey screen with near-black text, close to the call history screen of the
          TiQ M5 / Qin F21 dialer (#EBEDF0 there), one step darker so it is not glaring. Colors saved by the user win. -->
-    <color name="default_background_color">#FFE8EAED</color>
-    <color name="default_text_color">#FF202124</color>
+    <color name="default_background_color">#FF0B0E13</color>
+    <color name="default_text_color">#FFF2F4F7</color>
+    <!-- Shomer modern look (same as Shomer Store 0.2.0): dark slate, cards #161B22, one blue accent -->
+    <!-- Commons' default theme colors only (color_primary stays: Commons uses it for the launcher icon color) -->
+    <color name="default_primary_color">#FF3D8BFF</color>
+    <color name="default_accent_color">#FF3D8BFF</color>
+    <color name="shomer_surface">#FF161B22</color>
+    <color name="shomer_surface_focus">#FF1E2A3C</color>
 
     <!-- Call arrows on a light background: the standard ones are too pale there -->
     <color name="port_missed_call_on_light">#FFC62828</color>

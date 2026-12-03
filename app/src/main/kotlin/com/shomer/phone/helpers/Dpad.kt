@@ -45,7 +45,8 @@ fun Context.dpadHighlight(): Drawable {
     val primary = getProperPrimaryColor()
     val strokeWidth = (2 * resources.displayMetrics.density).toInt().coerceAtLeast(2)
     return GradientDrawable().apply {
-        setColor(ColorUtils.setAlphaComponent(primary, 0x38))
+        // Shomer modern focus: a lighter blue-tinted fill and a 2dp accent outline
+        setColor(ColorUtils.setAlphaComponent(primary, if (isDpadDarkTheme()) 0x30 else 0x38))
         setStroke(strokeWidth, primary)
         cornerRadius = DPAD_CORNER_DP * resources.displayMetrics.density
     }
@@ -68,7 +69,7 @@ fun Context.listCardBackground(): Drawable {
 /** Card color: a faint light wash on a dark background, a near-white card on a light one (like paper on a desk). */
 fun Context.dpadCardColor(): Int {
     return if (isDpadDarkTheme()) {
-        ColorUtils.setAlphaComponent(getProperTextColor(), 0x0F)
+        ContextCompat.getColor(this, R.color.shomer_surface)
     } else {
         ColorUtils.setAlphaComponent(Color.WHITE, 0xC0)
     }

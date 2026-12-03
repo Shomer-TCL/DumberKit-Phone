@@ -50,6 +50,10 @@ private const val ON_CONTACT_CLICK_KEY = "on_contact_click"
 private const val OLD_DEFAULT_BACKGROUND = 0xFF161616.toInt()
 private const val OLD_DEFAULT_TEXT = 0xFFEEEEEE.toInt()
 private const val LIGHT_DEFAULT_CHECKED_KEY = "port_light_default_checked"
+// the light grey default look used before the Shomer modern (dark slate) one
+private const val OLD_LIGHT_BACKGROUND = 0xFFE8EAED.toInt()
+private const val OLD_LIGHT_TEXT = 0xFF202124.toInt()
+private const val MODERN_DEFAULT_CHECKED_KEY = "shomer_modern_default_checked"
 
 class App : FossifyApp() {
 
@@ -59,6 +63,7 @@ class App : FossifyApp() {
         baseConfig.wasOrangeIconChecked = true
         useSystemThemeByDefault()
         dropOldDarkDefaultColors()
+        dropOldLightDefaultColors()
         openContactOnClickByDefault()
         syncLauncherIconColor()
         warmUpLibraries()
@@ -241,6 +246,20 @@ class App : FossifyApp() {
 
         val editor = prefs.edit().putBoolean(LIGHT_DEFAULT_CHECKED_KEY, true)
         if (prefs.getInt(BACKGROUND_COLOR, 0) == OLD_DEFAULT_BACKGROUND && prefs.getInt(TEXT_COLOR, OLD_DEFAULT_TEXT) == OLD_DEFAULT_TEXT) {
+            editor.remove(BACKGROUND_COLOR).remove(TEXT_COLOR)
+        }
+        editor.apply()
+    }
+
+    /** Same as above for the Shomer modern look: saved colors equal to the old light grey defaults are dropped once. */
+    private fun dropOldLightDefaultColors() {
+        val prefs = getSharedPreferences(PREFS_KEY, MODE_PRIVATE)
+        if (prefs.getBoolean(MODERN_DEFAULT_CHECKED_KEY, false)) {
+            return
+        }
+
+        val editor = prefs.edit().putBoolean(MODERN_DEFAULT_CHECKED_KEY, true)
+        if (prefs.getInt(BACKGROUND_COLOR, 0) == OLD_LIGHT_BACKGROUND && prefs.getInt(TEXT_COLOR, OLD_LIGHT_TEXT) == OLD_LIGHT_TEXT) {
             editor.remove(BACKGROUND_COLOR).remove(TEXT_COLOR)
         }
         editor.apply()
