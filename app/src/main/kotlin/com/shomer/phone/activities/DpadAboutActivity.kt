@@ -1,5 +1,7 @@
 package com.shomer.phone.activities
 
+import com.shomer.phone.dpad.pageStep
+import android.view.KeyEvent
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
@@ -17,6 +19,15 @@ import org.fossify.commons.views.MyTextView
 /** App name, version, the keypad shortcuts of each screen and the license; the arrows scroll the page. */
 class DpadAboutActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityDpadAboutBinding::inflate)
+    override val okClicksOnRelease = true
+
+    // up/down: the next row if it's near, else the page scrolls a fixed step
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (binding.aboutNestedScrollview.pageStep(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     /** Screen title, then its (key, action) rows. */
     private val shortcuts = listOf(

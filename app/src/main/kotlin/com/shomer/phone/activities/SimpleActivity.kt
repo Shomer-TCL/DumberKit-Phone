@@ -5,16 +5,32 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.helpers.isQPlus
 import com.shomer.phone.R
+import com.shomer.phone.dpad.OkHold
 import com.shomer.phone.extensions.openSettingsSafely
 import com.shomer.phone.helpers.SoftKeys
 
 open class SimpleActivity : BaseSimpleActivity() {
     /** False for a screen whose left softkey is not Menu (the call screen); it then handles SOFT_LEFT itself. */
     protected open val leftSoftkeyIsMenu = true
+
+    /**
+     * True for a screen where OK clicks on release and a held OK runs the focused row's long-click once. The call
+     * screen and the dialer give OK their own meaning and keep it false.
+     */
+    protected open val okClicksOnRelease = false
+    private val okHold = OkHold()
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (okClicksOnRelease && okHold.handle(event, currentFocus)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

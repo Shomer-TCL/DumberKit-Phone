@@ -1,5 +1,7 @@
 package com.shomer.phone.activities
 
+import com.shomer.phone.dpad.pageStep
+import android.view.KeyEvent
 import org.fossify.commons.helpers.APP_ICON_IDS
 import org.fossify.commons.helpers.APP_LAUNCHER_NAME
 
@@ -81,6 +83,15 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private val binding by viewBinding(ActivitySettingsBinding::inflate)
+    override val okClicksOnRelease = true
+
+    // up/down: the next row if it's near, else the page scrolls a fixed step
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (binding.settingsNestedScrollview.pageStep(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

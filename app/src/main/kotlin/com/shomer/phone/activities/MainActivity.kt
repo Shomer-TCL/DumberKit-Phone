@@ -98,6 +98,7 @@ import java.util.Locale
  */
 class MainActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityMainBinding::inflate)
+    override val okClicksOnRelease = true
 
     private var storedShowTabs = 0
     private var storedFontSize = 0
@@ -874,7 +875,10 @@ class MainActivity : SimpleActivity() {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 // the strip above the call history: the previous or next kind of calls
                 if (onFilterStrip) {
-                    (fragment as RecentsFragment).stepCallFilter(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                    // one kind per press, wrapping round: a held arrow doesn't race through them
+                    if (event.repeatCount == 0) {
+                        (fragment as RecentsFragment).stepCallFilter(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                    }
                     return true
                 }
 

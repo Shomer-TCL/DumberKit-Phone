@@ -1,5 +1,7 @@
 package com.shomer.phone.activities
 
+import com.shomer.phone.dpad.pageStep
+import android.view.KeyEvent
 import android.os.Bundle
 import com.google.gson.Gson
 import com.shomer.phone.dialogs.DpadRadioGroupDialog
@@ -22,6 +24,15 @@ import com.shomer.phone.models.SpeedDial
 
 class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
     private val binding by viewBinding(ActivityManageSpeedDialBinding::inflate)
+    override val okClicksOnRelease = true
+
+    // up/down: the next row if it's near, else the page scrolls a fixed step
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (binding.manageSpeedDialScrollview.pageStep(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     private var allContacts = mutableListOf<Contact>()
     private var speedDialValues = mutableListOf<SpeedDial>()
