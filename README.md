@@ -143,6 +143,14 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
 - **Language** – on Android 13 and newer the app's own language can be picked; it comes in over 50 languages
   from Fossify's translations, the keypad texts are in English and Slovak.
 
+
+### Shomer Settings
+
+The Calls page of Shomer Settings shows the same options as this app (opening and closing the flip, recording
+every call, the record button, which keys answer, dial pad sounds) and changes them here, through a provider
+that only Shomer Settings may use (`com.shomer.phone.permission.CALL_SETTINGS`, signature or privileged).
+It also opens speed dial (`com.shomer.phone.action.SPEED_DIAL_SETTINGS`).
+
 ## Build
 
 Needs JDK 17 or newer (CI uses 21) and the Android SDK (compileSdk 36).
