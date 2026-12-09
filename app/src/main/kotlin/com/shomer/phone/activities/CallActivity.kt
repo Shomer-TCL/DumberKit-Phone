@@ -17,7 +17,9 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.TextView
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
@@ -229,6 +231,13 @@ class CallActivity : SimpleActivity() {
         }
         callEnd.setOnClickListener { endCall() }
         callRecord.setOnClickListener { toggleRecording() }
+
+        // with touch input allowed, the diamond's icons do what their arrow keys do
+        callDpadUp.setOnClickListener { if (canToggleRecording()) toggleRecording() }
+        callDpadDown.setOnClickListener { callToggleMicrophone.performClick() }
+        callDpadLeft.setOnClickListener { dpadLeftRow()?.performClick() }
+        callDpadRight.setOnClickListener { dpadRightRow()?.performClick() }
+        callDpadSpeaker.setOnClickListener { callToggleSpeaker.performClick() }
         CallRecorder.onChange = { recording ->
             runOnUiThread {
                 if (recording) {
@@ -324,12 +333,12 @@ class CallActivity : SimpleActivity() {
             }
             icon.applyColorFilter(if (row == binding.callEnd || row in activeRows) fill.getContrastColor() else textColor)
         }
+        updateDpadDiamond()
     }
 
     private fun setRowActive(row: View, active: Boolean) {
         if (active) activeRows.add(row) else activeRows.remove(row)
         updateRowColors()
-        updateDpadDiamond()
     }
 
     // ---- the D-pad during a call ----
@@ -369,7 +378,11 @@ class CallActivity : SimpleActivity() {
         return true
     }
 
-    /** The diamond under the round buttons: each key's action as it stands now, greyed out when it can't be used. */
+    /**
+     * The on-screen D-pad diamond: at each corner the icon of what its arrow key does now (copied from the hidden round
+     * button it presses), filled with the primary color when it is on, faint when it can't be used; the OK ring in the
+     * middle stays empty (OK does nothing). The speaker next to it mirrors the right softkey.
+     */
     private fun updateDpadDiamond() = binding.apply {
         val up = if (CallRecorder.isRecording) R.string.port_dpad_stop_record else R.string.port_dpad_record
         val down = if (isMicrophoneOff) R.string.port_dpad_unmute else R.string.port_dpad_mute
@@ -380,15 +393,37 @@ class CallActivity : SimpleActivity() {
             else -> R.string.port_dpad_hold
         }
 
-        setDpadLabel(callDpadUp, R.string.port_dpad_key_up, up, canToggleRecording())
-        setDpadLabel(callDpadDown, R.string.port_dpad_key_down, down, true)
-        setDpadLabel(callDpadLeft, R.string.port_dpad_key_left, left, dpadLeftRow() != null)
-        setDpadLabel(callDpadRight, R.string.port_dpad_key_right, right, dpadRightRow() != null)
+        val textColor = getProperTextColor()
+        callDpadDiamond.background?.mutate()?.setTint(textColor.adjustAlpha(0.08f))
+        callDpadOk.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setStroke(resources.displayMetrics.density.times(2).toInt().coerceAtLeast(1), textColor.adjustAlpha(0.35f))
+        }
+
+        setDpadIcon(callDpadUp, callRecordIcon, callRecord, getString(R.string.port_dpad_key_up, getString(up)), canToggleRecording())
+        setDpadIcon(callDpadDown, callToggleMicrophoneIcon, callToggleMicrophone, getString(R.string.port_dpad_key_down, getString(down)), true)
+        val leftRow = if (callSwap.isVisible()) callSwap else callAdd
+        setDpadIcon(callDpadLeft, if (leftRow == callSwap) callSwapIcon else callAddIcon, leftRow,
+            getString(R.string.port_dpad_key_left, getString(left)), dpadLeftRow() != null)
+        val rightRow = if (callMerge.isVisible()) callMerge else callToggleHold
+        setDpadIcon(callDpadRight, if (rightRow == callMerge) callMergeIcon else callToggleHoldIcon, rightRow,
+            getString(R.string.port_dpad_key_right, getString(right)), dpadRightRow() != null)
+        setDpadIcon(callDpadSpeaker, callToggleSpeakerIcon, callToggleSpeaker, rowLabel(callToggleSpeaker), true)
     }
 
-    private fun setDpadLabel(label: TextView, keyFormat: Int, action: Int, usable: Boolean) {
-        label.text = getString(keyFormat, getString(action))
-        label.alpha = if (usable) 1.0f else LOWER_ALPHA
+    /** One icon of the diamond: the round button's own picture, filled when that button is on. */
+    private fun setDpadIcon(icon: ImageView, source: ImageView, row: View, description: CharSequence, usable: Boolean) {
+        val textColor = getProperTextColor()
+        val active = row in activeRows
+        val fill = if (active) getProperPrimaryColor() else Color.TRANSPARENT
+        icon.setImageDrawable(source.drawable?.constantState?.newDrawable()?.mutate())
+        icon.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fill)
+        }
+        icon.applyColorFilter(if (active) fill.getContrastColor() else textColor)
+        icon.contentDescription = description
+        icon.alpha = if (usable) 1.0f else LOWER_ALPHA
     }
 
     private fun rowLabel(row: View): CharSequence = binding.run {

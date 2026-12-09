@@ -421,7 +421,6 @@ class MainActivity : SimpleActivity() {
             R.id.settings -> launchSettings()
             R.id.change_view_type -> changeViewType()
             R.id.column_count -> changeColumnCount()
-            R.id.about -> launchAbout()
             else -> return false
         }
         return true
@@ -1361,10 +1360,6 @@ class MainActivity : SimpleActivity() {
     private fun launchSettings() {
         hideKeyboardKeepingFocus()
         startActivity(Intent(applicationContext, SettingsActivity::class.java))
-    }
-
-    private fun launchAbout() {
-        startActivity(Intent(this, DpadAboutActivity::class.java))
     }
 
     private fun showSortingDialog(showCustomSorting: Boolean) {

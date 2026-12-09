@@ -736,7 +736,7 @@ class SettingsActivity : SimpleActivity() {
     }
 
     /**
-     * Keypad phones: a compact top bar, the focus frame on every row, About as the last row, and no rows for things
+     * Keypad phones: a compact top bar, the focus frame on every row, and no rows for things
      * this app does its own way (it always starts on the call history, there's no on-screen dialpad and no swiping).
      */
     private fun setupForKeys() = binding.apply {
@@ -747,10 +747,6 @@ class SettingsActivity : SimpleActivity() {
             settingsDefaultTabHolder, settingsOpenDialpadAtLaunchHolder, settingsDisableSwipeToAnswerHolder,
             settingsHideDialpadNumbersHolder, settingsPurchaseThankYouHolder
         ).forEach { it.beGone() }
-
-        settingsAboutHolder.setOnClickListener {
-            startActivity(Intent(this@SettingsActivity, DpadAboutActivity::class.java))
-        }
 
         fun prepare(view: View) {
             if (view.isClickable && view.id != View.NO_ID && resources.getResourceEntryName(view.id).endsWith("_holder")) {

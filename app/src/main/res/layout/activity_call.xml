@@ -178,8 +178,9 @@
     </FrameLayout>
 
     <!--
-      ongoing (and outgoing) call: a row of round buttons that show what is on (speaker, mute, hold, recording);
-      under them the D-pad diamond: what ↑ ↓ ← → and OK do right now
+      ongoing (and outgoing) call: the on-screen D-pad diamond, one round icon per arrow key at its own corner (filled
+      when it is on: recording, mute, hold) around the OK ring, and the speaker over its softkey. The row of round
+      buttons stays hidden: it holds every action for the Call options list and the keys (see CallActivity).
     -->
     <LinearLayout
         android:id="@+id/ongoing_call_holder"
@@ -196,12 +197,14 @@
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginBottom="@dimen/big_margin"
-            android:alpha="0.2" />
+            android:alpha="0.2"
+            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/call_rows"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:visibility="gone"
             android:gravity="center"
             android:orientation="horizontal"
             android:paddingStart="@dimen/small_margin"
@@ -312,53 +315,72 @@
 
         </LinearLayout>
 
-        <!-- the D-pad diamond: one label per arrow key (OK does nothing during a call) -->
+        <!-- the D-pad diamond: ↑ record, ← add call / swap, → hold / merge, ↓ mute; OK (the ring) does nothing -->
         <LinearLayout
-            android:id="@+id/call_dpad_diamond"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_horizontal"
-            android:orientation="vertical"
+            android:orientation="horizontal"
             android:paddingStart="@dimen/small_margin"
-            android:paddingTop="@dimen/medium_margin"
             android:paddingEnd="@dimen/small_margin">
 
-            <TextView
-                android:id="@+id/call_dpad_up"
-                style="@style/PortCallDpadLabel"
-                android:layout_width="wrap_content"
-                tools:text="▲ Record" />
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+            <FrameLayout
+                android:id="@+id/call_dpad_diamond"
+                android:layout_width="@dimen/port_call_pad_size"
+                android:layout_height="@dimen/port_call_pad_size"
+                android:background="@drawable/port_call_pad_diamond">
 
-                <TextView
+                <ImageView
+                    android:id="@+id/call_dpad_up"
+                    style="@style/PortCallPadIcon"
+                    android:layout_gravity="top|center_horizontal"
+                    android:layout_marginTop="@dimen/port_call_pad_icon_inset"
+                    android:contentDescription="@string/port_record_call" />
+
+                <ImageView
                     android:id="@+id/call_dpad_left"
-                    style="@style/PortCallDpadLabel"
-                    android:layout_width="0dp"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="@dimen/medium_margin"
-                    android:gravity="end"
-                    tools:text="◀ Add call" />
+                    style="@style/PortCallPadIcon"
+                    android:layout_gravity="start|center_vertical"
+                    android:layout_marginStart="@dimen/port_call_pad_icon_inset"
+                    android:contentDescription="@string/call_add" />
 
-                <TextView
+                <View
+                    android:id="@+id/call_dpad_ok"
+                    android:layout_width="@dimen/port_call_pad_ok_size"
+                    android:layout_height="@dimen/port_call_pad_ok_size"
+                    android:layout_gravity="center" />
+
+                <ImageView
                     android:id="@+id/call_dpad_right"
-                    style="@style/PortCallDpadLabel"
-                    android:layout_width="0dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="@dimen/medium_margin"
-                    android:gravity="start"
-                    tools:text="Hold ▶" />
-            </LinearLayout>
+                    style="@style/PortCallPadIcon"
+                    android:layout_gravity="end|center_vertical"
+                    android:layout_marginEnd="@dimen/port_call_pad_icon_inset"
+                    android:contentDescription="@string/hold_call" />
 
-            <TextView
-                android:id="@+id/call_dpad_down"
-                style="@style/PortCallDpadLabel"
-                android:layout_width="wrap_content"
-                tools:text="▼ Mute" />
+                <ImageView
+                    android:id="@+id/call_dpad_down"
+                    style="@style/PortCallPadIcon"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="@dimen/port_call_pad_icon_inset"
+                    android:contentDescription="@string/dpad_mute" />
+            </FrameLayout>
+
+            <!-- the speaker, over the right softkey that switches it -->
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <ImageView
+                    android:id="@+id/call_dpad_speaker"
+                    style="@style/PortCallPadIcon"
+                    android:layout_gravity="bottom|end"
+                    android:contentDescription="@string/dpad_speaker" />
+            </FrameLayout>
         </LinearLayout>
     </LinearLayout>
 

@@ -86,12 +86,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".activities.DpadAboutActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation"
-            android:exported="false"
-            android:parentActivityName=".activities.MainActivity" />
-
         <!-- Commons' own screens, never opened here (the app has its own About): left out to keep the app smaller -->
         <activity
             android:name="org.fossify.commons.activities.AboutActivity"
