@@ -199,6 +199,9 @@ class CallManager {
             calls.removeAll { it.getStateCompat() == Call.STATE_DISCONNECTED }
         }
 
+        internal fun hasLiveCallForNotification(): Boolean =
+            calls.any { CallNotificationPolicy.isLive(it.getStateCompat()) }
+
         fun getPrimaryCall(): Call? {
             return call
         }
