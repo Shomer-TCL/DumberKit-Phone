@@ -2,6 +2,7 @@
 <resources>
     <item name="dpad_touch_blocker" type="id" />
     <item name="dpad_focus_prepared" type="id" />
+    <item name="dpad_focus_retry" type="id" />
     <item name="dpad_call" type="id" />
     <item name="dpad_toggle_favorite" type="id" />
     <item name="dpad_edit" type="id" />

@@ -6,6 +6,7 @@ import org.fossify.commons.extensions.applyColorFilter
 import android.text.style.ForegroundColorSpan
 import android.text.SpannableStringBuilder
 import android.os.Looper
+import android.os.SystemClock
 import android.os.Handler
 import android.graphics.Color
 import android.database.Cursor
@@ -14,6 +15,7 @@ import android.os.Bundle
 import android.provider.Telephony.Sms.Intents.SECRET_CODE_ACTION
 import android.telephony.TelephonyManager
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -52,12 +54,16 @@ import com.shomer.phone.helpers.MAX_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.MIN_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import com.shomer.phone.helpers.CallManager
+import com.shomer.phone.helpers.DialpadOpeningHandoff
+import com.shomer.phone.helpers.DialpadOpeningHold
+import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.extensions.startContactDetailsIntent
 import com.shomer.phone.helpers.RedialHistory
 import com.shomer.phone.helpers.RedialRequest
 import com.shomer.phone.helpers.ToneGeneratorHelper
 import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
+import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.models.SpeedDial
 import java.util.Locale
 
@@ -73,12 +79,12 @@ class DialpadActivity : SimpleActivity() {
 
     private var number = ""
     private val redial = RedialRequest()
+    private val openingHold = DialpadOpeningHold()
     private var allContacts = ArrayList<Contact>()
     private var speedDialValues = ArrayList<SpeedDial>()
     private var privateCursor: Cursor? = null
     private var toneGeneratorHelper: ToneGeneratorHelper? = null
     private var backLongPressed = false
-    private var digitLongPressed = false
     private var callStarted = false
     private val cursorHandler = Handler(Looper.getMainLooper())
     private var cursorShown = true
@@ -116,6 +122,11 @@ class DialpadActivity : SimpleActivity() {
         // the cursor shows only while the keys type into the number
         binding.dialpadNumber.setOnFocusChangeListener { _, _ -> showNumber() }
         checkDialIntent()
+        if (savedInstanceState == null) {
+            openingHold.arm(DialpadOpeningHandoff.shared.claim(
+                intent.getStringExtra(DialpadOpeningHandoff.EXTRA_TOKEN), number, SystemClock.uptimeMillis()
+            ))
+        }
         showNumber()
 
         ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
@@ -152,6 +163,7 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        openingHold.cancel()
         redial.invalidate()
         setIntent(intent)
         if (checkDialIntent()) {
@@ -178,6 +190,19 @@ class DialpadActivity : SimpleActivity() {
      * because the row would otherwise take OK as its click, which calls.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) binding.root.cancelDpadFocusRetry()
+        when (openingHold.onKey(
+            OpeningDigitKey.from(event), event.action, event.repeatCount, event.isCanceled, event.eventTime,
+            SystemClock.uptimeMillis(), ViewConfiguration.getLongPressTimeout().toLong(), number,
+            hasWindowFocus() && !isFinishing && !isDestroyed
+        )) {
+            DialpadOpeningHold.Decision.COMMIT_HOLD -> {
+                handleDigitHold(event.keyCode)
+                return true
+            }
+            DialpadOpeningHold.Decision.CONSUME -> return true
+            DialpadOpeningHold.Decision.PASS -> Unit
+        }
         val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
         if (ok && !binding.dialpadNumber.isFocused) {
             val contact = focusedContact()
@@ -195,7 +220,6 @@ class DialpadActivity : SimpleActivity() {
         val char = dialChar(keyCode)
         if (char != null) {
             if (event.repeatCount == 0) {
-                digitLongPressed = false
                 event.startTracking()
                 type(char)
                 startTone(char)
@@ -260,61 +284,46 @@ class DialpadActivity : SimpleActivity() {
     }
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DEL -> {
-                backLongPressed = true
-                setNumber("")
-                return true
-            }
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_DEL) {
+            backLongPressed = true
+            setNumber("")
+            return true
+        }
+        return handleDigitHold(keyCode) || super.onKeyLongPress(keyCode, event)
+    }
 
+    private fun handleDigitHold(keyCode: Int): Boolean {
+        when (keyCode) {
             KeyEvent.KEYCODE_0 -> {
-                // hold 0: + for international numbers, instead of the 0 typed on the press
-                digitLongPressed = true
+                // hold 0: + for international numbers, unless the number is a speed dial
                 stopTone()
-                if (speedDial()) {
-                    return true
-                }
-                if (number.endsWith("0")) {
-                    setNumber(number.dropLast(1) + "+")
-                }
-                return true
+                if (!speedDial() && number.endsWith("0")) setNumber(number.dropLast(1) + "+")
             }
 
             KeyEvent.KEYCODE_STAR -> {
-                digitLongPressed = true
                 stopTone()
-                if (number.endsWith("*")) {
-                    setNumber(number.dropLast(1) + ",")
-                }
-                return true
+                if (number.endsWith("*")) setNumber(number.dropLast(1) + ",")
             }
 
             KeyEvent.KEYCODE_POUND -> {
-                digitLongPressed = true
                 stopTone()
-                // hold # with nothing else typed: vibrate on, or back to how the ringer was
                 if (number == "#") {
                     setNumber("")
                     toggleVibrate()
                 } else if (number.endsWith("#")) {
                     setNumber(number.dropLast(1) + ";")
                 }
-                return true
             }
 
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
-                digitLongPressed = true
                 stopTone()
-                // hold 1 alone: always the voicemail; hold the last digit of 2 to 99: the speed dial on it
-                if (number == "1") {
-                    callVoicemail()
-                } else {
-                    speedDial()
-                }
-                return true
+                // hold 1 alone: voicemail; hold the last digit of a configured speed dial
+                if (number == "1") callVoicemail() else speedDial()
             }
+
+            else -> return false
         }
-        return super.onKeyLongPress(keyCode, event)
+        return true
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
@@ -359,6 +368,7 @@ class DialpadActivity : SimpleActivity() {
     }
 
     private fun setNumber(newNumber: String) {
+        openingHold.cancel()
         redial.invalidate()
         number = newNumber
         numberChanged()
@@ -447,7 +457,13 @@ class DialpadActivity : SimpleActivity() {
         runOnUiThread { numberChanged() }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) openingHold.cancel()
+    }
+
     override fun onPause() {
+        openingHold.cancel()
         redial.invalidate()
         super.onPause()
         cursorHandler.removeCallbacksAndMessages(null)

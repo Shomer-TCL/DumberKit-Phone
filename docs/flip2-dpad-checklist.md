@@ -19,10 +19,14 @@ non-emergency phone menu. Do not place test calls to emergency services.
 | RTL and history | Force RTL and repeat Left/Right on the diamond and the ordinary focus flow. In contacts or a history with both scripts, open * / Ab and jump to a Hebrew initial without changing the list order. In a long history, type fast and press Back before results load | Physical arrows still match the diamond. History shows only the current query and remains unfiltered after clearing. |
 | Recording | On the privileged ROM, optionally test a consensual call via handset and Bluetooth | Recording controls remain as configured. Check both sides of the audio, file access and stop behavior for this exact firmware. |
 
-## Additional keypad checks to track
+## Key handoff and focus stress tests
 
-- Hold the first 0 or 1 from the History screen versus after opening the dialpad.
-  The first key opens the dialpad and may not transfer Android's hold tracking; verify + and
-  voicemail on both paths before promising identical behavior.
-- After a far letter jump, quickly change tabs, open a menu or search and press Back. Check
-  that a pending scroll retry never steals focus or lands on a different row after its list changes.
+- From focused History, tap the first **0** and **1** (each should enter exactly one digit).
+  Then hold each key separately until long-press and release it. The **0** becomes **+**;
+  the **1** invokes the configured voicemail action. Repeat from an already-open dialpad.
+  Check a quick release while the new screen opens, Back, a competing key press, and a
+  screen interruption. A canceled or lost release must not invoke voicemail.
+- In a long History or Contacts list, make a far letter jump and immediately change tabs,
+  open a menu, press an arrow, or type a search. Also repeat while a new result changes the
+  list. A pending retry must not take focus back or use the old position for a different row.
+  A normal letter jump without interruption must still reach the requested entry.

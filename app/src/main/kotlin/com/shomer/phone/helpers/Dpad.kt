@@ -17,7 +17,11 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.graphics.Rect
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowInsetsCompat
@@ -114,40 +118,142 @@ fun RecyclerView.focusedAdapterPosition(): Int {
 }
 
 /**
- * Focuses [position] (or the first visible item), scrolling to it and waiting for it to be laid out if needed.
- * Returns false if the list is empty.
+ * Focuses the given row. If it needs layout first, the request is bound to the
+ * original list/adapter, data, focus and window rather than a bare row number.
  */
-fun RecyclerView.focusItem(position: Int = RecyclerView.NO_POSITION): Boolean {
-    val count = adapter?.itemCount ?: 0
-    if (count == 0 || visibility != View.VISIBLE) {
-        return false
+fun RecyclerView.focusItem(
+    position: Int = RecyclerView.NO_POSITION,
+    waitForLayout: Boolean = false,
+    scroll: RecyclerView.(Int) -> Unit = { scrollToPosition(it) },
+    onFinished: () -> Unit = {}
+): Boolean {
+    rootView.cancelDpadFocusRetry()
+    val originalAdapter = adapter ?: return false
+    val count = originalAdapter.itemCount
+    if (count == 0 || visibility != View.VISIBLE) return false
+
+    val target = if (position in 0 until count) position else {
+        (layoutManager as? LinearLayoutManager)?.findFirstVisibleItemPosition()?.takeIf { it in 0 until count } ?: 0
     }
 
-    val target = if (position in 0 until count) {
-        position
-    } else {
-        (layoutManager as? LinearLayoutManager)?.findFirstVisibleItemPosition()?.takeIf { it >= 0 } ?: 0
+    val alreadyLaidOut = findViewHolderForAdapterPosition(target)
+    if (!waitForLayout && alreadyLaidOut != null && canUseDpadList(visibleBounds = true)) {
+        alreadyLaidOut.itemView.requestFocusFromTouch()
+        onFinished()
+        return true
     }
 
-    if (findViewHolderForAdapterPosition(target) == null) {
-        scrollToPosition(target)
-    }
-
-    fun tryFocus(attemptsLeft: Int) {
-        val holder = findViewHolderForAdapterPosition(target)
-        when {
-            // requestFocusFromTouch also leaves touch mode, list items can't take focus in it
-            holder != null -> holder.itemView.requestFocusFromTouch()
-            attemptsLeft > 0 -> postDelayed({ tryFocus(attemptsLeft - 1) }, FOCUS_RETRY_DELAY_MS)
-        }
-    }
-
-    tryFocus(FOCUS_RETRY_ATTEMPTS)
+    val retry = DpadFocusRetry(this, originalAdapter, target, onFinished)
+    rootView.setTag(R.id.dpad_focus_retry, retry)
+    retry.start(scroll)
     return true
 }
 
-private const val FOCUS_RETRY_ATTEMPTS = 20
-private const val FOCUS_RETRY_DELAY_MS = 50L
+internal fun View.cancelDpadFocusRetry() {
+    (rootView.getTag(R.id.dpad_focus_retry) as? DpadFocusRetry)?.finish()
+}
+
+private fun RecyclerView.canUseDpadList(visibleBounds: Boolean = false): Boolean {
+    if (!isAttachedToWindow || !isShown || (visibleBounds && !getGlobalVisibleRect(Rect()))) return false
+    var ancestor = parent
+    while (ancestor is ViewGroup) {
+        if (ancestor.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS) return false
+        ancestor = ancestor.parent
+    }
+    return true
+}
+
+private class DpadFocusRetry(
+    private val list: RecyclerView,
+    private val originalAdapter: RecyclerView.Adapter<*>,
+    private val position: Int,
+    private val onFinished: () -> Unit
+) {
+    private val root = list.rootView
+    private val tree = root.viewTreeObserver
+    private val state = FocusRetryState(originalAdapter, currentItemId())
+    private var remaining = 20
+    private var finished = false
+    private val attempt = Runnable { tryFocus() }
+
+    private fun currentItemId(): Long? = if (originalAdapter.hasStableIds() && position in 0 until originalAdapter.itemCount) {
+        originalAdapter.getItemId(position)
+    } else null
+
+    private val adapterObserver = object : RecyclerView.AdapterDataObserver() {
+        override fun onChanged() = finish()
+        override fun onItemRangeChanged(positionStart: Int, itemCount: Int) = finish()
+        override fun onItemRangeInserted(positionStart: Int, itemCount: Int) = finish()
+        override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) = finish()
+        override fun onItemRangeMoved(fromPosition: Int, toPosition: Int, itemCount: Int) = finish()
+    }
+    private val attachObserver = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) = finish()
+    }
+    private val focusObserver = ViewTreeObserver.OnGlobalFocusChangeListener { old, new ->
+        val restoredByLayout = new != null && (new === list || list.findContainingItemView(new) != null) &&
+            (list.isComputingLayout || list.isLayoutRequested)
+        // Ignore a recycled/restored child during our own layout, not focus entering another surface.
+        if (new != null && old !== new && !restoredByLayout) finish()
+    }
+    private val touchObserver = object : RecyclerView.SimpleOnItemTouchListener() {
+        override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) list.post { finish() }
+            return false
+        }
+    }
+    private val windowObserver = ViewTreeObserver.OnWindowFocusChangeListener {
+        state.windowFocusChanged(it)
+        if (!state.canContinue(list.adapter, currentItemId(), true)) finish()
+    }
+
+    fun start(scroll: RecyclerView.(Int) -> Unit) {
+        state.windowFocusChanged(list.hasWindowFocus())
+        originalAdapter.registerAdapterDataObserver(adapterObserver)
+        list.addOnAttachStateChangeListener(attachObserver)
+        list.addOnItemTouchListener(touchObserver)
+        tree.addOnGlobalFocusChangeListener(focusObserver)
+        tree.addOnWindowFocusChangeListener(windowObserver)
+        list.scroll(position)
+        if (!finished) list.post(attempt)
+    }
+
+    private fun tryFocus() {
+        if (!state.canContinue(list.adapter, currentItemId(), list.canUseDpadList() &&
+                position in 0 until originalAdapter.itemCount)) {
+            finish()
+            return
+        }
+        val holder = list.findViewHolderForAdapterPosition(position)
+        if (holder != null && list.canUseDpadList(visibleBounds = true) && state.mayRequestFocus(list.hasWindowFocus())) {
+            // Detach our observers before our own focus change. Restore the temporary anchor afterwards.
+            finish(restore = false)
+            holder.itemView.requestFocusFromTouch()
+            onFinished()
+        } else if (remaining-- > 0) {
+            list.postDelayed(attempt, 50L)
+        } else {
+            finish()
+        }
+    }
+
+    fun finish(restore: Boolean = true) {
+        if (finished) return
+        finished = true
+        state.invalidate()
+        list.removeCallbacks(attempt)
+        originalAdapter.unregisterAdapterDataObserver(adapterObserver)
+        list.removeOnAttachStateChangeListener(attachObserver)
+        list.removeOnItemTouchListener(touchObserver)
+        if (tree.isAlive) {
+            tree.removeOnGlobalFocusChangeListener(focusObserver)
+            tree.removeOnWindowFocusChangeListener(windowObserver)
+        }
+        if (root.getTag(R.id.dpad_focus_retry) === this) root.setTag(R.id.dpad_focus_retry, null)
+        if (restore) onFinished()
+    }
+}
 
 /** Light or dark theme for popups/dialogs, following the app's background color (or Material You). */
 fun Context.isDpadDarkTheme(): Boolean = getProperBackgroundColor().getContrastColor() == Color.WHITE

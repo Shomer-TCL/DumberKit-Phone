@@ -26,7 +26,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.view.doOnNextLayout
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -70,6 +69,8 @@ import com.shomer.phone.helpers.CALL_FILTER_MISSED
 import com.shomer.phone.helpers.AppForeground
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.CallManagerListener
+import com.shomer.phone.helpers.DialpadOpeningHandoff
+import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.helpers.SoftKeys
 import com.shomer.phone.helpers.EXTRA_SHOW_MISSED_CALLS
 import com.shomer.phone.helpers.FlipWatcher
@@ -77,6 +78,7 @@ import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
+import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.LetterJumpAlphabet
 import com.shomer.phone.helpers.focusedAdapterPosition
 import com.shomer.phone.helpers.visibleTabs
@@ -349,6 +351,7 @@ class MainActivity : SimpleActivity() {
     }
 
     private fun showMoreMenu() {
+        invalidateDeferredFocus()
         dpadPopupMenu(binding.mainMore).apply {
             inflate(R.menu.menu)
             refreshMenuItems(menu)
@@ -443,6 +446,7 @@ class MainActivity : SimpleActivity() {
     }
 
     private fun closeSearch() {
+        invalidateDeferredFocus()
         if (!isSearchOpen) {
             return
         }
@@ -499,48 +503,44 @@ class MainActivity : SimpleActivity() {
         }
 
         binding.viewPager.setCurrentItem(contactsTab, false)
-        binding.root.post { then() }
+        val navigation = focusNavigation
+        binding.root.post {
+            if (navigation == focusNavigation && binding.viewPager.currentItem == contactsTab) then()
+        }
     }
 
     // ---- jump to letter ----
 
     /** The "Ab" button or *: pick a letter, the list jumps to the first contact (or call) starting with it. */
     private fun showLetterDialog() {
-        // from the call history: the contacts' letters, the contacts tab opens on the picked one
+        invalidateDeferredFocus()
+        // From history, the picker targets the contacts tab.
         val fromHistory = getCurrentFragment() is RecentsFragment
         val list = (if (fromHistory) getContactsFragment() else getCurrentFragment())?.getListView() ?: return
-        val firstPositions = LinkedHashMap<String, Int>()
-        val focusedPosition = list.focusedAdapterPosition()
-        var current: String? = null
-        fun register(letter: String, index: Int) {
-            firstPositions.putIfAbsent(letter, index)
-            if (index == focusedPosition) current = letter
-        }
-        when (val adapter = list.adapter) {
-            is ContactsAdapter -> adapter.contacts.forEachIndexed { index, contact ->
-                register(LetterJumpAlphabet.group(contact.getFirstLetter(), contact.getNameToDisplay()), index)
-            }
 
-            is RecentCallsAdapter -> adapter.currentList.forEachIndexed { index, item ->
-                if (item is RecentCall) {
-                    register(LetterJumpAlphabet.group(item.name.normalizeString().take(1).uppercase(), item.name), index)
+        fun lettersAtPositions(): Sequence<Pair<Int, String>> = when (val adapter = list.adapter) {
+            is ContactsAdapter -> adapter.contacts.asSequence().mapIndexed { index, contact ->
+                index to LetterJumpAlphabet.group(contact.getFirstLetter(), contact.getNameToDisplay())
+            }
+            is RecentCallsAdapter -> adapter.currentList.asSequence().mapIndexedNotNull { index, item ->
+                (item as? RecentCall)?.let {
+                    index to LetterJumpAlphabet.group(it.name.normalizeString().take(1).uppercase(), it.name)
                 }
             }
-
-            else -> return
+            else -> emptySequence()
         }
 
-        if (firstPositions.isEmpty()) {
-            return
-        }
-
-        DpadLetterDialog(this, firstPositions.keys, if (fromHistory) null else current) { letter ->
-            val position = firstPositions[letter] ?: return@DpadLetterDialog
-            if (fromHistory) {
-                switchToContacts { focusRowAt(list, position) }
-            } else {
+        val available = lettersAtPositions().toList()
+        if (available.isEmpty()) return
+        val focusedPosition = list.focusedAdapterPosition()
+        val current = if (fromHistory) null else available.firstOrNull { it.first == focusedPosition }?.second
+        DpadLetterDialog(this, available.mapTo(linkedSetOf()) { it.second }, current) { letter ->
+            fun jumpToCurrentPosition() {
+                // The adapter may have changed while the picker was open; resolve the letter again.
+                val position = lettersAtPositions().firstOrNull { it.second == letter }?.first ?: return
                 focusRowAt(list, position)
             }
+            if (fromHistory) switchToContacts(::jumpToCurrentPosition) else jumpToCurrentPosition()
         }
     }
 
@@ -555,6 +555,12 @@ class MainActivity : SimpleActivity() {
 
     /** While a tab switch puts the focus on the first row nothing else moves it (keepFocusInList stays out). */
     private var switchingTabs = false
+    private var focusNavigation = 0L
+
+    private fun invalidateDeferredFocus() {
+        focusNavigation++
+        binding.root.cancelDpadFocusRetry()
+    }
 
     private fun keepFocusInList() {
         binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
@@ -573,7 +579,11 @@ class MainActivity : SimpleActivity() {
                     if (row != null) {
                         row.requestFocus()
                     } else {
+                        val navigation = focusNavigation
                         list.post {
+                            if (navigation != focusNavigation || getCurrentFragment()?.getListView() !== list ||
+                                currentFocus !== newFocus || !list.hasWindowFocus()
+                            ) return@post
                             // the rows are gone (call history cleared): the empty tab keeps the arrows working
                             if (!switchingTabs && !list.focusItem(position) && getCurrentFragment()?.focusContent() != true) {
                                 holdFocusInEmptyTab()
@@ -586,6 +596,11 @@ class MainActivity : SimpleActivity() {
     }
 
     private fun moveFocusOutOfList(action: () -> Unit) {
+        invalidateDeferredFocus()
+        moveFocusAllowingDeparture(action)
+    }
+
+    private fun moveFocusAllowingDeparture(action: () -> Unit) {
         allowLeavingList = true
         try {
             action()
@@ -596,29 +611,27 @@ class MainActivity : SimpleActivity() {
 
     /** Focuses the row at [position], scrolled to the top of the list unless it's fully on screen already. */
     private fun focusRowAt(list: RecyclerView, position: Int) {
+        if (getCurrentFragment()?.getListView() !== list || position !in 0 until (list.adapter?.itemCount ?: 0)) return
+        invalidateDeferredFocus()
         val holder = list.findViewHolderForAdapterPosition(position)?.itemView
         val fullyShown = holder != null && holder.top >= 0 && holder.bottom <= list.height
         if (holder != null && (fullyShown || position <= 1)) {
             holder.requestFocus()
-            if (position <= 1) {
-                list.scrollToPosition(0)
-            }
+            if (position <= 1) list.scrollToPosition(0)
             return
         }
 
-        // a jump recycles the focused row, the list itself holds the focus meanwhile
+        // Park focus on the list while its rows recycle; restoring it must not resurrect an older request.
         val wasFocusable = list.isFocusable
         list.isFocusable = true
-        list.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        list.requestFocus()
-        list.doOnNextLayout {
-            list.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-            list.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus()
+        moveFocusAllowingDeparture { list.requestFocus() }
+        // Keep the date above the first call visible.
+        val offset = if (position > 0 && (list.adapter as? RecentCallsAdapter)?.isDateHeader(position - 1) == true) position - 1 else position
+        if (!list.focusItem(position, waitForLayout = true, scroll = {
+                (layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(offset, 0) ?: scrollToPosition(it)
+            }, onFinished = { list.isFocusable = wasFocusable })) {
             list.isFocusable = wasFocusable
         }
-        // a call right under its date: the date stays visible
-        val offsetPosition = if (position > 0 && (list.adapter as? RecentCallsAdapter)?.isDateHeader(position - 1) == true) position - 1 else position
-        (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(offsetPosition, 0) ?: list.scrollToPosition(position)
     }
 
     /**
@@ -657,8 +670,7 @@ class MainActivity : SimpleActivity() {
         }
 
         if (row == null) {
-            (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(target, 0)
-            list.post { list.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus() }
+            focusRowAt(list, target)
             return true
         }
 
@@ -750,7 +762,12 @@ class MainActivity : SimpleActivity() {
             switchingTabs = false
         }
 
-        fun focusFirstRow(attemptsLeft: Int) {
+        val navigation = focusNavigation
+        binding.root.post {
+            if (navigation != focusNavigation || binding.viewPager.currentItem != target) {
+                if (switchingTabs && binding.viewPager.currentItem == target) done()
+                return@post
+            }
             val first = fragment?.firstItemPosition() ?: 0
             val row = list?.findViewHolderForAdapterPosition(first)?.itemView
             when {
@@ -758,17 +775,13 @@ class MainActivity : SimpleActivity() {
                     row.requestFocus()
                     done()
                 }
-
-                attemptsLeft > 0 && (list?.adapter?.itemCount ?: 0) > 0 -> binding.root.postDelayed({ focusFirstRow(attemptsLeft - 1) }, 30)
+                list != null && list.focusItem(first, onFinished = ::done) -> Unit
                 else -> {
                     done()
-                    if (fragment?.focusContent(first) != true) {
-                        holdFocusInEmptyTab()
-                    }
+                    if (fragment?.focusContent(first) != true) holdFocusInEmptyTab()
                 }
             }
         }
-        binding.root.post { focusFirstRow(20) }
         return true
     }
 
@@ -796,6 +809,9 @@ class MainActivity : SimpleActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // A held arrow may repeat while the list is just waiting for its next row to lay out.
+        // Fresh navigation cancels; repeats don't drop the temporary focus anchor.
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) invalidateDeferredFocus()
         val inEditText = currentFocus is EditText
 
         // open the popup and the letter grid on key up, otherwise the new window receives the key up and stops
@@ -829,7 +845,8 @@ class MainActivity : SimpleActivity() {
         // a digit anywhere starts dialing with it; the dialer gets the next keys
         if (!inEditText && event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                launchDialpad(('0' + (event.keyCode - KeyEvent.KEYCODE_0)).toString())
+                val token = DialpadOpeningHandoff.shared.offer(OpeningDigitKey.from(event), event.eventTime)
+                launchDialpad(('0' + (event.keyCode - KeyEvent.KEYCODE_0)).toString(), token)
             }
             return true
         }
@@ -1211,6 +1228,7 @@ class MainActivity : SimpleActivity() {
                 mainTabsHolder.getTabAt(viewPager.currentItem)?.select()
                 viewPager.addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
                     override fun onPageSelected(position: Int) {
+                        invalidateDeferredFocus()
                         mainTabsHolder.getTabAt(position)?.select()
                         getAllFragments().forEach { it?.finishActMode() }
                         updateTabFocusability()
@@ -1252,12 +1270,13 @@ class MainActivity : SimpleActivity() {
     /** The app always starts on the call history (the missed call notification opens it too). */
     private fun getDefaultTab(): Int = visibleTabs(config.showTabs).indexOf(TAB_CALL_HISTORY).coerceAtLeast(0)
 
-    private fun launchDialpad(number: String = "") {
+    private fun launchDialpad(number: String = "", openingHoldToken: String? = null) {
         Intent(applicationContext, DialpadActivity::class.java).apply {
             if (number.isNotEmpty()) {
                 action = Intent.ACTION_DIAL
                 data = Uri.fromParts("tel", number, null)
             }
+            if (openingHoldToken != null) putExtra(DialpadOpeningHandoff.EXTRA_TOKEN, openingHoldToken)
             startActivity(this)
         }
     }
