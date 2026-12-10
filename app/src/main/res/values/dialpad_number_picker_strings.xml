@@ -1,0 +1,4 @@
+<resources>
+    <string name="port_dialpad_choose_number">Choose phone number</string>
+    <string name="port_dialpad_number_with_label">%1$s (%2$s)</string>
+</resources>

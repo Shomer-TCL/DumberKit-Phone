@@ -30,3 +30,20 @@ non-emergency phone menu. Do not place test calls to emergency services.
   open a menu, press an arrow, or type a search. Also repeat while a new result changes the
   list. A pending retry must not take focus back or use the old position for a different row.
   A normal letter jump without interruption must still reach the requested entry.
+
+## Number choice, audio, and smaller dialogs
+
+- Give a contact two numbers. Type the suffix of its second number, focus its suggestion, and
+  open **Send SMS** or **Select SIM**. The matching number should be highlighted, but the app
+  must wait for OK. If both numbers match or neither does, check that each label and number
+  is clear. Back must leave without calling or opening a composer.
+- On an ordinary active test call, connect Bluetooth. The right soft key should say **Audio**
+  and open the route picker, with the current route shown. Disconnect Bluetooth before pressing
+  OK on its entry; that stale choice should do nothing. Without Bluetooth, verify that the
+  usual right-key speaker toggle still works.
+- Open Speed Dial while contacts load and with contact access denied, and with no contacts.
+  Try an empty slot and cancel the picker. After assigning or clearing, focus should return
+  to the same numbered slot. Repeat while the list is partly off-screen.
+- Hold **2** in the * / Ab dialog. Focus should cycle only once until release, then advance
+  on the next separate press. In a contact picker with results, the first OK in search should
+  focus a result, not choose it. Test Down, a no-results query and Back on the physical keypad.

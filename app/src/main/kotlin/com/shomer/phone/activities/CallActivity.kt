@@ -46,7 +46,7 @@ import com.shomer.phone.receivers.ScreenOffAdminReceiver
  * and adding a call (↑ / ↓ and OK), the digits send tones, the red key hangs up.
  */
 class CallActivity : SimpleActivity() {
-    // the softkeys here are Answer / Decline, then Options / Speaker: handled below, not turned into MENU
+    // the softkeys here are Answer / Decline, then Options / Speaker or Audio: handled below, not turned into MENU
     override val leftSoftkeyIsMenu = false
 
     companion object {
@@ -806,22 +806,44 @@ class CallActivity : SimpleActivity() {
     // ---- audio ----
 
     private fun changeCallAudioRoute() {
-        val supportAudioRoutes = CallManager.getSupportedAudioRoutes()
-        if (supportAudioRoutes.contains(AudioRoute.BLUETOOTH)) {
-            showAudioRouteChooser(supportAudioRoutes)
+        val supported = CallManager.getSupportedAudioRoutes().map { it.route }
+        if (CallAudioRoutePolicy.opensPicker(supported)) {
+            showAudioRouteChooser(supported)
         } else {
-            val isSpeakerOn = !isSpeakerOn
-            val newRoute = if (isSpeakerOn) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_WIRED_OR_EARPIECE
+            val current = CallManager.getCallAudioRoute()
+            val speakerOn = current?.let { it == AudioRoute.SPEAKER } ?: isSpeakerOn
+            val newRoute = if (speakerOn) CallAudioState.ROUTE_WIRED_OR_EARPIECE else CallAudioState.ROUTE_SPEAKER
             CallManager.setAudioRoute(newRoute)
         }
     }
 
     /** With a Bluetooth headset there are more than two routes: a list instead of on / off. */
-    private fun showAudioRouteChooser(routes: Array<AudioRoute>) {
+    private fun showAudioRouteChooser(supported: List<Int>) {
+        val call = CallManager.getPrimaryCall() ?: return
         val current = CallManager.getCallAudioRoute()
-        val items = routes.sortedByDescending { it.route }.map { RadioItem(it.route, getString(it.stringRes)) }
-        DpadRadioGroupDialog(this, ArrayList(items), current?.route ?: -1, R.string.choose_audio_route) {
-            CallManager.setAudioRoute(it as Int)
+        val offered = CallAudioRoutePolicy.pickerRoutes(supported)
+        val items = offered.sortedDescending().mapNotNull { AudioRoute.fromRoute(it) }
+            .map { RadioItem(it.route, getString(it.stringRes)) }
+        if (items.isEmpty()) return
+        DpadRadioGroupDialog(this, ArrayList(items), current?.route ?: -1, R.string.choose_audio_route) { value ->
+            if (isFinishing || isDestroyed || isCallEnded || CallManager.getPrimaryCall() !== call) {
+                return@DpadRadioGroupDialog
+            }
+            val selected = value as? Int ?: return@DpadRadioGroupDialog
+            val supportedNow = CallManager.getSupportedAudioRoutes().map { it.route }
+            if (!CallAudioRoutePolicy.maySelect(selected, offered, supportedNow, call, CallManager.getPrimaryCall())) {
+                toast(R.string.port_audio_route_unavailable)
+                updateCallAudioState(CallManager.getCallAudioRoute())
+                return@DpadRadioGroupDialog
+            }
+            if (selected == CallManager.getCallAudioRoute()?.route) return@DpadRadioGroupDialog
+            try {
+                CallManager.setAudioRoute(selected)
+            } catch (_: RuntimeException) {
+                // The endpoint can disconnect even between the final check and the Telecom call.
+                toast(R.string.port_audio_route_unavailable)
+                updateCallAudioState(CallManager.getCallAudioRoute())
+            }
         }
     }
 
@@ -831,7 +853,7 @@ class CallActivity : SimpleActivity() {
             updateMicrophoneRow()
 
             isSpeakerOn = route == AudioRoute.SPEAKER
-            val bluetoothConnected = CallManager.getSupportedAudioRoutes().contains(AudioRoute.BLUETOOTH)
+            val bluetoothConnected = CallAudioRoutePolicy.opensPicker(CallManager.getSupportedAudioRoutes().map { it.route })
             binding.apply {
                 callToggleSpeaker.contentDescription = getString(if (bluetoothConnected) R.string.choose_audio_route else R.string.dpad_speaker)
                 speakerState = when {
@@ -1077,9 +1099,15 @@ class CallActivity : SimpleActivity() {
             } else {
                 SoftKeys.setLabels(bar, R.string.port_softkey_answer, R.string.port_softkey_decline)
             }
-            else -> SoftKeys.setLabels(
-                bar, R.string.port_softkey_options, if (isSpeakerOn) R.string.port_softkey_earpiece else R.string.port_softkey_speaker
-            )
+            else -> {
+                val supported = CallManager.getSupportedAudioRoutes().map { it.route }
+                val audioSoftkey = when {
+                    CallAudioRoutePolicy.opensPicker(supported) -> R.string.port_softkey_audio
+                    isSpeakerOn -> R.string.port_softkey_earpiece
+                    else -> R.string.port_softkey_speaker
+                }
+                SoftKeys.setLabels(bar, R.string.port_softkey_options, audioSoftkey)
+            }
         }
     }
 

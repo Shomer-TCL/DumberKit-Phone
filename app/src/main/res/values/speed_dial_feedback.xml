@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="speed_dial_contacts_loading">Loading contacts…</string>
+    <string name="speed_dial_contacts_permission">Press OK on a speed dial slot to allow contacts access.</string>
+    <string name="speed_dial_contacts_empty">No contacts with phone numbers are available.</string>
+    <string name="speed_dial_contacts_unavailable">Could not load contacts. Press OK on a slot to retry.</string>
+</resources>

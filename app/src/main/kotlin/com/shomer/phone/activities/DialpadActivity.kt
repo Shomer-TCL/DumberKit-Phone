@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.checkAppSideloading
+import org.fossify.commons.extensions.getPhoneNumberTypeText
 import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
@@ -40,11 +41,13 @@ import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.REQUEST_CODE_SET_DEFAULT_DIALER
 import org.fossify.commons.helpers.isOreoPlus
+import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.phone.R
 import com.shomer.phone.extensions.isOwnDefaultDialer
 import com.shomer.phone.adapters.ContactsAdapter
 import com.shomer.phone.databinding.ActivityDialpadBinding
+import com.shomer.phone.dialogs.DpadRadioGroupDialog
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.startAddContactIntent
@@ -55,6 +58,7 @@ import com.shomer.phone.helpers.MIN_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.DialpadOpeningHandoff
+import com.shomer.phone.helpers.DialpadNumberMatch
 import com.shomer.phone.helpers.DialpadOpeningHold
 import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.extensions.startContactDetailsIntent
@@ -399,14 +403,39 @@ class DialpadActivity : SimpleActivity() {
     /** The menu works on the focused suggestion when there is one, else on the typed number. */
     private fun showMenu() {
         val contact = focusedContact()
-        val target = contact?.phoneNumbers?.firstOrNull()?.normalizedNumber ?: number
-        val targetName = contact?.getNameToDisplay() ?: target
+        val typedNumber = number
+        val targetName = contact?.getNameToDisplay() ?: typedNumber
+        val choices = contact?.phoneNumbers.orEmpty().mapNotNull { phone ->
+            val destination = phone.normalizedNumber.ifBlank { phone.value }.trim()
+            if (destination.isEmpty()) return@mapNotNull null
+            val shownNumber = phone.value.ifBlank { destination }
+            val type = getPhoneNumberTypeText(phone.type, phone.label)
+            val label = if (type.isBlank()) shownNumber else getString(R.string.port_dialpad_number_with_label, shownNumber, type)
+            destination to label
+        }
+        val hasNumber = if (contact == null) typedNumber.isNotBlank() else choices.isNotEmpty()
+
+        fun chooseNumber(action: (String) -> Unit) {
+            when {
+                contact == null -> if (typedNumber.isNotBlank()) action(typedNumber)
+                choices.size == 1 -> action(choices.single().first)
+                choices.size > 1 -> DpadRadioGroupDialog(
+                    this@DialpadActivity,
+                    ArrayList(choices.mapIndexed { id, (destination, label) -> RadioItem(id, label, destination) }),
+                    DialpadNumberMatch.preferredIndex(typedNumber, choices.map { it.first }),
+                    R.string.port_dialpad_choose_number
+                ) { selection ->
+                    if (!isFinishing && !isDestroyed) action(selection as String)
+                }
+            }
+        }
+
         dpadPopupMenu(binding.dialpadNumber).apply {
             menu.apply {
                 if (contact != null) {
                     add(0, R.id.dpad_open_contact, 0, R.string.port_open_contact)
                 }
-                if (target.isNotEmpty()) {
+                if (hasNumber) {
                     if (areMultipleSIMsAvailable()) {
                         add(0, R.id.dpad_call_with_sim, 0, R.string.select_sim)
                     }
@@ -425,14 +454,14 @@ class DialpadActivity : SimpleActivity() {
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     R.id.dpad_open_contact -> contact?.let { startContactDetailsIntent(it) }
-                    R.id.dpad_call_with_sim -> {
-                        startCallWithConfirmationCheck(recipient = target, name = targetName, forceSimSelector = true) {
+                    R.id.dpad_call_with_sim -> chooseNumber { destination ->
+                        startCallWithConfirmationCheck(recipient = destination, name = targetName, forceSimSelector = true) {
                             callStarted = true
                         }
                     }
 
-                    R.id.add_number_to_contact -> startAddContactIntent(target)
-                    R.id.dpad_send_sms -> launchSendSMSIntent(target)
+                    R.id.add_number_to_contact -> startAddContactIntent(typedNumber)
+                    R.id.dpad_send_sms -> chooseNumber { destination -> launchSendSMSIntent(destination) }
                     R.id.dpad_add_pause -> type(',')
                     R.id.dpad_add_wait -> type(';')
                     R.id.dpad_speed_dial -> startActivity(Intent(this@DialpadActivity, ManageSpeedDialActivity::class.java))
