@@ -15,11 +15,21 @@ off inside the app by default.
 Contacts open in [Shomer Contacts](https://github.com/Shomer-TCL/DumberKit-Contacts) (`com.shomer.contacts`) when it
 is installed.
 
+## Normal APK vs. privileged Shomer ROM
+
+| Capability | Normal signed APK | Privileged Shomer ROM |
+| --- | --- | --- |
+| Dialing, call history, keypad, in-call controls | Set Shomer Phone as Android's default phone app and allow the permissions it requests. | Same. |
+| Start or auto-start call recording | Not offered. Previously saved recordings can still be managed where Android grants access. | Offered only when the system grants call-audio capture and the microphone is available. Audio sources and quality vary by firmware. |
+| Change the system's power-button hang-up behavior | Not changed by the app. Use Android's own **Power button ends call** setting if available. | The app can configure it when granted secure-settings access. |
+| Flip sensors and outer display | Depends on device hardware and overlay access; not guaranteed on generic phones. | Still depends on hardware and firmware. |
+| Calls page in Shomer Settings | Not part of the standalone experience. | Available to the approved companion app through the signature/privileged interface. |
+
 ## Keys
 
 The **left soft key** sends *SOFT_LEFT* and the **right soft key** *SOFT_RIGHT*; on the main list and the dialer the
 left one opens the menu (phones with a real **Menu** key can use that too). **Call** is the green key, **Back** the
-back arrow. On the TCL flips the red **End** key is the power key: during a call it hangs up.
+back arrow. On TCL flips the red **End** key is also the power key; whether it hangs up depends on the system setting and the install's privileges.
 
 ### Call history and contacts
 
@@ -98,7 +108,7 @@ when it can't be used. The round buttons only show what is on. The soft key labe
 
 | Key | What it does |
 | --- | --- |
-| **↑** | Record the call, or stop recording |
+| **↑** | Start or stop call recording when supported and enabled |
 | **↓** | Mute or unmute |
 | **←** | Add a call (swap with two calls) |
 | **→** | Hold or resume (merge with two calls) |
@@ -133,7 +143,7 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
 - **Answer with** – *Call key only* or *Any key* (see *Incoming call*).
 - The flip options above, and the flip sensor the app found.
 - **Turn the screen off during calls** – the device admin described above; only on phones without a proximity sensor.
-- Call recording: the record button, recording every call, and the recordings.
+- Call recording: show the record button or record every call when the build is allowed to capture call audio. Saved recordings have a separate list.
 - The usual Fossify options: blocked numbers, date format, font size, name order, number formatting, grouping
   of subsequent calls, call confirmation, dialpad vibration and sounds (off by default), speed dial, exporting and
   importing the call history.
@@ -163,6 +173,9 @@ Needs JDK 17 or newer (CI uses 21) and the Android SDK (compileSdk 36).
 The release build is signed with the key from `keystore.properties` (see `keystore.properties_sample`) or the
 `SIGNING_*` environment variables; without either it comes out unsigned (`*-release-unsigned.apk`) and has to be
 signed before it can be installed.
+
+Builds resolve dependencies from the configured remote repositories by default. To test a development artifact
+published locally, explicitly add `-PuseMavenLocal=true`; do not use that flag for a release.
 
 ## License
 

@@ -243,8 +243,12 @@ object CallRecorder {
         if (isRecording) stop(context) else start(context, callNumber)
     }
 
+    // Permission is actually granted only on supported builds. Being declared
+    // in the manifest, or being the default dialer, is not enough.
+    fun canRecordCalls(context: Context) = CallPrivileges.canCaptureCallAudio(context)
+
     fun start(context: Context, callNumber: String) {
-        if (isRecording) {
+        if (isRecording || !canRecordCalls(context)) {
             return
         }
         number = callNumber
@@ -267,6 +271,7 @@ object CallRecorder {
 
     /** Runs inside [RecorderService]. */
     internal fun startNow(context: Context): Boolean {
+        if (!canRecordCalls(context)) return false
         val remembered = context.config.recordingSource
         val order = if (remembered in SOURCES) listOf(remembered) + (SOURCES - remembered) else SOURCES
         return tryFrom(context, order)

@@ -274,8 +274,9 @@ class CallActivity : SimpleActivity() {
             CallRecorder.stop(this)
             return
         }
+        if (!canToggleRecording()) return
         handlePermission(PERMISSION_RECORD_AUDIO) { granted ->
-            if (granted) {
+            if (granted && canToggleRecording()) {
                 CallRecorder.start(this, callNumberForFile())
             } else {
                 toast(R.string.port_record_no_permission)
@@ -285,7 +286,8 @@ class CallActivity : SimpleActivity() {
 
     /** Settings, Record every call: starts on its own once the call is answered (only with the microphone allowed). */
     private fun startAutoRecording() {
-        if (config.recordEveryCall && !CallRecorder.isRecording && !autoRecordStarted && hasPermission(PERMISSION_RECORD_AUDIO)) {
+        if (CallRecorder.canRecordCalls(this) && config.recordEveryCall && !CallRecorder.isRecording &&
+            !autoRecordStarted && hasPermission(PERMISSION_RECORD_AUDIO)) {
             autoRecordStarted = true
             CallRecorder.start(this, callNumberForFile())
         }
@@ -347,7 +349,9 @@ class CallActivity : SimpleActivity() {
     }
 
     /** Recording can start once the call is answered, and stop any time. */
-    private fun canToggleRecording() = CallRecorder.isRecording || CallManager.getPrimaryCall()?.getStateCompat() == Call.STATE_ACTIVE
+    private fun canToggleRecording() = CallRecorder.isRecording ||
+        (config.showRecordButton && CallRecorder.canRecordCalls(this) &&
+            CallManager.getPrimaryCall()?.getStateCompat() == Call.STATE_ACTIVE)
 
     /**
      * ↑ record, ↓ mute, ← add call (swap with two calls), → hold (merge with two calls). OK does nothing: the speaker
@@ -380,6 +384,8 @@ class CallActivity : SimpleActivity() {
             else -> R.string.port_dpad_hold
         }
 
+        callDpadUp.beVisibleIf(CallRecorder.isRecording ||
+            (config.showRecordButton && CallRecorder.canRecordCalls(this@CallActivity)))
         setDpadLabel(callDpadUp, R.string.port_dpad_key_up, up, canToggleRecording())
         setDpadLabel(callDpadDown, R.string.port_dpad_key_down, down, true)
         setDpadLabel(callDpadLeft, R.string.port_dpad_key_left, left, dpadLeftRow() != null)
@@ -1017,7 +1023,8 @@ class CallActivity : SimpleActivity() {
 
     private fun callStarted() {
         showOnOuterScreen()
-        binding.callRecord.beVisibleIf(config.showRecordButton || CallRecorder.isRecording)
+        binding.callRecord.beVisibleIf(CallRecorder.isRecording ||
+            (config.showRecordButton && CallRecorder.canRecordCalls(this)))
         startAutoRecording()
         enableProximitySensor()
         showOngoing()

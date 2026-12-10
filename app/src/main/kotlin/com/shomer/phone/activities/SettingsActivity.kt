@@ -309,18 +309,23 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun setupRecording(): ActivitySettingsBinding = binding.apply {
+        val recordingAvailable = CallRecorder.canRecordCalls(this@SettingsActivity)
+        settingsShowRecordButtonHolder.beVisibleIf(recordingAvailable)
+        settingsRecordEveryCallHolder.beVisibleIf(recordingAvailable)
         settingsShowRecordButton.isChecked = config.showRecordButton
         settingsShowRecordButtonHolder.setOnClickListener {
+            if (!CallRecorder.canRecordCalls(this@SettingsActivity)) return@setOnClickListener
             settingsShowRecordButton.toggle()
             config.showRecordButton = settingsShowRecordButton.isChecked
         }
 
         settingsRecordEveryCall.isChecked = config.recordEveryCall
         settingsRecordEveryCallHolder.setOnClickListener {
+            if (!CallRecorder.canRecordCalls(this@SettingsActivity)) return@setOnClickListener
             if (!settingsRecordEveryCall.isChecked) {
                 // asked for here, while the screen is up: during a ringing call there is no good moment to ask
                 handlePermission(PERMISSION_RECORD_AUDIO) { granted ->
-                    if (granted) {
+                    if (granted && CallRecorder.canRecordCalls(this@SettingsActivity)) {
                         settingsRecordEveryCall.isChecked = true
                         config.recordEveryCall = true
                     } else {
