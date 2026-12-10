@@ -15,10 +15,13 @@ import android.provider.Telephony.Sms.Intents.SECRET_CODE_ACTION
 import android.telephony.TelephonyManager
 import android.view.KeyEvent
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.beVisibleIf
+import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.checkAppSideloading
 import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
@@ -32,6 +35,7 @@ import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.KeypadHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
+import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.REQUEST_CODE_SET_DEFAULT_DIALER
 import org.fossify.commons.helpers.isOreoPlus
 import org.fossify.commons.models.contacts.Contact
@@ -49,7 +53,8 @@ import com.shomer.phone.helpers.MIN_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.extensions.startContactDetailsIntent
-import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.RedialHistory
+import com.shomer.phone.helpers.RedialRequest
 import com.shomer.phone.helpers.ToneGeneratorHelper
 import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
@@ -67,6 +72,7 @@ class DialpadActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityDialpadBinding::inflate)
 
     private var number = ""
+    private val redial = RedialRequest()
     private var allContacts = ArrayList<Contact>()
     private var speedDialValues = ArrayList<SpeedDial>()
     private var privateCursor: Cursor? = null
@@ -146,6 +152,7 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        redial.invalidate()
         setIntent(intent)
         if (checkDialIntent()) {
             numberChanged()
@@ -352,6 +359,7 @@ class DialpadActivity : SimpleActivity() {
     }
 
     private fun setNumber(newNumber: String) {
+        redial.invalidate()
         number = newNumber
         numberChanged()
     }
@@ -408,8 +416,9 @@ class DialpadActivity : SimpleActivity() {
                 when (item.itemId) {
                     R.id.dpad_open_contact -> contact?.let { startContactDetailsIntent(it) }
                     R.id.dpad_call_with_sim -> {
-                        callStarted = true
-                        startCallWithConfirmationCheck(recipient = target, name = targetName, forceSimSelector = true)
+                        startCallWithConfirmationCheck(recipient = target, name = targetName, forceSimSelector = true) {
+                            callStarted = true
+                        }
                     }
 
                     R.id.add_number_to_contact -> startAddContactIntent(target)
@@ -439,6 +448,7 @@ class DialpadActivity : SimpleActivity() {
     }
 
     override fun onPause() {
+        redial.invalidate()
         super.onPause()
         cursorHandler.removeCallbacksAndMessages(null)
     }
@@ -515,9 +525,7 @@ class DialpadActivity : SimpleActivity() {
                 highlightText = text,
                 allowLongClick = false,
                 itemClick = {
-                    callStarted = true
-                    startCallWithConfirmationCheck(it as Contact)
-                    clearNumberWithDelay()
+                    startCallWithConfirmationCheck(it as Contact) { callStarted = true }
                 }
             ).apply {
                 binding.dialpadList.adapter = this
@@ -550,27 +558,34 @@ class DialpadActivity : SimpleActivity() {
 
     private fun initCall(number: String = this.number, name: String? = null) {
         if (number.isNotEmpty()) {
-            callStarted = true
-            startCallWithConfirmationCheck(number, name ?: number)
-            clearNumberWithDelay()
-        } else {
-            // empty: Call puts the last dialed number in, like on most phones; codes such as *#06# are skipped
-            RecentsHelper(this).getRecentCalls(queryLimit = 30) { calls ->
-                val mostRecentNumber = calls.firstOrNull { call ->
-                    val n = call.phoneNumber
-                    n.isNotEmpty() && !n.contains('*') && !n.contains('#')
-                }?.phoneNumber
-                if (!mostRecentNumber.isNullOrEmpty()) {
-                    runOnUiThread { setNumber(mostRecentNumber) }
-                }
-            }
+            redial.invalidate()
+            // A dismissed confirmation must not clear the number or mark the dialpad as having started a call.
+            startCallWithConfirmationCheck(number, name ?: number) { callStarted = true }
+            return
         }
-    }
 
-    private fun clearNumberWithDelay() {
+        // First press fills only. It never places the call.
+        if (!hasPermission(PERMISSION_READ_CALL_LOG)) {
+            toast(R.string.port_redial_needs_history)
+            return
+        }
+
+        val request = redial.begin()
+        val context = applicationContext
         lifecycleScope.launch {
-            delay(1000)
-            setNumber("")
+            val result = withContext(Dispatchers.IO) {
+                runCatching { RedialHistory.lastOutgoing(context) }
+            }
+            val active = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && hasWindowFocus() && !isFinishing
+            if (!redial.canFill(request, this@DialpadActivity.number, active) || CallManager.hasActiveCall()) return@launch
+
+            result.fold(
+                onSuccess = { last ->
+                    if (last == null) toast(R.string.port_redial_no_outgoing)
+                    else setNumber(last)
+                },
+                onFailure = { toast(R.string.port_redial_history_unavailable) }
+            )
         }
     }
 

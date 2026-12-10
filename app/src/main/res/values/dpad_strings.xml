@@ -72,4 +72,7 @@
     <string name="dpad_key_ongoing_green">Turn the screen off (it also goes off 2 s after the call starts); green or Back turns it on</string>
     <string name="dpad_key_incoming_answer">Answer (only Call, or any key but End, Back, Menu and volume: Settings, Answer with)</string>
     <string name="dpad_key_incoming_decline">Decline, in every mode</string>
+    <string name="port_redial_needs_history">Allow call history access to use redial.</string>
+    <string name="port_redial_no_outgoing">No outgoing number to redial.</string>
+    <string name="port_redial_history_unavailable">Call history is unavailable.</string>
 </resources>
