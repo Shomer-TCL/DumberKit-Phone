@@ -13,7 +13,11 @@ import com.shomer.phone.helpers.dpadCompactTopBar
 import com.shomer.phone.helpers.applyTouchInputSetting
 import com.shomer.phone.receivers.ScreenOffAdminReceiver
 import com.shomer.phone.extensions.requestScreenOffAdmin
+import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
+import android.content.ActivityNotFoundException
+import android.os.Build
+import android.provider.Settings
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.helpers.isSPlus
 
@@ -36,11 +40,12 @@ import com.shomer.phone.dialogs.RecordingsDialog
 import com.shomer.phone.dialogs.VoicemailDialog
 import com.shomer.phone.helpers.*
 import org.fossify.commons.helpers.PERMISSION_RECORD_AUDIO
+import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import org.fossify.commons.helpers.PERMISSION_WRITE_CONTACTS
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.extensions.baseConfig
-import org.fossify.commons.extensions.beVisibleIf
+import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.getCurrentFormattedDateTime
 import org.fossify.commons.extensions.getFontSizeText
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -71,6 +76,8 @@ import com.shomer.phone.extensions.canLaunchAccountsConfiguration
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.getAvailableSIMCardLabels
 import com.shomer.phone.extensions.launchAccountsConfiguration
+import com.shomer.phone.extensions.isOwnDefaultDialer
+import com.shomer.phone.extensions.openSettingsSafely
 import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.models.RecentCall
 import java.util.Locale
@@ -111,6 +118,7 @@ class SettingsActivity : SimpleActivity() {
         super.onResume()
         setupTopAppBar(binding.settingsAppbar, NavigationIcon.Arrow)
 
+        setupPhoneReadiness()
         setupCustomizeColors()
         setupUseEnglish()
         setupLanguage()
@@ -150,6 +158,7 @@ class SettingsActivity : SimpleActivity() {
 
         binding.apply {
             arrayOf(
+                settingsPhoneReadinessLabel,
                 settingsColorCustomizationSectionLabel,
                 settingsGeneralSettingsLabel,
                 settingsStartupLabel,
@@ -180,6 +189,68 @@ class SettingsActivity : SimpleActivity() {
     private fun refreshMenuItems() {
         binding.settingsToolbar.menu.apply {
             findItem(R.id.calling_accounts).isVisible = canLaunchAccountsConfiguration()
+        }
+    }
+
+    private fun setupPhoneReadiness(): ActivitySettingsBinding = binding.apply {
+        val activity = this@SettingsActivity
+        val packageUri = Uri.fromParts("package", packageName, null)
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        // Channels are created on demand. An absent channel has not been switched off.
+        val blockedChannel = listOf("simple_dialer_call_high_priority", "simple_dialer_call").firstOrNull {
+            notificationManager?.getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE
+        }
+        val notificationsAllowed = notificationManager?.areNotificationsEnabled() == true
+        val fullScreenAllowed = Build.VERSION.SDK_INT < 34 || notificationManager?.canUseFullScreenIntent() == true
+
+        settingsDefaultDialerAccess.setText(if (activity.isOwnDefaultDialer()) R.string.port_readiness_default_set else R.string.port_readiness_default_not_set)
+        settingsDefaultDialerAccessHolder.setOnClickListener {
+            if (!activity.isOwnDefaultDialer()) {
+                askToBeDefaultDialer()
+            } else {
+                openSettingsSafely { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+            }
+        }
+
+        settingsNotificationAccess.setText(when {
+            !notificationsAllowed -> R.string.port_readiness_notifications_off
+            blockedChannel != null -> R.string.port_readiness_channel_off
+            !fullScreenAllowed -> R.string.port_readiness_fullscreen_off
+            else -> R.string.port_readiness_notifications_ready
+        })
+        settingsNotificationAccessHolder.setOnClickListener {
+            val intent = when {
+                notificationsAllowed && blockedChannel != null -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, blockedChannel)
+                notificationsAllowed && Build.VERSION.SDK_INT >= 34 && !fullScreenAllowed ->
+                    Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri)
+                else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            }.putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            openSettingsSafely { startActivity(intent) }
+        }
+
+        fun bindPermission(label: android.widget.TextView, row: View, permission: Int, blockedLabel: Int) {
+            val enabled = hasPermission(permission)
+            label.setText(if (enabled) R.string.port_readiness_permission_allowed else blockedLabel)
+            row.setOnClickListener {
+                if (enabled) {
+                    openSettingsSafely { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)) }
+                } else {
+                    handlePermission(permission) { granted ->
+                        if (granted) setupPhoneReadiness()
+                        else openSettingsSafely { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)) }
+                    }
+                }
+            }
+        }
+
+        bindPermission(settingsContactsAccess, settingsContactsAccessHolder, PERMISSION_READ_CONTACTS, R.string.port_readiness_contacts_denied)
+        bindPermission(settingsHistoryAccess, settingsHistoryAccessHolder, PERMISSION_READ_CALL_LOG, R.string.port_readiness_history_denied)
+
+        settingsOverlayAccessHolder.beVisibleIf(OuterCallScreen.hasOuterDisplay(activity))
+        settingsOverlayAccess.setText(if (Settings.canDrawOverlays(activity)) R.string.port_readiness_permission_allowed else R.string.port_readiness_overlay_off)
+        settingsOverlayAccessHolder.setOnClickListener {
+            openSettingsSafely { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri)) }
         }
     }
 
@@ -482,7 +553,13 @@ class SettingsActivity : SimpleActivity() {
                     (getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager).removeActiveAdmin(ScreenOffAdminReceiver.component(this@SettingsActivity))
                     settingsScreenOff.isChecked = false
                 } else {
-                    requestScreenOffAdmin()
+                    try {
+                        requestScreenOffAdmin()
+                    } catch (_: ActivityNotFoundException) {
+                        toast(org.fossify.commons.R.string.no_app_found)
+                    } catch (e: SecurityException) {
+                        showErrorToast(e)
+                    }
                 }
             }
         }
@@ -773,7 +850,7 @@ class SettingsActivity : SimpleActivity() {
         settingsHolder.post {
             val focused = currentFocus
             if (focused == null || focused == settingsNestedScrollview || !focused.isShown) {
-                settingsColorCustomizationHolder.requestFocusFromTouch()
+                settingsDefaultDialerAccessHolder.requestFocusFromTouch()
             }
         }
     }

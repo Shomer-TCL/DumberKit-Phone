@@ -1,6 +1,5 @@
 package com.shomer.phone.activities
 
-import com.shomer.phone.extensions.hasProximitySensor
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -16,7 +15,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
-import android.provider.Settings
 import android.telecom.Call
 import android.view.KeyEvent
 import android.view.Menu
@@ -55,14 +53,11 @@ import com.shomer.phone.adapters.RecentCallsAdapter
 import com.shomer.phone.adapters.ViewPagerAdapter
 import com.shomer.phone.databinding.ActivityMainBinding
 import com.shomer.phone.dialogs.ChangeSortingDialog
-import com.shomer.phone.dialogs.DPAD_OTHER_LETTER
 import com.shomer.phone.dialogs.DpadLetterDialog
 import com.shomer.phone.dialogs.FilterContactSourcesDialog
 import com.shomer.phone.extensions.clearMissedCalls
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.isOwnDefaultDialer
-import com.shomer.phone.extensions.handleFullScreenNotificationsPermission
-import com.shomer.phone.extensions.openSettingsSafely
 import com.shomer.phone.extensions.launchCreateNewContactIntent
 import com.shomer.phone.extensions.startCallWithConfirmationCheck
 import com.shomer.phone.fragments.ContactsFragment
@@ -74,6 +69,7 @@ import com.shomer.phone.helpers.CALL_FILTER_ALL
 import com.shomer.phone.helpers.CALL_FILTER_MISSED
 import com.shomer.phone.helpers.AppForeground
 import com.shomer.phone.helpers.CallManager
+import com.shomer.phone.helpers.CallManagerListener
 import com.shomer.phone.helpers.SoftKeys
 import com.shomer.phone.helpers.EXTRA_SHOW_MISSED_CALLS
 import com.shomer.phone.helpers.FlipWatcher
@@ -81,12 +77,12 @@ import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
+import com.shomer.phone.helpers.LetterJumpAlphabet
 import com.shomer.phone.helpers.focusedAdapterPosition
 import com.shomer.phone.helpers.visibleTabs
+import com.shomer.phone.models.AudioRoute
 import com.shomer.phone.models.Events
 import com.shomer.phone.models.RecentCall
-import com.shomer.phone.receivers.ScreenOffAdminReceiver
-import com.shomer.phone.extensions.requestScreenOffAdmin
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
@@ -109,8 +105,32 @@ class MainActivity : SimpleActivity() {
     private var allowLeavingList = false
     var cachedContacts = ArrayList<Contact>()
 
+    private val firstRunPreferences by lazy { getSharedPreferences("phone_setup_prompts", MODE_PRIVATE) }
+
+    private fun firstPrompt(key: String): Boolean {
+        if (firstRunPreferences.getBoolean(key, false)) return false
+        firstRunPreferences.edit().putBoolean(key, true).apply()
+        return true
+    }
+
     private val isSearchOpen get() = binding.mainSearchBar.visibility == View.VISIBLE
     private val toolbarButtons get() = listOf(binding.mainLetters, binding.mainSearch, binding.mainDialpad, binding.mainMore)
+
+    private val callListener = object : CallManagerListener {
+        override fun onStateChanged() = scheduleCallSoftkeyUpdate()
+        override fun onPrimaryCallChanged(call: Call) = scheduleCallSoftkeyUpdate()
+        override fun onAudioStateChanged(audioState: AudioRoute) = Unit
+    }
+
+    private fun scheduleCallSoftkeyUpdate() {
+        // Telecom updates its call list within the callback; read the settled state after it returns.
+        binding.mainSoftkeys.root.post { updateCallSoftkey() }
+    }
+
+    private fun updateCallSoftkey() {
+        val right = if (CallManager.hasActiveCall()) R.string.port_softkey_back_to_call else R.string.port_softkey_dial
+        SoftKeys.setLabels(binding.mainSoftkeys.root, R.string.port_softkey_menu, right)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -124,16 +144,14 @@ class MainActivity : SimpleActivity() {
             padTopSystem = listOf(binding.mainTopBar),
             moveBottomSystem = listOf(binding.mainSoftkeys.root),
         )
-        SoftKeys.setLabels(binding.mainSoftkeys.root, R.string.port_softkey_menu, R.string.port_softkey_dial)
+        updateCallSoftkey()
         SoftKeys.hideUnderKeyboard(binding.mainSoftkeys.root)
 
         EventBus.getDefault().register(this)
 
-        if (isOwnDefaultDialer()) {
-            checkPermissions()
-        } else if (!askToBeDefaultDialer()) {
-            // no "default phone app" screen came up (left out of the system, or the role is not offered at all):
-            // onActivityResult never comes then, so ask for the permissions right away, the app works without the role
+        // Request the role once during first setup. A decline is respected; users can retry in Settings.
+        if (savedInstanceState == null &&
+            (isOwnDefaultDialer() || !firstPrompt("default_dialer") || !askToBeDefaultDialer())) {
             checkPermissions()
         }
 
@@ -157,6 +175,8 @@ class MainActivity : SimpleActivity() {
 
     override fun onResume() {
         super.onResume()
+        CallManager.addListener(callListener)
+        updateCallSoftkey()
         // the app is on the inner screen, so the flip is open: let the flip sensor learn its "open" value
         FlipWatcher.learnOpen(this)
         // a ringing call hidden with Back comes back when the phone app is opened
@@ -220,6 +240,7 @@ class MainActivity : SimpleActivity() {
     }
 
     override fun onPause() {
+        CallManager.removeListener(callListener)
         super.onPause()
         storedShowTabs = config.showTabs
         storedStartNameWithSurname = config.startNameWithSurname
@@ -284,52 +305,12 @@ class MainActivity : SimpleActivity() {
                 // the lists only fill now on a fresh install: focus the first call once they're there
                 focusListOnStart = true
                 refreshFragments()
-                askForOverlayAndNotifications()
-            }
-        }
-    }
-
-    /** Notifications first, then (once) the overlay permission: Commons' snackbar can't be reached with the keys. */
-    private fun askForOverlayAndNotifications() {
-        handleFullScreenNotificationsPermission { granted ->
-            if (!granted) {
-                toast(org.fossify.commons.R.string.notifications_disabled)
-            }
-
-            if (config.wasOverlaySnackbarConfirmed || Settings.canDrawOverlays(this)) {
-                askForScreenOff()
-            }
-
-            if (!config.wasOverlaySnackbarConfirmed && !Settings.canDrawOverlays(this)) {
-                config.wasOverlaySnackbarConfirmed = true
-                ConfirmationDialog(
-                    this,
-                    getString(R.string.allow_displaying_over_other_apps),
-                    positive = org.fossify.commons.R.string.ok,
-                    negative = org.fossify.commons.R.string.cancel
-                ) {
-                    openSettingsSafely {
-                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                    }
+                // Ask only for the normal incoming-call notification permission here.
+                // Full-screen, outer-display, and device-admin access are explicit Settings actions.
+                if (isTiramisuPlus() && !hasPermission(PERMISSION_POST_NOTIFICATIONS) && firstPrompt("notifications")) {
+                    handleNotificationPermission { /* Settings always shows the current state. */ }
                 }
             }
-        }
-    }
-
-    /** Once: the call screen may turn the display off (no proximity sensor on keypad phones), see ScreenOffAdminReceiver. */
-    private fun askForScreenOff() {
-        if (config.dpadScreenOffAsked || ScreenOffAdminReceiver.isActive(this) || hasProximitySensor()) {
-            return
-        }
-
-        config.dpadScreenOffAsked = true
-        ConfirmationDialog(
-            this,
-            getString(R.string.dpad_screen_off_question),
-            positive = org.fossify.commons.R.string.ok,
-            negative = org.fossify.commons.R.string.cancel
-        ) {
-            requestScreenOffAdmin()
         }
     }
 
@@ -529,14 +510,20 @@ class MainActivity : SimpleActivity() {
         val fromHistory = getCurrentFragment() is RecentsFragment
         val list = (if (fromHistory) getContactsFragment() else getCurrentFragment())?.getListView() ?: return
         val firstPositions = LinkedHashMap<String, Int>()
+        val focusedPosition = list.focusedAdapterPosition()
+        var current: String? = null
+        fun register(letter: String, index: Int) {
+            firstPositions.putIfAbsent(letter, index)
+            if (index == focusedPosition) current = letter
+        }
         when (val adapter = list.adapter) {
             is ContactsAdapter -> adapter.contacts.forEachIndexed { index, contact ->
-                firstPositions.putIfAbsent(letterOf(contact.getFirstLetter()), index)
+                register(LetterJumpAlphabet.group(contact.getFirstLetter(), contact.getNameToDisplay()), index)
             }
 
             is RecentCallsAdapter -> adapter.currentList.forEachIndexed { index, item ->
                 if (item is RecentCall) {
-                    firstPositions.putIfAbsent(letterOf(item.name.normalizeString().take(1).uppercase()), index)
+                    register(LetterJumpAlphabet.group(item.name.normalizeString().take(1).uppercase(), item.name), index)
                 }
             }
 
@@ -547,8 +534,6 @@ class MainActivity : SimpleActivity() {
             return
         }
 
-        val focusedPosition = list.focusedAdapterPosition()
-        val current = firstPositions.entries.lastOrNull { it.value <= focusedPosition }?.key
         DpadLetterDialog(this, firstPositions.keys, if (fromHistory) null else current) { letter ->
             val position = firstPositions[letter] ?: return@DpadLetterDialog
             if (fromHistory) {
@@ -558,9 +543,6 @@ class MainActivity : SimpleActivity() {
             }
         }
     }
-
-    /** Anything else than A–Z (numbers without a name too) under "#". */
-    private fun letterOf(letter: String) = if (letter.length == 1 && letter[0] in 'A'..'Z') letter else DPAD_OTHER_LETTER
 
     // ---- focus ----
 

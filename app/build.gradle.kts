@@ -1,3 +1,4 @@
+import org.gradle.api.artifacts.dsl.LockMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.jetbrains.kotlin.konan.properties.Properties
@@ -20,6 +21,17 @@ fun hasSigningVars(): Boolean {
             && providers.environmentVariable("SIGNING_KEY_PASSWORD").orNull != null
             && providers.environmentVariable("SIGNING_STORE_FILE").orNull != null
             && providers.environmentVariable("SIGNING_STORE_PASSWORD").orNull != null
+}
+
+// Pin transitive dependencies for the shipped FOSS variant and its host tests.
+val lockedFossClasspaths = setOf(
+    "fossDebugCompileClasspath", "fossDebugRuntimeClasspath",
+    "fossReleaseCompileClasspath", "fossReleaseRuntimeClasspath",
+    "fossDebugUnitTestCompileClasspath", "fossDebugUnitTestRuntimeClasspath"
+)
+dependencyLocking { lockMode.set(LockMode.STRICT) }
+configurations.configureEach {
+    if (name in lockedFossClasspaths) resolutionStrategy.activateDependencyLocking()
 }
 
 base {

@@ -16,9 +16,8 @@ import com.shomer.phone.extensions.powerManager
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.CallNotificationManager
 import com.shomer.phone.helpers.CallRecorder
-import com.shomer.phone.helpers.FLIP_CLOSE_END_ALWAYS
-import com.shomer.phone.helpers.FLIP_CLOSE_END_NOT_SPEAKER
 import com.shomer.phone.helpers.FlipWatcher
+import com.shomer.phone.helpers.LidCallPolicy
 import com.shomer.phone.helpers.OuterCallScreen
 import com.shomer.phone.helpers.PowerKeyHangup
 import com.shomer.phone.helpers.getCallContact
@@ -30,7 +29,6 @@ import org.greenrobot.eventbus.EventBus
 class CallService : InCallService() {
     private val callNotificationManager by lazy { CallNotificationManager(this) }
     private var flipWatcher: FlipWatcher? = null
-    private var powerKeyHangup: PowerKeyHangup? = null
 
     private val callListener = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
@@ -113,6 +111,7 @@ class CallService : InCallService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        CallManager.cancelPendingDtmf()
         callNotificationManager.cancelNotification()
         stopFlipWatcher()
         OuterCallScreen.end()
@@ -141,44 +140,29 @@ class CallService : InCallService() {
 
     private fun startFlipWatcher() {
         if (flipWatcher == null) {
-            flipWatcher = FlipWatcher(this) { open -> onFlip(open) }.also { it.start() }
-        }
-        if (powerKeyHangup == null) {
-            powerKeyHangup = PowerKeyHangup(this).also { it.start() }
+            PowerKeyHangup.enableNativeWhenAllowed(this)
+            flipWatcher = FlipWatcher(this, ::onFlip).also { it.start() }
         }
     }
 
     private fun stopFlipWatcher() {
         flipWatcher?.stop()
         flipWatcher = null
-        powerKeyHangup?.stop()
-        powerKeyHangup = null
     }
 
-    /**
-     * Opening the flip answers a ringing call (Settings, Open flip to answer). Closing it ends a call in progress:
-     * always, or only when the speaker is off (Settings, Close flip to end). Closing it while it rings does nothing.
-     */
-    private fun onFlip(open: Boolean) {
+    /** Only a real lid signal can answer or end a call; a display hint can update the outer screen. */
+    private fun onFlip(open: Boolean, confirmedLidSignal: Boolean) {
         OuterCallScreen.onFlip(open)
-        val state = CallManager.getState()
-        if (open) {
-            if (state == Call.STATE_RINGING && config.flipOpenAnswer) {
-                CallManager.accept()
-            }
-            return
-        }
-
-        if (state == Call.STATE_RINGING || CallManager.getPhoneState() == NoCall) {
-            return
-        }
-        val end = when (config.flipCloseEnd) {
-            FLIP_CLOSE_END_ALWAYS -> true
-            FLIP_CLOSE_END_NOT_SPEAKER -> CallManager.getCallAudioRoute() != AudioRoute.SPEAKER
-            else -> false
-        }
-        if (end) {
-            CallManager.reject()
+        val call = CallManager.getPrimaryCall()
+        val state = call.getStateCompat()
+        when (LidCallPolicy.action(
+            open, confirmedLidSignal, state == Call.STATE_RINGING,
+            call != null && state != Call.STATE_DISCONNECTING && state != Call.STATE_DISCONNECTED,
+            config.flipOpenAnswer, config.flipCloseEnd, CallManager.getCallAudioRoute() == AudioRoute.SPEAKER
+        )) {
+            LidCallPolicy.Action.ANSWER -> CallManager.accept()
+            LidCallPolicy.Action.END -> CallManager.reject()
+            LidCallPolicy.Action.NONE -> Unit
         }
     }
 }

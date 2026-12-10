@@ -12,7 +12,7 @@ import androidx.core.content.ContextCompat
 /**
  * For phones that tell apps nothing about the flip (no hinge or hall sensor, no "keys hidden" change): during a call
  * the display going off is read as the flip closing, and the display coming back on while it rings, after it was
- * off, as the flip opening.
+ * off, as the flip opening. These are presentation hints only; CallService never acts on them as call controls.
  *
  * Display changes that are not the flip are left out: the call screen turning the display off itself, the display
  * going dark at the ear (proximity), and Android's own screen timeout (nothing pressed for that long). A press of the

@@ -24,6 +24,7 @@ class CallManager {
         private val listeners = CopyOnWriteArraySet<CallManagerListener>()
 
         fun onCallAdded(call: Call) {
+            dtmf.retainOnly(call)
             this.call = call
             calls.add(call)
             for (listener in listeners) {
@@ -179,6 +180,7 @@ class CallManager {
                 is SingleCall -> phoneState.call
                 is TwoCalls -> phoneState.active
             }
+            dtmf.retainOnly(primaryCall)
             var notify = true
             if (primaryCall == null) {
                 call = null
@@ -244,31 +246,56 @@ class CallManager {
             }
         }
 
+        fun canToggleHold(): Boolean = call?.let(::canToggleHold) == true
+
+        private fun canToggleHold(target: Call): Boolean =
+            CallControlPolicy.canToggleHold(target.getStateCompat(), target.hasCapability(Call.Details.CAPABILITY_HOLD))
+
+        /** True means the request was sent, not that Telecom has changed the call state. */
         fun toggleHold(): Boolean {
-            val isOnHold = getState() == Call.STATE_HOLDING
-            if (isOnHold) {
-                call?.unhold()
-            } else {
-                call?.hold()
-            }
-            return !isOnHold
-        }
-
-        fun swap() {
-            if (calls.size > 1) {
-                calls.find { it.getStateCompat() == Call.STATE_HOLDING }?.unhold()
+            val target = call?.takeIf(::canToggleHold) ?: return false
+            return requestCallControl {
+                if (target.getStateCompat() == Call.STATE_HOLDING) target.unhold() else target.hold()
             }
         }
 
-        fun merge() {
-            val conferenceableCalls = call!!.conferenceableCalls
-            if (conferenceableCalls.isNotEmpty()) {
-                call!!.conference(conferenceableCalls.first())
-            } else {
-                if (call!!.hasCapability(Call.Details.CAPABILITY_MERGE_CONFERENCE)) {
-                    call!!.mergeConference()
-                }
+        fun canSwap(): Boolean = call?.let { swapTarget(it) != null } == true
+
+        private fun swapTarget(primary: Call): Call? = calls.firstOrNull {
+            it !== primary && CallControlPolicy.canSwap(primary.getStateCompat(), it.getStateCompat(),
+                it.hasCapability(Call.Details.CAPABILITY_HOLD))
+        }
+
+        fun swap(): Boolean {
+            val primary = call ?: return false
+            val target = swapTarget(primary) ?: return false
+            return requestCallControl { target.unhold() }
+        }
+
+        private fun conferenceableTarget(primary: Call): Call? = primary.conferenceableCalls.firstOrNull {
+            it !== primary && it in calls && CallNotificationPolicy.isLive(it.getStateCompat())
+        }
+
+        fun canMerge(): Boolean = call?.let {
+            CallControlPolicy.canMerge(it.getStateCompat(), conferenceableTarget(it) != null,
+                it.hasCapability(Call.Details.CAPABILITY_MERGE_CONFERENCE))
+        } == true
+
+        fun merge(): Boolean {
+            val primary = call ?: return false
+            val other = conferenceableTarget(primary)
+            val canMergeConference = primary.hasCapability(Call.Details.CAPABILITY_MERGE_CONFERENCE)
+            if (!CallControlPolicy.canMerge(primary.getStateCompat(), other != null, canMergeConference)) return false
+            return requestCallControl {
+                if (other != null) primary.conference(other) else primary.mergeConference()
             }
+        }
+
+        private inline fun requestCallControl(action: () -> Unit): Boolean = try {
+            action()
+            true
+        } catch (_: RuntimeException) {
+            false
         }
 
         fun addListener(listener: CallManagerListener) {
@@ -281,11 +308,26 @@ class CallManager {
 
         fun getState() = getPrimaryCall()?.getStateCompat()
 
-        fun keypad(char: Char) {
-            call?.playDtmfTone(char)
-            Handler().postDelayed({
-                call?.stopDtmfTone()
-            }, DIALPAD_TONE_LENGTH_MS)
+        private val dtmfHandler = Handler(Looper.getMainLooper())
+        private val dtmf = DtmfPulseQueue(
+            toneMs = DIALPAD_TONE_LENGTH_MS,
+            gapMs = 70L,
+            schedule = { delay, action ->
+                val callback = Runnable { action() }
+                dtmfHandler.postDelayed(callback, delay)
+                val cancel: () -> Unit = { dtmfHandler.removeCallbacks(callback) }
+                cancel
+            },
+            isEligible = { target: Call -> target === call && target.getStateCompat() == Call.STATE_ACTIVE },
+            startTone = { target, digit -> requestCallControl { target.playDtmfTone(digit) } },
+            stopTone = { target -> requestCallControl { target.stopDtmfTone() } },
+        )
+
+        internal fun cancelPendingDtmf() = dtmf.cancel()
+
+        fun keypad(char: Char): Boolean {
+            val target = call ?: return false
+            return dtmf.enqueue(target, char)
         }
     }
 }

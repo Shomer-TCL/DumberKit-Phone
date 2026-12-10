@@ -34,6 +34,7 @@ import com.shomer.phone.helpers.CALL_FILTER_MISSED
 import com.shomer.phone.helpers.CALL_FILTER_OUTGOING
 import com.shomer.phone.helpers.RecentsCache
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.RecentsSearchGeneration
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.interfaces.RefreshItemsListener
 import com.shomer.phone.models.CallLogItem
@@ -47,7 +48,9 @@ class RecentsFragment(
     private var allRecentCalls = listOf<CallLogItem>()
     private var recentsAdapter: RecentCallsAdapter? = null
 
+    // Search state and UI updates are confined to the main thread.
     private var searchQuery: String? = null
+    private val searchGeneration = RecentsSearchGeneration()
 
     /** Which calls the list shows (all, missed, incoming, outgoing, from contacts); not kept after the app closes. */
     var callFilter = CALL_FILTER_ALL
@@ -123,6 +126,7 @@ class RecentsFragment(
         if (invalidate) {
             allRecentCalls = emptyList()
             invalidations++
+            searchGeneration.invalidate()
         }
 
         var shown = false
@@ -145,9 +149,18 @@ class RecentsFragment(
 
     override fun onSearchClosed() {
         searchQuery = null
-        val shown = applyCallFilter(allRecentCalls)
-        showOrHidePlaceholder(shown.isEmpty())
-        recentsAdapter?.updateItems(shown)
+        searchGeneration.invalidate()
+        gotRecents(allRecentCalls)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (activity != null && searchQuery != null) updateSearchResult()
+    }
+
+    override fun onDetachedFromWindow() {
+        searchGeneration.invalidate()
+        super.onDetachedFromWindow()
     }
 
     fun setCallFilter(filter: Int) {
@@ -156,13 +169,14 @@ class RecentsFragment(
         }
 
         callFilter = filter
+        searchGeneration.invalidate()
         updateFilterStrip()
         if (allRecentCalls.isEmpty()) {
             // the calls are still loading, they show up filtered
             return
         }
 
-        if (searchQuery.isNullOrEmpty()) {
+        if (searchQuery == null) {
             gotRecents(allRecentCalls)
             binding.recentsList.scrollToPosition(0)
         } else {
@@ -170,7 +184,7 @@ class RecentsFragment(
         }
     }
 
-    private fun matchesCallFilter(call: RecentCall) = when (callFilter) {
+    private fun matchesCallFilter(call: RecentCall, filter: Int) = when (filter) {
         CALL_FILTER_MISSED -> call.type == Calls.MISSED_TYPE || call.type == Calls.REJECTED_TYPE
         CALL_FILTER_INCOMING -> call.type == Calls.INCOMING_TYPE
         CALL_FILTER_OUTGOING -> call.type == Calls.OUTGOING_TYPE
@@ -183,7 +197,7 @@ class RecentsFragment(
             return items
         }
 
-        return groupCallsByDate(items.filterIsInstance<RecentCall>().filter { matchesCallFilter(it) })
+        return groupCallsByDate(items.filterIsInstance<RecentCall>().filter { matchesCallFilter(it, callFilter) })
     }
 
     override fun onSearchQueryChanged(text: String) {
@@ -191,14 +205,19 @@ class RecentsFragment(
         updateSearchResult()
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun updateSearchResult() {
+        val query = searchQuery ?: return
+        val owner = activity ?: return
+        if (!isAttachedToWindow || owner.isFinishing || owner.isDestroyed) return
+
+        val token = searchGeneration.begin()
+        val filter = callFilter
+        val calls = allRecentCalls
         ensureBackgroundThread {
-            val fixedText = searchQuery!!.trim().replace("\\s+".toRegex(), " ")
-            val recentCalls = allRecentCalls
-                .filterIsInstance<RecentCall>()
+            val fixedText = query.trim().replace("\\s+".toRegex(), " ")
+            val matches = calls.filterIsInstance<RecentCall>()
                 .filter {
-                    matchesCallFilter(it) && (it.name.contains(fixedText, true) || it.doesContainPhoneNumber(fixedText))
+                    matchesCallFilter(it, filter) && (it.name.contains(fixedText, true) || it.doesContainPhoneNumber(fixedText))
                 }
                 .sortedWith(
                     compareByDescending<RecentCall> { it.dayCode }
@@ -206,10 +225,13 @@ class RecentsFragment(
                         .thenByDescending { it.startTS }
                 )
 
-            prepareCallLog(recentCalls) {
-                activity?.runOnUiThread {
-                    showOrHidePlaceholder(recentCalls.isEmpty())
-                    recentsAdapter?.updateItems(it, fixedText)
+            // allRecentCalls was already prepared with contact names and private-source filtering.
+            val shown = groupCallsByDate(matches)
+            owner.runOnUiThread {
+                if (searchGeneration.isCurrent(token) && activity === owner && isAttachedToWindow &&
+                    !owner.isFinishing && !owner.isDestroyed
+                ) {
+                    showRecents(shown, fixedText)
                 }
             }
         }
@@ -239,7 +261,10 @@ class RecentsFragment(
     }
 
     private fun gotRecents(allRecents: List<CallLogItem>) {
-        val recents = applyCallFilter(allRecents)
+        showRecents(applyCallFilter(allRecents))
+    }
+
+    private fun showRecents(recents: List<CallLogItem>, highlightText: String = "") {
         binding.progressIndicator.hide()
         if (recents.isEmpty()) {
             binding.apply {
@@ -247,6 +272,7 @@ class RecentsFragment(
                 recentsPlaceholder2.beGoneIf(context.hasPermission(PERMISSION_READ_CALL_LOG))
                 recentsList.beGone()
             }
+            recentsAdapter?.updateItems(recents, highlightText)
         } else {
             binding.apply {
                 showOrHidePlaceholder(false)
@@ -261,7 +287,13 @@ class RecentsFragment(
                     refreshItemsListener = this,
                     showOverflowMenu = false,
                     itemDelete = { deleted ->
-                        allRecentCalls = allRecentCalls.filter { it !in deleted }
+                        activity?.runOnUiThread {
+                            val deletedIds = deleted.map { it.id }.toSet()
+                            allRecentCalls = allRecentCalls.filterNot { it is RecentCall && it.id in deletedIds }
+                            invalidations++
+                            searchGeneration.invalidate()
+                            if (searchQuery != null) updateSearchResult()
+                        }
                     },
                     // OK opens the actions under the call (call, message, contact, history...); the green key still calls
                     itemClick = {
@@ -279,9 +311,9 @@ class RecentsFragment(
                 )
 
                 binding.recentsList.adapter = recentsAdapter
-                recentsAdapter?.updateItems(recents)
+                recentsAdapter?.updateItems(recents, highlightText)
             } else {
-                recentsAdapter?.updateItems(recents)
+                recentsAdapter?.updateItems(recents, highlightText)
             }
         }
     }
@@ -290,41 +322,39 @@ class RecentsFragment(
      * Counts the refreshes that started over (call history cleared). A refresh begun before one of them merges the
      * calls it knew into its result, it would bring the deleted calls back, so its result is dropped.
      */
-    @Volatile
     private var invalidations = 0
 
     private fun refreshCallLog(loadAll: Boolean = false, onShown: (() -> Unit)? = null, callback: (() -> Unit)? = null) {
         val started = invalidations
+        val owner = activity ?: return
         getRecentCalls(loadAll, onCallsRead = { calls ->
-            if (started != invalidations) {
-                return@getRecentCalls
-            }
-
-            // calls shown from the cache don't count, the fresh ones show up right away too
-            // the first time the calls show up right away with the names the call log has, the names from the
-            // contacts (a slow load with many contacts) fill in after
-            if (allRecentCalls.isEmpty() && searchQuery.isNullOrEmpty() && calls.isNotEmpty()) {
+            if (calls.isNotEmpty()) {
                 val early = groupCallsByDate(calls)
-                activity?.runOnUiThread {
-                    gotRecents(early)
-                    onShown?.invoke()
+                owner.runOnUiThread {
+                    // Cached calls do not count as fresh; show quick provider results only if search
+                    // is still closed when this UI callback actually runs.
+                    if (started == invalidations && activity === owner && !owner.isFinishing && !owner.isDestroyed &&
+                        allRecentCalls.isEmpty() && searchQuery == null
+                    ) {
+                        gotRecents(early)
+                        onShown?.invoke()
+                    }
                 }
             }
-        }) {
-            if (started != invalidations) {
-                return@getRecentCalls
+        }) { items ->
+            owner.runOnUiThread {
+                if (started != invalidations || activity !== owner || owner.isFinishing || owner.isDestroyed) {
+                    return@runOnUiThread
+                }
+                allRecentCalls = items
+                if (searchQuery == null) {
+                    if (!loadAll) saveCachedCalls(items)
+                    gotRecents(items)
+                } else {
+                    updateSearchResult()
+                }
+                callback?.invoke()
             }
-            allRecentCalls = it
-            if (!loadAll && searchQuery.isNullOrEmpty()) {
-                saveCachedCalls(it)
-            }
-            if (searchQuery.isNullOrEmpty()) {
-                activity?.runOnUiThread { gotRecents(it) }
-            } else {
-                updateSearchResult()
-            }
-
-            callback?.invoke()
         }
     }
 

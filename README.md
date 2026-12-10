@@ -130,7 +130,10 @@ removes it again. Without it the screen only dims after 10 seconds.
 
 - **Open flip to answer** – opening the flip answers a ringing call (on by default).
 - **Close flip to end the call** – off, always, or only when the speaker is off (the default). Closing the flip
-  while a call rings does nothing.
+  while a call rings does nothing. Answering or ending by the lid requires a real sensor or lid event;
+  a screen going dark or waking up can update the outer display but never changes a call.
+  On the privileged ROM the red End/power key uses Android's native hang-up setting.
+  On a normal APK, use the on-screen/soft-key actions or enable Android’s Power button ends call setting if offered.
 - **Show the caller on the outside screen** – while the flip is closed, the outside screen shows who is calling, and
   during a call who you are talking to. Opening the flip takes it off. It works only where the phone lets apps draw
   on its outside screen; with *display over other apps* allowed it shows even before the call screen opens.
@@ -149,7 +152,6 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
   importing the call history.
 - **Colors** – *System* (follows Android), light, dark and other themes; the app icon is green by default and any
   other color can be picked.
-- **About** – the version and the keys of every screen.
 - **Language** – on Android 13 and newer the app's own language can be picked; it comes in over 50 languages
   from Fossify's translations, the keypad texts are in English and Slovak.
 
@@ -176,6 +178,12 @@ signed before it can be installed.
 
 Builds resolve dependencies from the configured remote repositories by default. To test a development artifact
 published locally, explicitly add `-PuseMavenLocal=true`; do not use that flag for a release.
+FOSS debug/release compile and runtime classpaths and FOSS debug unit-test classpaths are locked in
+`app/gradle.lockfile`. After an intentional dependency update, run
+`./gradlew :app:dependencies --write-locks` and review changes to that file before committing it.
+The build check runs `:app:testFossDebugUnitTest` before assembling the debug APK.
+
+See [Flip 2 keypad acceptance](docs/flip2-dpad-checklist.md) before using Phone as the daily dialer.
 
 ## License
 

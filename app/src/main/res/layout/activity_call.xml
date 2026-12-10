@@ -330,6 +330,7 @@
 
             <FrameLayout
                 android:id="@+id/call_dpad_diamond"
+                android:layoutDirection="ltr"
                 android:layout_width="@dimen/port_call_pad_size"
                 android:layout_height="@dimen/port_call_pad_size"
                 android:background="@drawable/port_call_pad_diamond">

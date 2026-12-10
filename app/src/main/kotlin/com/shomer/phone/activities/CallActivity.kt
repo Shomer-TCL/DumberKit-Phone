@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.TelecomManager
+import android.telecom.VideoProfile
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -73,6 +74,7 @@ class CallActivity : SimpleActivity() {
     private var autoRecordStarted = false
     private var isRingingSilenced = false
     private var callContact: CallContact? = null
+    private val heldCallerTarget = CallUiTarget<Call>()
     private var proximityWakeLock: PowerManager.WakeLock? = null
     private var screenOnWakeLock: PowerManager.WakeLock? = null
     private var callDuration = 0
@@ -348,13 +350,14 @@ class CallActivity : SimpleActivity() {
     /** What ← does now: swap with two calls, else add a call; null when it can't be used right now. */
     private fun dpadLeftRow(): View? = binding.run {
         val row = if (callSwap.isVisible()) callSwap else callAdd
-        row.takeIf { it.isVisible() && it.isEnabled }
+        row.takeIf { it.isVisible() && it.isEnabled && (it !== callSwap || CallManager.canSwap()) }
     }
 
     /** What → does now: merge with two calls, else hold or resume (a merged conference too). */
     private fun dpadRightRow(): View? = binding.run {
         val row = if (callMerge.isVisible()) callMerge else callToggleHold
-        row.takeIf { it.isVisible() && it.isEnabled }
+        row.takeIf { it.isVisible() && it.isEnabled &&
+            (if (it === callMerge) CallManager.canMerge() else CallManager.canToggleHold()) }
     }
 
     /** Recording can start once the call is answered, and stop any time. */
@@ -448,23 +451,36 @@ class CallActivity : SimpleActivity() {
      * and picked with OK, the hang-up timer at its end.
      */
     private fun showCallOptions() {
-        val usable = rows.filter { it.isVisible() && it.isEnabled }
+        val initialCall = CallManager.getPrimaryCall() ?: return
+        val initialSecond = (CallManager.getPhoneState() as? TwoCalls)?.onHold
+        val usable = rows.filter(::isUsableCallOption)
         val items = ArrayList<RadioItem>()
         usable.forEachIndexed { index, row -> items.add(RadioItem(index, rowLabel(row).toString())) }
         items.add(RadioItem(usable.size, getString(R.string.port_sleep_timer)))
         DpadRadioGroupDialog(this, items, -1, R.string.port_call_options) {
-            if (isCallEnded) {
+            if (isCallEnded || CallManager.getPrimaryCall() !== initialCall ||
+                (CallManager.getPhoneState() as? TwoCalls)?.onHold !== initialSecond
+            ) {
                 return@DpadRadioGroupDialog
             }
             val picked = usable.getOrNull(it as Int)
             if (picked != null) {
                 // The calls may have changed while the list was open: skip a row that is gone or greyed out now.
-                if (picked.isVisible() && picked.isEnabled) {
+                if (isUsableCallOption(picked)) {
                     picked.performClick()
                 }
             } else {
                 showSleepTimerDialog()
             }
+        }
+    }
+
+    private fun isUsableCallOption(row: View): Boolean = binding.run {
+        row.isVisible() && row.isEnabled && when (row) {
+            callToggleHold -> CallManager.canToggleHold()
+            callSwap -> CallManager.canSwap()
+            callMerge -> CallManager.canMerge()
+            else -> true
         }
     }
 
@@ -725,6 +741,11 @@ class CallActivity : SimpleActivity() {
             return
         }
 
+        val waiting = CallManager.getPhoneState() as? TwoCalls ?: return
+        val ringing = waiting.active
+        val other = waiting.onHold
+        if (!isStillRinging(ringing)) return
+
         val items = arrayListOf(
             RadioItem(0, getString(R.string.port_answer_hold_current)),
             RadioItem(1, getString(R.string.port_answer_end_current)),
@@ -732,31 +753,37 @@ class CallActivity : SimpleActivity() {
             RadioItem(3, getString(R.string.port_decline_waiting))
         )
         DpadRadioGroupDialog(this, items, -1, R.string.port_call_waiting) {
-            if (!isRinging) {
-                return@DpadRadioGroupDialog
-            }
+            val current = CallManager.getPhoneState() as? TwoCalls
+            if (!isStillRinging(ringing) || current?.onHold !== other) return@DpadRadioGroupDialog
             when (it as Int) {
-                0 -> CallManager.accept()
-                1 -> CallManager.acceptAndEndOthers()
-                2 -> declineWithMessage()
-                else -> CallManager.reject()
+                0 -> ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
+                1 -> {
+                    // End exactly the call the selected option referred to, not any other live call.
+                    other.disconnect()
+                    ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
+                }
+                2 -> declineWithMessage(ringing)
+                else -> ringing.reject(false, null)
             }
         }
     }
 
     /** Menu or ↓ while it rings: pick a message (or write one), the call is declined and the message goes to the caller. */
-    private fun declineWithMessage() {
-        if (isFinishing || isDestroyed) {
-            return
-        }
+    private fun declineWithMessage(expected: Call? = CallManager.getPrimaryCall()) {
+        val ringing = expected ?: return
+        if (!isStillRinging(ringing)) return
 
         QuickReplyPickerDialog(this) { message ->
-            if (isRinging) {
-                CallManager.rejectWithMessage(message)
+            if (isStillRinging(ringing)) {
+                ringing.reject(true, message)
                 toast(R.string.port_declined_with_message)
             }
         }
     }
+
+    private fun isStillRinging(expected: Call): Boolean =
+        !isFinishing && !isDestroyed && !isCallEnded &&
+            CallManager.getPrimaryCall() === expected && expected.getStateCompat() == Call.STATE_RINGING
 
     /** Only the ringing (and vibration) stops, the call still waits to be answered. */
     @SuppressLint("MissingPermission")
@@ -770,7 +797,7 @@ class CallActivity : SimpleActivity() {
     }
 
     private fun dialpadPressed(char: Char) {
-        CallManager.keypad(char)
+        if (!CallManager.keypad(char)) return
         dtmfTyped += char
         binding.callDtmfLabel.text = dtmfTyped
         binding.callDtmfLabel.beVisible()
@@ -837,8 +864,8 @@ class CallActivity : SimpleActivity() {
     }
 
     private fun toggleHold() {
-        val isOnHold = CallManager.toggleHold()
-        updateHoldRow(isOnHold)
+        CallManager.toggleHold()
+        // Wait for Telecom's state callback before showing Hold or Resume as active.
     }
 
     private fun updateHoldRow(isOnHold: Boolean) = binding.apply {
@@ -937,8 +964,8 @@ class CallActivity : SimpleActivity() {
             }
 
             callManage.beVisibleIf(!isCallEnded && call.hasCapability(Call.Details.CAPABILITY_MANAGE_CONFERENCE))
-            setRowEnabled(callSwap, enabled = !isCallEnded && state == Call.STATE_ACTIVE)
-            setRowEnabled(callMerge, enabled = !isCallEnded && state == Call.STATE_ACTIVE)
+            setRowEnabled(callSwap, enabled = !isCallEnded && CallManager.canSwap())
+            setRowEnabled(callMerge, enabled = !isCallEnded && CallManager.canMerge())
         }
     }
 
@@ -951,12 +978,15 @@ class CallActivity : SimpleActivity() {
             val state = phoneState.call.getStateCompat()
             val isSingleCallActionsEnabled = !isCallEnded && (state == Call.STATE_ACTIVE || state == Call.STATE_DISCONNECTED
                 || state == Call.STATE_DISCONNECTING || state == Call.STATE_HOLDING)
-            setRowEnabled(binding.callToggleHold, isSingleCallActionsEnabled)
+            setRowEnabled(binding.callToggleHold, !isCallEnded && CallManager.canToggleHold())
             setRowEnabled(binding.callAdd, isSingleCallActionsEnabled)
             updateHoldRow(state == Call.STATE_HOLDING)
         } else if (phoneState is TwoCalls) {
             updateCallState(phoneState.active)
+            updateHoldRow(phoneState.active.getStateCompat() == Call.STATE_HOLDING)
             updateCallOnHoldState(phoneState.onHold)
+        } else {
+            updateCallOnHoldState(null)
         }
 
         updateCallAudioState(CallManager.getCallAudioRoute())
@@ -966,22 +996,33 @@ class CallActivity : SimpleActivity() {
         }
     }
 
-    private fun updateCallOnHoldState(call: Call?) {
-        val hasCallOnHold = call != null
-        if (hasCallOnHold) {
-            getCallContact(applicationContext, call) { contact ->
-                runOnUiThread {
-                    binding.onHoldStatusHolder.text = "${getString(R.string.call_on_hold)}: ${getContactNameOrNumber(contact)}"
+    private fun updateCallOnHoldState(secondCall: Call?) {
+        // The secondary call is not necessarily held (e.g. an active call while another rings).
+        val held = secondCall?.takeIf { it.getStateCompat() == Call.STATE_HOLDING }
+        if (heldCallerTarget.update(held)) {
+            // Never keep the last caller's text while the new lookup runs.
+            binding.onHoldStatusHolder.text = if (held == null) "" else getString(R.string.call_on_hold)
+            if (held != null) {
+                val lookup = heldCallerTarget.generation
+                getCallContact(applicationContext, held) { contact ->
+                    runOnUiThread {
+                        val currentHeld = (CallManager.getPhoneState() as? TwoCalls)?.onHold
+                            ?.takeIf { it.getStateCompat() == Call.STATE_HOLDING }
+                        if (!isDestroyed && !isFinishing && heldCallerTarget.matches(lookup, held, currentHeld)) {
+                            binding.onHoldStatusHolder.text = "${getString(R.string.call_on_hold)}: ${getContactNameOrNumber(contact)}"
+                        }
+                    }
                 }
             }
         }
         binding.apply {
-            onHoldStatusHolder.beVisibleIf(hasCallOnHold)
-            // one call: hold and add; two calls: swap and merge
-            callToggleHold.beVisibleIf(!hasCallOnHold)
-            callAdd.beVisibleIf(!hasCallOnHold)
-            callSwap.beVisibleIf(hasCallOnHold)
-            callMerge.beVisibleIf(hasCallOnHold)
+            onHoldStatusHolder.beVisibleIf(held != null)
+            // One call: hold and add. Two calls: swap and merge.
+            val hasSecondCall = secondCall != null
+            callToggleHold.beVisibleIf(!hasSecondCall)
+            callAdd.beVisibleIf(!hasSecondCall)
+            callSwap.beVisibleIf(hasSecondCall)
+            callMerge.beVisibleIf(hasSecondCall)
         }
     }
 
@@ -1016,8 +1057,7 @@ class CallActivity : SimpleActivity() {
         val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
         callAcceptLabel.setText(if (anyKey) R.string.port_answer_any_key else R.string.port_answer_talk_key)
         callDeclineLabel.setText(R.string.port_decline_end_key)
-        // "any key": no Decline shown on the right (neither here nor on the right softkey label); the keys stay as they are
-        callDecline.visibility = if (anyKey) View.INVISIBLE else View.VISIBLE
+        callDecline.beVisible()
         callDeclineMessageHint.setText(if (anyKey) R.string.port_decline_message_hint_menu else R.string.port_decline_message_hint)
         incomingCallHolder.beVisible()
         callIncomingLabel.beVisible()
@@ -1033,7 +1073,7 @@ class CallActivity : SimpleActivity() {
         when {
             isCallEnded -> SoftKeys.setLabels(bar, 0, 0)
             isRinging -> if (config.answerWith == ANSWER_WITH_ANY_KEY) {
-                SoftKeys.setLabels(bar, R.string.port_softkey_message, 0)
+                SoftKeys.setLabels(bar, R.string.port_softkey_message, R.string.port_softkey_decline)
             } else {
                 SoftKeys.setLabels(bar, R.string.port_softkey_answer, R.string.port_softkey_decline)
             }
@@ -1167,6 +1207,8 @@ class CallActivity : SimpleActivity() {
 
         override fun onPrimaryCallChanged(call: Call) {
             callDurationHandler.removeCallbacks(updateCallDurationTask)
+            dtmfTyped = ""
+            binding.callDtmfLabel.beGone()
             updateCallContactInfo(call)
             updateState()
         }
