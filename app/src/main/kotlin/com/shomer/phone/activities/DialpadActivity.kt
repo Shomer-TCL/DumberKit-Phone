@@ -9,7 +9,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.os.Handler
 import android.graphics.Color
-import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Telephony.Sms.Intents.SECRET_CODE_ACTION
@@ -21,6 +20,8 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.beVisibleIf
@@ -31,14 +32,13 @@ import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.launchSendSMSIntent
-import org.fossify.commons.extensions.normalizeString
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ContactsHelper
-import org.fossify.commons.helpers.KeypadHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
+import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.REQUEST_CODE_SET_DEFAULT_DIALER
 import org.fossify.commons.helpers.isOreoPlus
@@ -62,6 +62,7 @@ import com.shomer.phone.helpers.DialpadOpeningHandoff
 import com.shomer.phone.helpers.DialpadNumberMatch
 import com.shomer.phone.helpers.OutgoingDialPolicy
 import com.shomer.phone.extensions.parseTelPrefill
+import com.shomer.phone.helpers.DialpadNameKeys
 import com.shomer.phone.helpers.DialpadOpeningHold
 import com.shomer.phone.helpers.DialpadPress
 import com.shomer.phone.helpers.SoftKeys
@@ -74,7 +75,6 @@ import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.models.SpeedDial
-import java.util.Locale
 
 /**
  * Dialing with the phone's keypad: the digits type the number (no on-screen dialpad, no keyboard), the contacts
@@ -101,9 +101,14 @@ class DialpadActivity : SimpleActivity() {
         val activityFocus: android.view.View?
     )
     private var confirmTarget: ConfirmTarget? = null
-    private var allContacts = ArrayList<Contact>()
+    private data class IndexedContact(val contact: Contact, val nameKeys: List<String>)
+    private var allContacts: List<IndexedContact> = emptyList()
+    private var contactLoad: Job? = null
+    private var suggestionJob: Job? = null
+    private var suggestionGeneration = 0L
+    private var shownSuggestions = ""
+    private var contactLoadGeneration = 0L
     private var speedDialValues = ArrayList<SpeedDial>()
-    private var privateCursor: Cursor? = null
     private var toneGeneratorHelper: ToneGeneratorHelper? = null
     private var backLongPressed = false
     private var callStarted = false
@@ -111,24 +116,9 @@ class DialpadActivity : SimpleActivity() {
     private var cursorShown = true
     private var shownDialSoftkey = 0
 
-    private var hasRussianLocale = false
-    private val russianCharsMap by lazy {
-        hashMapOf(
-            'а' to 2, 'б' to 2, 'в' to 2, 'г' to 2,
-            'д' to 3, 'е' to 3, 'ё' to 3, 'ж' to 3, 'з' to 3,
-            'и' to 4, 'й' to 4, 'к' to 4, 'л' to 4,
-            'м' to 5, 'н' to 5, 'о' to 5, 'п' to 5,
-            'р' to 6, 'с' to 6, 'т' to 6, 'у' to 6,
-            'ф' to 7, 'х' to 7, 'ц' to 7, 'ч' to 7,
-            'ш' to 8, 'щ' to 8, 'ъ' to 8, 'ы' to 8,
-            'ь' to 9, 'э' to 9, 'ю' to 9, 'я' to 9
-        )
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
-        hasRussianLocale = Locale.getDefault().language == "ru"
         setupEdgeToEdge(padTopSystem = listOf(binding.dialpadHolder), moveBottomSystem = listOf(binding.dialpadSoftkeys.root))
 
         if (checkAppSideloading()) {
@@ -136,7 +126,6 @@ class DialpadActivity : SimpleActivity() {
         }
 
         speedDialValues = config.getSpeedDialValues()
-        privateCursor = getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
         toneGeneratorHelper = ToneGeneratorHelper(this, DIALPAD_TONE_LENGTH_MS)
 
         // the typed number holds the focus, ↓ moves into the matching contacts
@@ -155,9 +144,6 @@ class DialpadActivity : SimpleActivity() {
             if (previous !== current) cancelConfirmationKey()
         }
 
-        ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
-            gotContacts(contacts)
-        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -178,6 +164,8 @@ class DialpadActivity : SimpleActivity() {
         showStatusBar(getProperBackgroundColor())
         // speed dials changed in the settings while the dialer stayed open count right away
         speedDialValues = config.getSpeedDialValues()
+        loadContacts()
+        updateSuggestions(number)
     }
 
     override fun onStop() {
@@ -311,7 +299,7 @@ class DialpadActivity : SimpleActivity() {
 
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (binding.dialpadNumber.isFocused) {
-                    binding.dialpadList.focusItem(0)
+                    if (shownSuggestions == number) binding.dialpadList.focusItem(0)
                     return true
                 }
             }
@@ -450,6 +438,7 @@ class DialpadActivity : SimpleActivity() {
 
     /** The suggested contact the focus is on, or null when the focus is on the number. */
     private fun focusedContact(): Contact? {
+        if (shownSuggestions != number) return null
         val list = binding.dialpadList
         val row = currentFocus?.let { list.findContainingItemView(it) } ?: return null
         val position = list.getChildAdapterPosition(row)
@@ -496,6 +485,7 @@ class DialpadActivity : SimpleActivity() {
                         add(0, R.id.dpad_call_with_sim, 0, R.string.select_sim)
                     }
                     if (contact == null) {
+                        add(0, VIEW_NUMBER_ID, 1, R.string.port_dialpad_review_number)
                         add(0, R.id.add_number_to_contact, 1, R.string.add_number_to_contact)
                     }
                     add(0, R.id.dpad_send_sms, 2, org.fossify.commons.R.string.send_sms)
@@ -516,6 +506,10 @@ class DialpadActivity : SimpleActivity() {
                         }
                     }
 
+                    VIEW_NUMBER_ID -> getAlertDialogBuilder()
+                        .setTitle(R.string.port_dialpad_review_number)
+                        .setMessage(typedNumber)
+                        .setPositiveButton(android.R.string.ok, null).show()
                     R.id.add_number_to_contact -> startAddContactIntent(typedNumber)
                     R.id.dpad_send_sms -> chooseNumber { destination -> launchSendSMSIntent(destination) }
                     R.id.dpad_add_pause -> type(',')
@@ -530,16 +524,34 @@ class DialpadActivity : SimpleActivity() {
 
     // ---- matching contacts ----
 
-    private fun gotContacts(newContacts: ArrayList<Contact>) {
-        allContacts = newContacts
-
-        val privateContacts = MyContactsContentProvider.getContacts(this, privateCursor)
-        if (privateContacts.isNotEmpty()) {
-            allContacts.addAll(privateContacts)
-            allContacts.sort()
+    private fun loadContacts() {
+        val request = ++contactLoadGeneration
+        ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
+            if (isFinishing || isDestroyed) return@getContacts
+            runOnUiThread {
+                if (request != contactLoadGeneration || isFinishing || isDestroyed) return@runOnUiThread
+                contactLoad?.cancel()
+                contactLoad = lifecycleScope.launch {
+                    val contactsIndex = withContext(Dispatchers.Default) {
+                        val privateContacts = if (SMT_PRIVATE !in config.ignoredContactSources) {
+                            runCatching {
+                                val cursor = getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
+                                MyContactsContentProvider.getContacts(this@DialpadActivity, cursor)
+                            }.getOrDefault(arrayListOf())
+                        } else emptyList()
+                        (contacts + privateContacts).sorted().map { contact ->
+                            ensureActive()
+                            IndexedContact(contact, listOf(contact.getNameToDisplay(), contact.name, contact.nickname)
+                                .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct())
+                        }
+                    }
+                    if (request == contactLoadGeneration) {
+                        allContacts = contactsIndex
+                        updateSuggestions(number)
+                    }
+                }
+            }
         }
-
-        runOnUiThread { numberChanged() }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -550,6 +562,10 @@ class DialpadActivity : SimpleActivity() {
     override fun onPause() {
         cancelKeysAndTone()
         redial.invalidate()
+        suggestionJob?.cancel()
+        suggestionGeneration++
+        contactLoad?.cancel()
+        contactLoadGeneration++
         super.onPause()
         cursorHandler.removeCallbacksAndMessages(null)
     }
@@ -608,30 +624,50 @@ class DialpadActivity : SimpleActivity() {
         }
 
         val text = number
+        updateSuggestions(text)
+    }
+
+    private fun updateSuggestions(text: String) {
+        val generation = ++suggestionGeneration
+        suggestionJob?.cancel()
+        val rows = allContacts
         val digits = text.filter { it.isDigit() }
-        val filtered = if (digits.isEmpty()) {
-            arrayListOf()
-        } else {
-            allContacts.filter { contact ->
-                var convertedName = KeypadHelper.convertKeypadLettersToDigits(hebrewLettersToDigits(contact.name.normalizeString())).filterNot { it.isWhitespace() }
-                if (hasRussianLocale) {
-                    convertedName = convertedName.lowercase(Locale.getDefault()).map { russianCharsMap.getOrElse(it) { it } }.joinToString("")
-                }
-
-                contact.doesContainPhoneNumber(text) || convertedName.contains(text, true)
-            }.sortedWith(compareBy { !it.doesContainPhoneNumber(text) }).toMutableList() as ArrayList<Contact>
+        if (digits.isEmpty()) {
+            applySuggestions(text, emptyList(), null)
+            return
         }
+        suggestionJob = lifecycleScope.launch {
+            val (matches, exact) = withContext(Dispatchers.Default) {
+                val found = ArrayList<Pair<Contact, Boolean>>()
+                for (entry in rows) {
+                    ensureActive()
+                    val numberMatches = entry.contact.doesContainPhoneNumber(text)
+                    if (numberMatches || entry.nameKeys.any { text in it }) found.add(entry.contact to numberMatches)
+                }
+                val exactDigits = text.filter { it.isDigit() || it == '+' }
+                val same = if (exactDigits.length < 3) null else rows.firstOrNull { entry ->
+                    entry.contact.phoneNumbers.any {
+                        it.normalizedNumber.endsWith(exactDigits) && it.normalizedNumber.length - digits.length <= 4
+                    }
+                }?.contact
+                found.sortedBy { !it.second }.map { it.first } to same
+            }
+            if (generation == suggestionGeneration && number == text && !isFinishing &&
+                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                applySuggestions(text, matches, exact)
+            }
+        }
+    }
 
-        // the typed number belongs to a contact: its name under the number
-        val exact = allContacts.firstOrNull { contact -> text.length >= 3 && contact.phoneNumbers.any { it.normalizedNumber.endsWith(text.filter { c -> c.isDigit() || c == '+' }) && it.normalizedNumber.length - digits.length <= 4 } }
+    private fun applySuggestions(text: String, filtered: List<Contact>, exact: Contact?) {
+        shownSuggestions = text
         binding.dialpadName.text = exact?.getNameToDisplay().orEmpty()
         binding.dialpadName.beVisibleIf(exact != null)
-
         val adapter = binding.dialpadList.adapter as? ContactsAdapter
         if (adapter == null) {
             ContactsAdapter(
                 activity = this,
-                contacts = filtered,
+                contacts = ArrayList(filtered),
                 recyclerView = binding.dialpadList,
                 highlightText = text,
                 allowLongClick = false,
@@ -661,9 +697,9 @@ class DialpadActivity : SimpleActivity() {
     private fun callFocusedOrTyped() {
         val list = binding.dialpadList
         val row = currentFocus?.let { list.findContainingItemView(it) }
-        if (row != null) {
+        if (row != null && shownSuggestions == number) {
             row.performClick()
-        } else {
+        } else if (row == null) {
             initCall()
         }
     }
@@ -831,24 +867,9 @@ class DialpadActivity : SimpleActivity() {
         return false
     }
 
-    /** Hebrew names on the keypad: the letters as printed on Israeli phone keys (2 דהו, 3 אבג ... 9 סעפ). */
-    private fun hebrewLettersToDigits(name: String): String {
-        if (name.none { it in '\u05D0'..'\u05EA' }) {
-            return name
-        }
-        return name.map { hebrewKeys[it] ?: it }.joinToString("")
-    }
-
     private companion object {
+        const val VIEW_NUMBER_ID = 1
         const val STATE_NUMBER = "typed_dial_number"
         const val MAX_VISIBLE_DIAL_STATE = 512
-    }
-
-    private val hebrewKeys: Map<Char, Char> by lazy {
-        val keys = mapOf(
-            '2' to "דהו", '3' to "אבג", '4' to "מםנן", '5' to "יכךל",
-            '6' to "זחט", '7' to "רשת", '8' to "צץק", '9' to "סעפף"
-        )
-        keys.flatMap { (digit, letters) -> letters.map { it to digit } }.toMap()
     }
 }
