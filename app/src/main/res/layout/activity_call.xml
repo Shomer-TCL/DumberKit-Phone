@@ -10,172 +10,186 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/on_hold_status_holder"
+    <!-- A long name or extra call metadata consumes only this viewport. Keep the key bar
+         and operation controls on screen, and offer complete text via Options > Call details. -->
+    <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="1"
-        android:padding="@dimen/small_margin"
-        android:textSize="@dimen/dpad_call_small_text_size"
-        android:visibility="gone"
-        tools:text="On hold: John"
-        tools:visibility="visible" />
-
-    <TextView
-        android:id="@+id/call_incoming_label"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:paddingTop="@dimen/medium_margin"
-        android:text="@string/dpad_incoming_call"
-        android:textSize="@dimen/dpad_call_small_text_size"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/caller_name_label"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="2"
-        android:paddingStart="@dimen/activity_margin"
-        android:paddingTop="@dimen/medium_margin"
-        android:paddingEnd="@dimen/activity_margin"
-        android:textSize="@dimen/incall_name_size"
-        tools:text="Caller name" />
-
-    <TextView
-        android:id="@+id/caller_number"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="1"
-        android:paddingStart="@dimen/activity_margin"
-        android:paddingEnd="@dimen/activity_margin"
-        android:textSize="@dimen/dpad_call_number_text_size"
-        tools:text="0912 345 678" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:paddingTop="@dimen/small_margin">
-
-        <FrameLayout
-            android:layout_width="wrap_content"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true"
+        android:focusable="false">
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="@dimen/small_margin">
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/on_hold_status_holder"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:padding="@dimen/small_margin"
+                android:textSize="@dimen/dpad_call_small_text_size"
+                android:visibility="gone"
+                tools:text="On hold: John"
+                tools:visibility="visible" />
 
-            <ImageView
-                android:id="@+id/call_sim_image"
-                android:layout_width="@dimen/dpad_call_sim_size"
-                android:layout_height="@dimen/dpad_call_sim_size"
-                android:src="@drawable/ic_sim_vector"
+            <TextView
+                android:id="@+id/call_incoming_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:paddingTop="@dimen/medium_margin"
+                android:text="@string/dpad_incoming_call"
+                android:textSize="@dimen/dpad_call_small_text_size"
                 android:visibility="gone" />
 
             <TextView
-                android:id="@+id/call_sim_id"
-                android:layout_width="@dimen/dpad_call_sim_size"
-                android:layout_height="@dimen/dpad_call_sim_size"
+                android:id="@+id/caller_name_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
                 android:gravity="center"
-                android:textSize="@dimen/smaller_text_size"
+                android:maxLines="2"
+                android:paddingStart="@dimen/activity_margin"
+                android:paddingTop="@dimen/medium_margin"
+                android:paddingEnd="@dimen/activity_margin"
+                android:textSize="@dimen/incall_name_size"
+                tools:text="Caller name" />
+
+            <TextView
+                android:id="@+id/caller_number"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="@dimen/activity_margin"
+                android:paddingEnd="@dimen/activity_margin"
+                android:textSize="@dimen/dpad_call_number_text_size"
+                tools:text="0912 345 678" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingTop="@dimen/small_margin">
+
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/small_margin">
+
+                    <ImageView
+                        android:id="@+id/call_sim_image"
+                        android:layout_width="@dimen/dpad_call_sim_size"
+                        android:layout_height="@dimen/dpad_call_sim_size"
+                        android:src="@drawable/ic_sim_vector"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/call_sim_id"
+                        android:layout_width="@dimen/dpad_call_sim_size"
+                        android:layout_height="@dimen/dpad_call_sim_size"
+                        android:gravity="center"
+                        android:textSize="@dimen/smaller_text_size"
+                        android:visibility="gone"
+                        tools:text="1" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/call_status_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="@dimen/dpad_call_status_text_size"
+                    tools:text="00:42" />
+
+                <TextView
+                    android:id="@+id/hold_status_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/medium_margin"
+                    android:text="@string/call_on_hold"
+                    android:textSize="@dimen/dpad_call_status_text_size"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- the tones typed during the call (menus of automated lines) -->
+            <TextView
+                android:id="@+id/call_dtmf_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="start"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="@dimen/activity_margin"
+                android:paddingEnd="@dimen/activity_margin"
+                android:textSize="@dimen/dpad_call_status_text_size"
                 android:visibility="gone"
-                tools:text="1" />
-        </FrameLayout>
+                tools:text="1 2 #"
+                tools:visibility="visible" />
 
-        <TextView
-            android:id="@+id/call_status_label"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textSize="@dimen/dpad_call_status_text_size"
-            tools:text="00:42" />
+            <TextView
+                android:id="@+id/call_remote_hold_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="@dimen/activity_margin"
+                android:paddingEnd="@dimen/activity_margin"
+                android:text="@string/port_remotely_held"
+                android:textSize="@dimen/dpad_call_small_text_size"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/hold_status_label"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/medium_margin"
-            android:text="@string/call_on_hold"
-            android:textSize="@dimen/dpad_call_status_text_size"
-            android:textStyle="bold"
-            android:visibility="gone" />
-    </LinearLayout>
+            <!-- the sleep timer: Menu sets it, here the time the call hangs up at -->
+            <TextView
+                android:id="@+id/call_sleep_timer_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:alpha="0.7"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="@dimen/activity_margin"
+                android:paddingEnd="@dimen/activity_margin"
+                android:textSize="@dimen/dpad_call_small_text_size"
+                android:visibility="gone" />
 
-    <!-- the tones typed during the call (menus of automated lines) -->
-    <TextView
-        android:id="@+id/call_dtmf_label"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="start"
-        android:gravity="center"
-        android:maxLines="1"
-        android:paddingStart="@dimen/activity_margin"
-        android:paddingEnd="@dimen/activity_margin"
-        android:textSize="@dimen/dpad_call_status_text_size"
-        android:visibility="gone"
-        tools:text="1 2 #"
-        tools:visibility="visible" />
+            <!-- while the call is recorded: "● REC 01:23", how long the recording runs -->
+            <TextView
+                android:id="@+id/call_record_timer_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:maxLines="1"
+                android:paddingStart="@dimen/activity_margin"
+                android:paddingEnd="@dimen/activity_margin"
+                android:textColor="#FFE53935"
+                android:textSize="@dimen/dpad_call_small_text_size"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/call_remote_hold_label"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:maxLines="1"
-        android:paddingStart="@dimen/activity_margin"
-        android:paddingEnd="@dimen/activity_margin"
-        android:text="@string/port_remotely_held"
-        android:textSize="@dimen/dpad_call_small_text_size"
-        android:textStyle="bold"
-        android:visibility="gone" />
+            <!-- the caller's photo (or a letter / person icon) in the free space between the name and the buttons -->
+            <FrameLayout
+                android:id="@+id/caller_avatar_holder"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
-    <!-- the sleep timer: Menu sets it, here the time the call hangs up at -->
-    <TextView
-        android:id="@+id/call_sleep_timer_label"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:alpha="0.7"
-        android:gravity="center"
-        android:maxLines="1"
-        android:paddingStart="@dimen/activity_margin"
-        android:paddingEnd="@dimen/activity_margin"
-        android:textSize="@dimen/dpad_call_small_text_size"
-        android:visibility="gone" />
+                <ImageView
+                    android:id="@+id/caller_avatar"
+                    android:layout_width="@dimen/incall_avatar_size"
+                    android:layout_height="@dimen/incall_avatar_size"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:focusable="false"
+                    android:scaleType="centerCrop" />
+            </FrameLayout>
 
-    <!-- while the call is recorded: "● REC 01:23", how long the recording runs -->
-    <TextView
-        android:id="@+id/call_record_timer_label"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:maxLines="1"
-        android:paddingStart="@dimen/activity_margin"
-        android:paddingEnd="@dimen/activity_margin"
-        android:textColor="#FFE53935"
-        android:textSize="@dimen/dpad_call_small_text_size"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
-    <!-- the caller's photo (or a letter / person icon) in the free space between the name and the buttons -->
-    <FrameLayout
-        android:id="@+id/caller_avatar_holder"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
-
-        <ImageView
-            android:id="@+id/caller_avatar"
-            android:layout_width="@dimen/incall_avatar_size"
-            android:layout_height="@dimen/incall_avatar_size"
-            android:layout_gravity="center"
-            android:contentDescription="@null"
-            android:focusable="false"
-            android:scaleType="centerCrop" />
-    </FrameLayout>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 
     <!--
       ongoing (and outgoing) call: the on-screen D-pad diamond, one round icon per arrow key at its own corner (filled
@@ -423,6 +437,8 @@
                     android:id="@+id/call_accept_label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:ellipsize="end"
                     android:paddingTop="@dimen/small_margin"
                     android:text="@string/dpad_answer"
                     android:textSize="@dimen/dpad_call_action_text_size" />
@@ -448,6 +464,8 @@
                     android:id="@+id/call_decline_label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:ellipsize="end"
                     android:paddingTop="@dimen/small_margin"
                     android:text="@string/dpad_decline"
                     android:textSize="@dimen/dpad_call_action_text_size" />
@@ -458,6 +476,8 @@
             android:id="@+id/call_silenced_label"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:alpha="0.7"
             android:gravity="center"
             android:paddingTop="@dimen/big_margin"
@@ -469,6 +489,8 @@
             android:id="@+id/call_decline_message_hint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:maxLines="2"
+            android:ellipsize="end"
             android:alpha="0.7"
             android:gravity="center"
             android:paddingTop="@dimen/small_margin"
