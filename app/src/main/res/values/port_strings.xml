@@ -112,7 +112,8 @@
     <string name="port_flip_status_learning">%s, not set up yet: open the phone app once with the flip open</string>
     <string name="port_flip_status_ready">%s, set up</string>
     <string name="port_outer_screen_caller">Show the caller on the outside screen</string>
-    <string name="port_outer_screen_none">This phone doesn\'t let apps use its outside screen</string>
+    <string name="port_outer_screen_unverified">Outside caller display unavailable</string>
+    <string name="port_outer_screen_none">No verified outside screen. Caller details stay on the main screen.</string>
     <string name="port_outer_incoming">Incoming call</string>
     <string name="port_outer_ongoing">On a call</string>
 

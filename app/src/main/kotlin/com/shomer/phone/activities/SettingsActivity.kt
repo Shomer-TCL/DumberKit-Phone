@@ -360,13 +360,17 @@ class SettingsActivity : SimpleActivity() {
             toast(FlipWatcher.describe(this@SettingsActivity))
         }
 
-        settingsOuterScreenCaller.isChecked = config.outerScreenCaller
+        val coverVerified = OuterCallScreen.hasOuterDisplay(this@SettingsActivity)
+        settingsOuterScreenCaller.isChecked = coverVerified && config.outerScreenCaller
+        settingsOuterScreenCaller.setText(if (coverVerified) R.string.port_outer_screen_caller else R.string.port_outer_screen_unverified)
         settingsOuterScreenCallerHolder.setOnClickListener {
+            if (!OuterCallScreen.hasOuterDisplay(this@SettingsActivity)) {
+                toast(R.string.port_outer_screen_none)
+                return@setOnClickListener
+            }
             settingsOuterScreenCaller.toggle()
             config.outerScreenCaller = settingsOuterScreenCaller.isChecked
-            if (config.outerScreenCaller && !OuterCallScreen.hasOuterDisplay(this@SettingsActivity)) {
-                toast(R.string.port_outer_screen_none)
-            } else if (config.outerScreenCaller && !android.provider.Settings.canDrawOverlays(this@SettingsActivity)) {
+            if (config.outerScreenCaller && !android.provider.Settings.canDrawOverlays(this@SettingsActivity)) {
                 // drawing on the outside screen before the call screen opens needs "display over other apps"
                 try {
                     startActivity(

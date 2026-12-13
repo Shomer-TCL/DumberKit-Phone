@@ -22,7 +22,7 @@ is installed.
 | Dialing, call history, keypad, in-call controls | Set Shomer Phone as Android's default phone app and allow the permissions it requests. | Same. |
 | Start or auto-start call recording | Not offered. Previously saved recordings can still be managed where Android grants access. | Offered only when the system grants call-audio capture and the microphone is available. Audio sources and quality vary by firmware. |
 | Change the system's power-button hang-up behavior | Not changed by the app. Use Android's own **Power button ends call** setting if available. | The app can configure it when granted secure-settings access. |
-| Flip sensors and outer display | Depends on device hardware and overlay access; not guaranteed on generic phones. | Still depends on hardware and firmware. |
+| Flip sensors and outer display | Lid sensors depend on firmware. Phone does not draw caller details on an unverified outside display. | Same caller-display privacy rule; platform signing alone does not identify the cover panel. |
 | Calls page in Shomer Settings | Not part of the standalone experience. | Available to the approved companion app through the signature/privileged interface. |
 
 ## Keys
@@ -183,7 +183,8 @@ FOSS debug/release compile and runtime classpaths and FOSS debug unit-test class
 `./gradlew :app:dependencies --write-locks` and review changes to that file before committing it.
 The build check runs `:app:testFossDebugUnitTest` before assembling the debug APK.
 
-See [Flip 2 keypad acceptance](docs/flip2-dpad-checklist.md) before using Phone as the daily dialer.
+See [Flip 2 keypad acceptance](docs/flip2-dpad-checklist.md) before using Phone as the daily dialer, and
+[the cover-display evidence and AARE boundary](docs/flip2-cover-display.md) before enabling outside caller details.
 
 ## License
 
