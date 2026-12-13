@@ -89,15 +89,18 @@ fun getCallContact(context: Context, call: Call?, callback: (CallContact) -> Uni
     val cancellation = CancellationSignal()
     val timeout = Runnable {
         cancellation.cancel()
-        if (Lookup.calls[call] === entry && entry.completed == null) publish(entry, fallback)
+        if (Lookup.calls[call] === entry && entry.completed == null)
+            publish(entry, placeholder(ctx, callerKey(call)))
     }
     try {
         Lookup.executor.execute {
             val contact = lookup(ctx, key, fallback, cancellation)
             Lookup.main.post {
                 Lookup.main.removeCallbacks(timeout)
-                if (Lookup.calls[call] === entry && callerKey(call) == key && entry.completed == null)
-                    publish(entry, contact)
+                if (Lookup.calls[call] === entry && entry.completed == null) {
+                    val currentKey = callerKey(call)
+                    publish(entry, if (currentKey == key) contact else placeholder(ctx, currentKey))
+                }
             }
         }
         Lookup.main.postDelayed(timeout, 2_500L)
@@ -110,7 +113,7 @@ private fun publish(entry: Lookup.Entry, contact: CallContact) {
     entry.completed = contact.copy()
     val callbacks = entry.callbacks.toList()
     entry.callbacks.clear()
-    callbacks.forEach { it(contact.copy()) }
+    callbacks.forEach { callback -> runCatching { callback(contact.copy()) } }
 }
 
 private fun lookup(context: Context, key: CallerKey, fallback: CallContact, signal: CancellationSignal): CallContact {

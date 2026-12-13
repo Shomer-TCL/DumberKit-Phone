@@ -90,6 +90,7 @@ class CallActivity : SimpleActivity() {
     private var simDialog: AlertDialog? = null
     private var extraDialog: AlertDialog? = null
     private var simPrompted: Call? = null
+    private var simOffered: Set<PhoneAccountHandle> = emptySet()
     private var dtmfMaskUntil = 0L
     private val dtmfMask = Runnable { if (!isDestroyed) binding.callDtmfLabel.beGone() }
     private var controlPending: Pair<Call, Int>? = null
@@ -223,6 +224,7 @@ class CallActivity : SimpleActivity() {
         dismissCallDialogs()
         simPrompted = null
         callDurationHandler.removeCallbacks(dtmfMask)
+        callDurationHandler.removeCallbacks(updateCallDurationTask)
         binding.callDtmfLabel.beGone()
         shadeHandler.removeCallbacksAndMessages(null)
         // back to normal for any other screen
@@ -857,8 +859,7 @@ class CallActivity : SimpleActivity() {
         if (!isStillRinging(ringing)) return
         val choices = arrayListOf<RadioItem>()
         if (waitingPair(ringing, other)) {
-            if (other.getStateCompat() == Call.STATE_HOLDING || other.hasCapability(Call.Details.CAPABILITY_HOLD))
-                choices.add(RadioItem(0, getString(R.string.port_answer_hold_current)))
+            if (CallManager.canAnswerWithoutEnding(ringing)) choices.add(RadioItem(0, getString(R.string.port_answer_hold_current)))
             choices.add(RadioItem(1, getString(R.string.port_answer_end_current)))
         }
         if (canReplyByText(ringing)) choices.add(RadioItem(2, getString(R.string.port_decline_with_message)))
@@ -867,7 +868,7 @@ class CallActivity : SimpleActivity() {
             if (!isStillRinging(ringing)) return@showOwnedRadio
             when (it as Int) {
                 0 -> if (waitingPair(ringing, other) &&
-                    (other.getStateCompat() == Call.STATE_HOLDING || other.hasCapability(Call.Details.CAPABILITY_HOLD)))
+                    CallManager.canAnswerWithoutEnding(ringing))
                     requestTelecomAction { ringing.answer(VideoProfile.STATE_AUDIO_ONLY) }
                 1 -> if (waitingPair(ringing, other)) confirmEndOther(ringing, other)
                 2 -> declineWithMessage(ringing)
@@ -895,7 +896,8 @@ class CallActivity : SimpleActivity() {
             callDurationHandler.removeCallbacks(waitEndTimeout)
             return
         }
-        if (removed === other || other.getStateCompat() == Call.STATE_DISCONNECTED || currentPair == null) {
+        if ((removed === other || other.getStateCompat() == Call.STATE_DISCONNECTED || currentPair == null) &&
+            CallManager.canAnswerWithoutEnding(ringing)) {
             pendingWaitingEnd = null
             callDurationHandler.removeCallbacks(waitEndTimeout)
             requestTelecomAction { ringing.answer(VideoProfile.STATE_AUDIO_ONLY) }
@@ -1368,7 +1370,11 @@ class CallActivity : SimpleActivity() {
 
     private fun acceptCall() {
         val call = sessionCall ?: return
-        if (isStillRinging(call)) requestTelecomAction { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
+        if (!isStillRinging(call)) return
+        if (CallManager.canAnswerWithoutEnding(call))
+            requestTelecomAction { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
+        else if (CallManager.getPhoneState() is TwoCalls) showWaitingCallChoices()
+        else toast(R.string.port_call_action_not_available)
     }
 
     private fun initOutgoingCallUI() {
@@ -1490,11 +1496,15 @@ class CallActivity : SimpleActivity() {
         }.getOrDefault(emptyList())
 
     private fun showPhoneAccountPicker(call: Call) {
-        if (!isScreenResumed || !isCurrentCall(call) || simPrompted === call) return
+        if (!isScreenResumed || !isCurrentCall(call)) return
         if (callDialog?.isShowing() == true || extraDialog?.isShowing == true) return
         val candidates = telecomSimCandidates(call)
+        if (simPrompted === call && simOffered == candidates.toSet()) return
+        simDialog?.dismiss()
+        simDialog = null
         if (candidates.isEmpty()) return // A later details snapshot may supply Telecom's exact eligible list.
         simPrompted = call
+        simOffered = candidates.toSet()
         simDialog = showTelecomSimPicker(candidates, onChosen = { handle ->
             if (isCurrentCall(call) && call.getStateCompat() == Call.STATE_SELECT_PHONE_ACCOUNT &&
                 handle in telecomSimCandidates(call)) requestTelecomAction { call.phoneAccountSelected(handle, false) }
