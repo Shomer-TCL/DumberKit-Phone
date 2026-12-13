@@ -32,7 +32,7 @@ import com.shomer.phone.helpers.CALL_FILTER_CONTACTS
 import com.shomer.phone.helpers.CALL_FILTER_INCOMING
 import com.shomer.phone.helpers.CALL_FILTER_MISSED
 import com.shomer.phone.helpers.CALL_FILTER_OUTGOING
-import com.shomer.phone.helpers.RecentsCache
+import com.shomer.phone.helpers.CallHistoryPolicy
 import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.helpers.RecentsSearchGeneration
 import com.shomer.phone.helpers.applyDpadFocusHighlight
@@ -64,7 +64,6 @@ class RecentsFragment(
     }
 
     override fun setupFragment() {
-        showCachedCalls()
         val placeholderResId = if (context.hasPermission(PERMISSION_READ_CALL_LOG)) {
             R.string.no_previous_calls
         } else {
@@ -160,6 +159,7 @@ class RecentsFragment(
 
     override fun onDetachedFromWindow() {
         searchGeneration.invalidate()
+        refreshGeneration++
         super.onDetachedFromWindow()
     }
 
@@ -197,7 +197,11 @@ class RecentsFragment(
             return items
         }
 
-        return groupCallsByDate(items.filterIsInstance<RecentCall>().filter { matchesCallFilter(it, callFilter) })
+        val filtered = CallHistoryPolicy.filteredLeaves(items.filterIsInstance<RecentCall>()) {
+            matchesCallFilter(it, callFilter)
+        }
+        return groupCallsByDate(if (context.config.groupSubsequentCalls) recentsHelper.groupSubsequentCalls(filtered)
+            else filtered)
     }
 
     override fun onSearchQueryChanged(text: String) {
@@ -215,10 +219,9 @@ class RecentsFragment(
         val calls = allRecentCalls
         ensureBackgroundThread {
             val fixedText = query.trim().replace("\\s+".toRegex(), " ")
-            val matches = calls.filterIsInstance<RecentCall>()
-                .filter {
-                    matchesCallFilter(it, filter) && (it.name.contains(fixedText, true) || it.doesContainPhoneNumber(fixedText))
-                }
+            val matches = CallHistoryPolicy.filteredLeaves(calls.filterIsInstance<RecentCall>()) {
+                matchesCallFilter(it, filter) && (it.name.contains(fixedText, true) || it.doesContainPhoneNumber(fixedText))
+            }
                 .sortedWith(
                     compareByDescending<RecentCall> { it.dayCode }
                         .thenByDescending { it.name.startsWith(fixedText, true) }
@@ -250,7 +253,11 @@ class RecentsFragment(
 
     private fun showOrHidePlaceholder(show: Boolean) {
         if (context.hasPermission(PERMISSION_READ_CALL_LOG)) {
-            binding.recentsPlaceholder.text = context.getString(if (callFilter == CALL_FILTER_ALL) R.string.no_previous_calls else R.string.port_no_calls_of_kind)
+            binding.recentsPlaceholder.text = context.getString(when {
+                providerUnavailable -> R.string.could_not_access_the_call_history
+                callFilter == CALL_FILTER_ALL -> R.string.no_previous_calls
+                else -> R.string.port_no_calls_of_kind
+            })
         }
 
         if (show && !binding.progressIndicator.isVisible()) {
@@ -301,11 +308,10 @@ class RecentsFragment(
                     },
                     profileIconClick = {
                         val recentCall = it as RecentCall
-                        val contact = findContactByCall(recentCall)
-                        if (contact != null) {
-                            activity?.startContactDetailsIntent(contact)
-                        } else {
-                            activity?.startAddContactIntent(recentCall.phoneNumber)
+                        if (!recentCall.isUnknownNumber) {
+                            val contact = findContactByCall(recentCall)
+                            if (contact != null) activity?.startContactDetailsIntent(contact)
+                            else activity?.startAddContactIntent(recentCall.phoneNumber)
                         }
                     }
                 )
@@ -323,154 +329,38 @@ class RecentsFragment(
      * calls it knew into its result, it would bring the deleted calls back, so its result is dropped.
      */
     private var invalidations = 0
+    private var refreshGeneration = 0
+    private var providerUnavailable = false
 
     private fun refreshCallLog(loadAll: Boolean = false, onShown: (() -> Unit)? = null, callback: (() -> Unit)? = null) {
         val started = invalidations
+        val generation = ++refreshGeneration
         val owner = activity ?: return
-        getRecentCalls(loadAll, onCallsRead = { calls ->
-            if (calls.isNotEmpty()) {
-                val early = groupCallsByDate(calls)
-                owner.runOnUiThread {
-                    // Cached calls do not count as fresh; show quick provider results only if search
-                    // is still closed when this UI callback actually runs.
-                    if (started == invalidations && activity === owner && !owner.isFinishing && !owner.isDestroyed &&
-                        allRecentCalls.isEmpty() && searchQuery == null
-                    ) {
-                        gotRecents(early)
-                        onShown?.invoke()
-                    }
-                }
-            }
-        }) { items ->
+        var unavailable = false
+        val limit = if (loadAll) RecentsHelper.MAX_HISTORY_READ else RecentsHelper.QUERY_LIMIT
+        val delivered: (List<RecentCall>) -> Unit = { calls ->
+            val prepared = groupCallsByDate(calls)
             owner.runOnUiThread {
-                if (started != invalidations || activity !== owner || owner.isFinishing || owner.isDestroyed) {
-                    return@runOnUiThread
+                if (generation == refreshGeneration && started == invalidations &&
+                    activity === owner && isAttachedToWindow && !owner.isFinishing && !owner.isDestroyed) {
+                    providerUnavailable = unavailable
+                    allRecentCalls = prepared
+                    if (searchQuery == null) gotRecents(prepared) else updateSearchResult()
+                    onShown?.invoke()
+                    callback?.invoke()
                 }
-                allRecentCalls = items
-                if (searchQuery == null) {
-                    if (!loadAll) saveCachedCalls(items)
-                    gotRecents(items)
-                } else {
-                    updateSearchResult()
-                }
-                callback?.invoke()
             }
+        }
+        if (context.config.groupSubsequentCalls) {
+            recentsHelper.getGroupedRecentCalls(queryLimit = limit, onUnavailable = { unavailable = true }, callback = delivered)
+        } else {
+            recentsHelper.getRecentCalls(queryLimit = limit, onUnavailable = { unavailable = true }, callback = delivered)
         }
     }
 
-    /** Rows bound before the contacts were loaded showed no contact (e.g. the country of every number). */
+    /** Rows bound before contacts had finished can be redrawn from the next snapshot. */
     fun contactsLoaded() {
         recentsAdapter?.apply { notifyItemRangeChanged(0, itemCount) }
-    }
-
-    /** The calls shown at the last start, right away (see RecentsCache); the fresh list replaces them shortly after. */
-    private fun showCachedCalls() {
-        if (!context.hasPermission(PERMISSION_READ_CALL_LOG) || allRecentCalls.isNotEmpty()) {
-            return
-        }
-
-        val calls = RecentsCache.take(context)
-        if (calls.isNotEmpty()) {
-            gotRecents(groupCallsByDate(calls))
-        }
-    }
-
-    private fun saveCachedCalls(items: List<CallLogItem>) {
-        RecentsCache.save(context, items.filterIsInstance<RecentCall>())
-    }
-
-    private fun getRecentCalls(loadAll: Boolean, onCallsRead: (List<RecentCall>) -> Unit = {}, callback: (List<CallLogItem>) -> Unit) {
-        val queryCount = if (loadAll) Int.MAX_VALUE else RecentsHelper.QUERY_LIMIT
-        val existingRecentCalls = allRecentCalls.filterIsInstance<RecentCall>()
-
-        with(recentsHelper) {
-            if (context.config.groupSubsequentCalls) {
-                getGroupedRecentCalls(existingRecentCalls, queryCount) {
-                    onCallsRead(it)
-                    prepareCallLog(it, callback)
-                }
-            } else {
-                getRecentCalls(existingRecentCalls, queryCount) {
-                    onCallsRead(it)
-                    prepareCallLog(it, callback)
-                }
-            }
-        }
-    }
-
-    private fun prepareCallLog(calls: List<RecentCall>, callback: (List<CallLogItem>) -> Unit) {
-        if (calls.isEmpty()) {
-            callback(emptyList())
-            return
-        }
-
-        // the main screen keeps all contacts loaded already, no need to load them again for every refresh
-        val cached = (activity as? MainActivity)?.cachedContacts?.takeIf { it.isNotEmpty() }?.let { ArrayList(it) }
-        val withContacts: (ArrayList<Contact>) -> Unit = { contacts ->
-            ensureBackgroundThread {
-                val privateContacts = getPrivateContacts()
-                val updatedCalls = updateNamesIfEmpty(
-                    calls = maybeFilterPrivateCalls(calls, privateContacts),
-                    contacts = contacts,
-                    privateContacts = privateContacts
-                )
-
-                callback(
-                    groupCallsByDate(updatedCalls)
-                )
-            }
-        }
-
-        if (cached != null) {
-            withContacts(cached)
-        } else {
-            ContactsHelper(context).getContacts(showOnlyContactsWithNumbers = true) { withContacts(it) }
-        }
-    }
-
-    private fun getPrivateContacts(): ArrayList<Contact> {
-        val privateCursor = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-        return MyContactsContentProvider.getContacts(context, privateCursor)
-    }
-
-    private fun maybeFilterPrivateCalls(calls: List<RecentCall>, privateContacts: List<Contact>): List<RecentCall> {
-        val ignoredSources = context.baseConfig.ignoredContactSources
-        return if (SMT_PRIVATE in ignoredSources) {
-            val privateNumbers = privateContacts.flatMap { it.phoneNumbers }.map { it.value }
-            calls.filterNot { it.phoneNumber in privateNumbers }
-        } else {
-            calls
-        }
-    }
-
-    private fun updateNamesIfEmpty(calls: List<RecentCall>, contacts: List<Contact>, privateContacts: List<Contact>): List<RecentCall> {
-        if (calls.isEmpty()) return mutableListOf()
-
-        val contactsWithNumbers = contacts.filter { it.phoneNumbers.isNotEmpty() }
-        return calls.map { call ->
-            if (call.phoneNumber == call.name) {
-                val privateContact = privateContacts.firstOrNull { it.doesContainPhoneNumber(call.phoneNumber) }
-                val contact = contactsWithNumbers.firstOrNull { it.phoneNumbers.first().normalizedNumber == call.phoneNumber }
-
-                when {
-                    privateContact != null -> withUpdatedName(call = call, name = privateContact.getNameToDisplay())
-                    contact != null -> withUpdatedName(call = call, name = contact.getNameToDisplay())
-                    else -> call
-                }
-            } else {
-                call
-            }
-        }
-    }
-
-    private fun withUpdatedName(call: RecentCall, name: String): RecentCall {
-        return call.copy(
-            name = name,
-            groupedCalls = call.groupedCalls
-                ?.map { it.copy(name = name) }
-                ?.toMutableList()
-                ?.ifEmpty { null }
-        )
     }
 
     private fun groupCallsByDate(recentCalls: List<RecentCall>): MutableList<CallLogItem> {
@@ -490,6 +380,10 @@ class RecentsFragment(
     }
 
     private fun findContactByCall(recentCall: RecentCall): Contact? {
-        return (activity as MainActivity).cachedContacts.find { it.name == recentCall.name && it.doesHavePhoneNumber(recentCall.phoneNumber) }
+        if (recentCall.isUnknownNumber) return null
+        val key = recentsHelper.exactNumber(recentCall.phoneNumber) ?: return null
+        return (activity as? MainActivity)?.cachedContacts?.filter { contact ->
+            contact.phoneNumbers.any { recentsHelper.exactNumber(it.value) == key }
+        }?.singleOrNull()
     }
 }

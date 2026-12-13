@@ -1,11 +1,12 @@
 package com.shomer.phone.dialogs
 
-import android.telephony.PhoneNumberUtils
-import android.view.View
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.extensions.beGoneIf
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getFormattedDuration
+import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
+import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.extensions.viewBinding
 import com.shomer.phone.R
@@ -13,7 +14,6 @@ import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.adapters.RecentCallsAdapter
 import com.shomer.phone.databinding.DialogNumberHistoryBinding
 import com.shomer.phone.extensions.config
-import com.shomer.phone.helpers.CallArchive
 import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.models.RecentCall
 
@@ -36,7 +36,14 @@ class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val 
             }
 
         loadCallsForNumber(activity, number) { calls ->
-            activity.runOnUiThread { showCalls(calls) }
+            activity.runOnUiThread {
+                if (dialog?.isShowing != true || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (!activity.hasPermission(PERMISSION_READ_CALL_LOG)) {
+                    binding.numberHistorySummary.setText(R.string.phone_history_permission_missing)
+                    return@runOnUiThread
+                }
+                showCalls(calls)
+            }
         }
     }
 
@@ -71,12 +78,17 @@ class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val 
     }
 
     companion object {
-        // the call log holds a few thousand rows at most, so look them all through; older calls come from the archive
-        private const val ALL_CALLS_LIMIT = 10000
-
-        fun loadCallsForNumber(activity: SimpleActivity, number: String, callback: (List<RecentCall>) -> Unit) {
-            RecentsHelper(activity).getRecentCalls(queryLimit = ALL_CALLS_LIMIT) { calls ->
-                callback(CallArchive.get(activity).mergeWith(calls.filter { PhoneNumberUtils.compare(it.phoneNumber, number) }, number))
+        fun loadCallsForNumber(activity: SimpleActivity, number: String, limit: Int = 1_000,
+            callback: (List<RecentCall>) -> Unit) {
+            if (!activity.hasPermission(PERMISSION_READ_CALL_LOG)) { callback(emptyList()); return }
+            val helper = RecentsHelper(activity)
+            var unavailable = false
+            helper.getRecentCalls(queryLimit = RecentsHelper.MAX_HISTORY_READ, onUnavailable = { unavailable = true }) { calls ->
+                ensureBackgroundThread {
+                    callback(if (unavailable) emptyList() else runCatching {
+                        helper.mergedHistory(calls, number, limit = limit)
+                    }.getOrDefault(emptyList()))
+                }
             }
         }
     }

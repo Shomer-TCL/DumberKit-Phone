@@ -12,5 +12,8 @@ sealed interface HistoryIdentity {
         val type: Int,
     ) : HistoryIdentity
 
-    data class Archived(val rowId: Long) : HistoryIdentity
+    data class Archived(
+        val rowId: Long, val originalSystemId: Long, val accountComponent: String?,
+        val accountId: String?, val presentation: Int
+    ) : HistoryIdentity
 }

@@ -31,5 +31,9 @@ internal object CallHistoryPolicy {
     fun filteredLeaves(calls: List<RecentCall>, predicate: (RecentCall) -> Boolean): List<RecentCall> =
         calls.flatMap { it.groupedCalls ?: listOf(it) }.map { it.copy(groupedCalls = null) }.filter(predicate)
 
+    fun exactSelector(values: List<Pair<String, String?>>): Pair<String, Array<String>> =
+        values.joinToString(" AND ") { (column, value) -> if (value == null) "$column IS NULL" else "$column = ?" } to
+            values.mapNotNull { it.second }.toTypedArray()
+
     fun liveIdentity(identity: HistoryIdentity?): HistoryIdentity.Live? = identity as? HistoryIdentity.Live
 }

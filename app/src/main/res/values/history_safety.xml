@@ -1,0 +1,9 @@
+<resources>
+    <string name="phone_history_delete_denied">Call History access is required. Nothing was changed.</string>
+    <string name="phone_history_delete_partial">Removed %1$d calls. Could not verify removal of %2$d.</string>
+    <string name="phone_history_permission_missing">Allow Call History access to view saved calls.</string>
+    <string name="phone_history_old_calls_redacted">Some older entries show no caller because their caller privacy could not be verified.</string>
+    <string name="phone_history_view_failed">Could not read Call History.</string>
+    <string name="phone_history_page">Calls %1$d–%2$d</string>
+    <string name="phone_history_load_more">Show more calls</string>
+</resources>

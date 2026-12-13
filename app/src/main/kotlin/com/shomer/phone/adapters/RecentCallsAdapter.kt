@@ -336,53 +336,42 @@ class RecentCallsAdapter(
     }
 
     private fun askConfirmRemove() {
+        val selected = getSelectedItems()
+        if (selected.isEmpty()) return
         ConfirmationDialog(activity, activity.getString(R.string.remove_confirmation)) {
-            activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
-                removeRecents()
-            }
+            requestDelete(selected)
         }
     }
 
-    private fun removeRecents() {
-        if (selectedKeys.isEmpty()) {
-            return
-        }
-
-        val callsToRemove = getSelectedItems()
-        val idsToRemove = ArrayList<Int>()
-        callsToRemove.forEach {
-            idsToRemove.add(it.id)
-            it.groupedCalls?.mapTo(idsToRemove) { call -> call.id }
-        }
-
-        RecentsHelper(activity).removeRecentCalls(idsToRemove) {
-            itemDelete(callsToRemove)
-            val recentCalls = currentList.toMutableList().also { it.removeAll(callsToRemove) }
-            activity.runOnUiThread {
-                refreshItemsListener?.refreshItems()
-                submitList(recentCalls)
-                finishActMode()
+    private fun requestDelete(calls: List<RecentCall>) {
+        activity.handlePermission(PERMISSION_WRITE_CALL_LOG) { granted ->
+            if (!granted) {
+                activity.toast(R.string.phone_history_delete_denied)
+                return@handlePermission
             }
-        }
-    }
-
-    /** Delete one row (with the calls grouped on it) from the history, after asking. */
-    private fun askConfirmRemoveCall(call: RecentCall) {
-        ConfirmationDialog(activity, activity.getString(R.string.remove_confirmation)) {
-            activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
-                val ids = ArrayList<Int>()
-                ids.add(call.id)
-                call.groupedCalls?.mapTo(ids) { it.id }
-                RecentsHelper(activity).removeRecentCalls(ids) {
-                    itemDelete(listOf(call))
-                    activity.runOnUiThread {
+            RecentsHelper(activity).removeRecentCalls(calls) { outcome ->
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (outcome.permissionDenied) {
+                        activity.toast(R.string.phone_history_delete_denied)
+                    } else if (outcome.failed > 0) {
+                        activity.toast(activity.getString(R.string.phone_history_delete_partial,
+                            outcome.deleted, outcome.failed))
+                    } else if (outcome.deleted > 0) {
+                        itemDelete(calls)
                         expandedCallId = NO_EXPANDED
-                        submitList(currentList.toMutableList().also { it.remove(call) })
-                        refreshItemsListener?.refreshItems()
+                        submitList(currentList.filterNot { it in calls })
                     }
+                    if (outcome.deleted > 0 || outcome.failed > 0) refreshItemsListener?.refreshItems(invalidate = true)
+                    finishActMode()
                 }
             }
         }
+    }
+
+    /** Delete one row and all of its displayed grouped calls, after asking. */
+    private fun askConfirmRemoveCall(call: RecentCall) {
+        ConfirmationDialog(activity, activity.getString(R.string.remove_confirmation)) { requestDelete(listOf(call)) }
     }
 
     /**
@@ -411,20 +400,25 @@ class RecentCallsAdapter(
     }
 
     private fun askConfirmRemoveNumber(call: RecentCall) {
+        if (call.isUnknownNumber) return
         val shown = if (activity.config.formatPhoneNumbers) call.phoneNumber.formatPhoneNumber() else call.phoneNumber
         ConfirmationDialog(activity, activity.getString(R.string.port_delete_number_calls_confirm, shown)) {
-            activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
-                NumberHistoryDialog.loadCallsForNumber(activity as SimpleActivity, call.phoneNumber) { calls ->
-                    RecentsHelper(activity).removeRecentCalls(calls.map { it.id }) {
-                        activity.runOnUiThread { refreshItemsListener?.refreshItems() }
-                    }
+            NumberHistoryDialog.loadCallsForNumber(activity as SimpleActivity, call.phoneNumber,
+                limit = RecentsHelper.MAX_HISTORY_READ) { matching ->
+                activity.runOnUiThread {
+                    if (!activity.isFinishing && !activity.isDestroyed) requestDelete(matching)
                 }
             }
         }
     }
 
     private fun findContactByCall(recentCall: RecentCall): Contact? {
-        return (activity as MainActivity).cachedContacts.find { it.name == recentCall.name && it.doesHavePhoneNumber(recentCall.phoneNumber) }
+        if (recentCall.isUnknownNumber) return null
+        val helper = RecentsHelper(activity)
+        val key = helper.exactNumber(recentCall.phoneNumber) ?: return null
+        return (activity as? MainActivity)?.cachedContacts?.filter { contact ->
+            contact.phoneNumbers.any { helper.exactNumber(it.value) == key }
+        }?.singleOrNull()
     }
 
     private fun launchContactDetailsIntent(contact: Contact?) {
@@ -674,7 +668,9 @@ class RecentCallsAdapter(
                 SimpleContactsHelper(root.context).loadContactImage(call.photoUri, itemRecentsImage, call.name)
 
                 itemRecentsImage.apply {
-                    if (profileIconClick != null) {
+                    setOnClickListener(null)
+                    setOnLongClickListener(null)
+                    if (profileIconClick != null && !call.isUnknownNumber) {
                         setBackgroundResource(R.drawable.selector_clickable_circle)
 
                         setOnClickListener {
