@@ -8,7 +8,7 @@ internal object OutgoingDialPolicy {
     data class Number(val dial: String, val network: String, val postDial: String)
 
     fun parse(value: String?): Number? {
-        if (value == null || value.length !in 1..MAX_RAW) return null
+        if (value == null || value.length !in 1..MAX_RAW || value.trim() in setOf("-1", "-2", "-3")) return null
         val clean = StringBuilder()
         for (ch in value) {
             val digit = Character.digit(ch, 10)

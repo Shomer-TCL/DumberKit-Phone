@@ -14,7 +14,7 @@ class OutgoingDialPolicyTest {
     }
 
     @Test fun malformedOrUnboundedInputCannotBecomeAnOutgoingDestination() {
-        listOf(null, "", "  ", ";;", "+", "1+2", "1;+2", "12\n34", "12#invalid", "1".repeat(129))
+        listOf(null, "", "  ", ";;", "+", "1+2", "1;+2", "-1", "-3", "12\n34", "12#invalid", "1".repeat(129))
             .forEach { assertNull(OutgoingDialPolicy.parse(it)) }
     }
 

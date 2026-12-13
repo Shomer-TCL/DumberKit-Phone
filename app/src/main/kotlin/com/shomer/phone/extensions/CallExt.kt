@@ -27,7 +27,8 @@ import androidx.appcompat.app.AlertDialog
 
 internal fun parseTelPrefill(uri: Uri?): OutgoingDialPolicy.Number? {
     if (uri == null || !uri.scheme.equals(PhoneAccount.SCHEME_TEL, ignoreCase = true) ||
-        !uri.isOpaque || uri.encodedFragment != null) return null
+        !uri.isOpaque || uri.encodedFragment != null ||
+        (uri.encodedSchemeSpecificPart?.length ?: 0) !in 1..1536) return null
     return OutgoingDialPolicy.parse(uri.schemeSpecificPart)
 }
 
