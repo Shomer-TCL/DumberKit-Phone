@@ -748,10 +748,8 @@ class CallActivity : SimpleActivity() {
             // the softkeys, as their labels say: left answers ("any key": it opens the decline-with-a-message
             // choices, as Menu does, since every other key answers then), right declines
             KeyEvent.KEYCODE_SOFT_LEFT -> {
-                if (anyKey) {
-                    if (matchedOptionRelease(event)) {
-                        showDeclineChoices()
-                    }
+                if (anyKey || needsWaitingDecision()) {
+                    if (matchedOptionRelease(event)) showDeclineChoices()
                 } else if (down) {
                     acceptCall()
                 }
@@ -1373,7 +1371,7 @@ class CallActivity : SimpleActivity() {
         if (!isStillRinging(call)) return
         if (CallManager.canAnswerWithoutEnding(call))
             requestTelecomAction { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
-        else if (CallManager.getPhoneState() is TwoCalls) showWaitingCallChoices()
+        else if (CallManager.hasWaitingCall()) toast(R.string.port_waiting_choose_options)
         else toast(R.string.port_call_action_not_available)
     }
 
@@ -1384,9 +1382,17 @@ class CallActivity : SimpleActivity() {
         scheduleScreenOff()
     }
 
+    private fun needsWaitingDecision(): Boolean = sessionCall?.let {
+        isStillRinging(it) && CallManager.hasWaitingCall() && !CallManager.canAnswerWithoutEnding(it)
+    } == true
+
     private fun callRinging() = binding.apply {
         val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
-        callAcceptLabel.setText(if (anyKey) R.string.port_answer_any_key else R.string.port_answer_talk_key)
+        callAcceptLabel.setText(when {
+            needsWaitingDecision() -> R.string.port_softkey_options
+            anyKey -> R.string.port_answer_any_key
+            else -> R.string.port_answer_talk_key
+        })
         callDeclineLabel.setText(R.string.port_decline_end_key)
         callDecline.beVisible()
         callDeclineMessageHint.setText(when {
@@ -1412,7 +1418,9 @@ class CallActivity : SimpleActivity() {
         val bar = binding.callSoftkeys.root
         when {
             isCallEnded -> SoftKeys.setLabels(bar, 0, 0)
-            isRinging -> if (config.answerWith == ANSWER_WITH_ANY_KEY) {
+            isRinging -> if (needsWaitingDecision())
+                SoftKeys.setLabels(bar, R.string.port_softkey_options, R.string.port_softkey_decline)
+            else if (config.answerWith == ANSWER_WITH_ANY_KEY) {
                 val left = if (CallManager.hasWaitingCall()) R.string.port_softkey_options
                     else if (sessionCall?.let(::canReplyByText) == true) R.string.port_softkey_message else 0
                 SoftKeys.setLabels(bar, left, R.string.port_softkey_decline)

@@ -6,6 +6,7 @@
     <string name="port_in_call_number_keys">Use the number keys to send tones during a call.</string>
     <string name="port_waiting_end_not_confirmed">The first call did not end. The waiting call was not answered.</string>
     <string name="port_waiting_end_explanation">This will end the current call. The phone will answer the waiting call only if it is still ringing.</string>
+    <string name="port_waiting_choose_options">Use Options to choose how to answer this waiting call.</string>
     <string name="port_waiting_ending_current">Waiting for the current call to end.</string>
     <string name="port_reply_text_unavailable">Text replies are not available for this caller.</string>
     <string name="port_decline_with_message_requested">Asked the phone to decline and send the reply.</string>
