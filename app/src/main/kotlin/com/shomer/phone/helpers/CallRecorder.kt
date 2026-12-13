@@ -12,6 +12,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.CallLog.Calls
+import android.util.Base64
+import com.shomer.phone.models.HistoryIdentity
+import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
+import java.security.SecureRandom
 import android.telecom.Call
 import com.shomer.phone.extensions.getStateCompat
 import java.util.UUID
@@ -30,8 +36,8 @@ import java.util.Locale
 
 /**
  * A saved call recording. On Android 10 and up it lives only in Music/phone-recordings (no copy in the app): [uri] is
- * its MediaStore entry. On Android 8 and 9 it is a file in the app's own folder. The call history finds it by its
- * name, "20261130_142501_+15551234567.m4a": the number and the start time of the call.
+ * its MediaStore entry. On Android 8 and 9 it is a file in the app's own folder. A new recording can be linked to an
+ * exact live history row; older recordings remain available in the recording library.
  */
 class Recording(val uri: Uri, val name: String, val file: File? = null) {
     override fun equals(other: Any?) = other is Recording && other.uri == uri
@@ -60,7 +66,8 @@ object CallRecorder {
     private var file: File? = null
     private var entry: Uri? = null
     private var entryFd: ParcelFileDescriptor? = null
-    private var number = ""
+    private var nameNumber: String? = null
+    private var callLink: String? = null
     private val startGate = RecordingStartGate<Call> { UUID.randomUUID().toString() }
     private var recordingCall: Call? = null
     private val movingLegacy = AtomicBoolean()
@@ -150,25 +157,60 @@ object CallRecorder {
     fun numberOf(recording: Recording): String =
         recording.name.substringBeforeLast('.').split('_').getOrNull(2)?.takeIf { it != "unknown" } ?: ""
 
-    /**
-     * The recordings made during these calls: same number (the last 7 digits) and started between 5 seconds
-     * before the call and a minute after it ended.
-     */
+    /** Only the complete, unique Android call identity can link a file to a History row. */
     fun forCalls(context: Context, calls: List<RecentCall>): List<Recording> {
-        val all = recordings(context)
-        if (all.isEmpty()) {
-            return emptyList()
-        }
-        return all.filter { recording ->
-            val tail = numberOf(recording).filter { it.isDigit() }.takeLast(7)
-            val start = startOf(recording)
-            tail.isNotEmpty() && calls.any { call ->
-                call.phoneNumber.filter { it.isDigit() }.takeLast(7) == tail &&
-                    start >= call.startTS - 5_000L &&
-                    start <= call.startTS + call.duration * 1000L + 60_000L
-            }
-        }
+        if (!context.hasPermission(PERMISSION_READ_CALL_LOG)) return emptyList()
+        val key = recordingKey(context, create = false) ?: return emptyList()
+        val all = recordings(context).mapNotNull { file -> RecordingLink.tagFromName(file.name)?.let { it to file } }
+        if (all.isEmpty()) return emptyList()
+        val fileTags = all.mapTo(hashSetOf()) { it.first }
+        val candidates = calls.asSequence().take(256).mapNotNull { call ->
+            val origin = call.historyIdentity as? HistoryIdentity.Live ?: return@mapNotNull null
+            val number = allowedHistoryNumber(origin) ?: return@mapNotNull null
+            val tag = RecordingLink.tag(key, origin.timestamp, origin.accountComponent, origin.accountId, number)
+                ?.takeIf { it in fileTags } ?: return@mapNotNull null
+            tag to origin
+        }.groupBy({ it.first }, { it.second })
+        val proved = candidates.asSequence().take(24).mapNotNull { (tag, rows) ->
+            rows.distinctBy { it.rowId }.singleOrNull()?.takeIf { stillUnique(context, it) }?.let { tag }
+        }.toHashSet()
+        return all.filter { it.first in proved }.map { it.second }
     }
+
+    private fun allowedHistoryNumber(row: HistoryIdentity.Live) =
+        missedDestination(CallHistoryPolicy.visibleNumber(row.providerNumber, row.presentation))
+
+    private fun stillUnique(context: Context, row: HistoryIdentity.Live): Boolean {
+        val number = allowedHistoryNumber(row) ?: return false
+        val uri = Calls.CONTENT_URI.buildUpon().appendQueryParameter(Calls.LIMIT_PARAM_KEY, "33").build()
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(Calls._ID, Calls.NUMBER, Calls.NUMBER_PRESENTATION),
+                "${Calls.DATE} = ? AND ${Calls.PHONE_ACCOUNT_COMPONENT_NAME} = ? AND ${Calls.PHONE_ACCOUNT_ID} = ?",
+                arrayOf(row.timestamp.toString(), row.accountComponent ?: return false, row.accountId ?: return false), null)
+                ?.use { c ->
+                    var visited = 0
+                    var matched: Long? = null
+                    while (c.moveToNext()) {
+                        if (++visited > 32) return@use false
+                        val allowed = CallHistoryPolicy.visibleNumber(c.getString(1), c.getInt(2))
+                        if (missedDestination(allowed) == number) {
+                            if (matched != null) return@use false
+                            matched = c.getLong(0)
+                        }
+                    }
+                    matched == row.rowId
+                } == true
+        }.getOrDefault(false)
+    }
+
+    private fun recordingKey(context: Context, create: Boolean): ByteArray? = runCatching {
+        val prefs = context.getSharedPreferences("recording_identity", Context.MODE_PRIVATE)
+        val stored = prefs.getString("link_key_v1", null)
+        if (stored != null) return@runCatching Base64.decode(stored, Base64.NO_WRAP).takeIf { it.size == 32 }
+        if (!create) return@runCatching null
+        val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        if (prefs.edit().putString("link_key_v1", Base64.encodeToString(key, Base64.NO_WRAP)).commit()) key else null
+    }.getOrNull()
 
     /** Deletes the recording itself (the file in Music/phone-recordings). Already gone counts as deleted. */
     fun delete(context: Context, recording: Recording): Boolean {
@@ -267,9 +309,9 @@ object CallRecorder {
     // in the manifest, or being the default dialer, is not enough.
     fun canRecordCalls(context: Context) = CallPrivileges.canCaptureCallAudio(context)
 
-    internal fun start(context: Context, call: Call, callNumber: String): Boolean {
+    internal fun start(context: Context, call: Call): Boolean {
         if (isRecording || !canRecordCalls(context) || !canStartFor(call)) return false
-        val token = startGate.issue(call, callNumber) ?: return false
+        val token = startGate.issue(call) ?: return false
         return try {
             context.startForegroundService(Intent(context, RecorderService::class.java)
                 .putExtra(RecorderService.EXTRA_REQUEST, token))
@@ -304,13 +346,28 @@ object CallRecorder {
 
     /** Runs inside [RecorderService]. */
     internal fun startNow(context: Context, token: String?): Boolean {
-        val (call, requestedNumber) = startGate.take(token, ::canStartFor) ?: return false
+        val call = startGate.take(token, ::canStartFor) ?: return false
         if (isRecording || !canRecordCalls(context)) return false
-        number = requestedNumber
+        val details = call.details
+        val caller = callerKey(call)
+        val number = missedDestination(caller.address.takeIf { !caller.conference && caller.scheme == "tel" })
+            ?.takeIf { it.count(Char::isDigit) >= 3 }
+        nameNumber = number
+        callLink = details?.accountHandle?.let { account ->
+            recordingKey(context, create = true)?.let {
+                RecordingLink.tag(it, details.creationTimeMillis, account.componentName.flattenToString(), account.id, number)
+            }
+        }
         recordingCall = call
         val remembered = context.config.recordingSource
         val order = if (remembered in SOURCES) listOf(remembered) + (SOURCES - remembered) else SOURCES
-        return tryFrom(context, order).also { if (!it) recordingCall = null }
+        return tryFrom(context, order).also {
+            if (!it) {
+                recordingCall = null
+                nameNumber = null
+                callLink = null
+            }
+        }
     }
 
     private fun tryFrom(context: Context, order: List<Int>): Boolean {
@@ -347,15 +404,17 @@ object CallRecorder {
         if (rest.isEmpty()) {
             return
         }
-        // nothing heard: this source is blocked on this phone, try the next one in the same file name
+        // Nothing heard: try the next audio source without retaining this failed attempt.
         release(context, deleteFile = true)
         if (!tryFrom(context, rest)) stop(context)
     }
 
     private fun begin(context: Context, source: Int): Boolean {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val safeNumber = number.filter { it.isDigit() || it == '+' }.ifEmpty { "unknown" }
-        val name = "${stamp}_$safeNumber.m4a"
+        val safeNumber = nameNumber ?: "unknown"
+        val unique = UUID.randomUUID().toString().replace("-", "")
+        val link = callLink?.let { "r1${it}_" }.orEmpty()
+        val name = "${stamp}_${safeNumber}_$link$unique.m4a"
         var target: File? = null
         var uri: Uri? = null
         var fd: ParcelFileDescriptor? = null
@@ -372,8 +431,10 @@ object CallRecorder {
                 fd = context.contentResolver.openFileDescriptor(uri, "rw") ?: throw IllegalStateException("not writable")
                 rec.setOutputFile(fd.fileDescriptor)
             } else {
-                target = File(folder(context), name)
-                rec.setOutputFile(target.absolutePath)
+                val candidate = File(folder(context), name)
+                check(candidate.createNewFile())
+                target = candidate
+                rec.setOutputFile(candidate.absolutePath)
             }
             rec.prepare()
             rec.start()
@@ -406,50 +467,47 @@ object CallRecorder {
     internal fun stopNow(context: Context) {
         handler.removeCallbacksAndMessages(null)
         recordingCall = null
+        nameNumber = null
+        callLink = null
         val wasRecording = isRecording
-        release(context, deleteFile = false)
+        val result = release(context, deleteFile = false)
         isRecording = false
         startedAt = 0L
         if (wasRecording) {
             onChange?.invoke(false)
-            context.toast(R.string.port_recording_saved)
+            context.toast(if (result == RecordingSaveOutcome.SAVED) R.string.port_recording_saved
+                else R.string.phone_recording_save_unverified)
         }
     }
 
-    /** Ends the recorder; the recording is kept (and shown in Music) unless [deleteFile] or it failed. */
-    private fun release(context: Context, deleteFile: Boolean) {
+    /** Publish only completed data. Keep a successfully stopped but unverified pending item for recovery. */
+    private fun release(context: Context, deleteFile: Boolean): RecordingSaveOutcome {
         val rec = recorder
+        val uri = entry
+        val target = file
+        val descriptor = entryFd
         recorder = null
-        var ok = false
-        try {
-            rec?.stop()
-            ok = true
-        } catch (ignored: Exception) {
-        }
-        try {
-            rec?.release()
-        } catch (ignored: Exception) {
-        }
-        try {
-            entryFd?.close()
-        } catch (ignored: Exception) {
-        }
-        entryFd = null
-        val keep = ok && !deleteFile
-        entry?.let { uri ->
-            try {
-                if (keep) {
-                    context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                } else {
-                    context.contentResolver.delete(uri, null, null)
-                }
-            } catch (ignored: Exception) {
-            }
-        }
         entry = null
-        if (!keep) {
-            file?.delete()
-        }
+        entryFd = null
         file = null
+        val stopped = rec != null && runCatching { rec.stop() }.isSuccess
+        val recorderClosed = rec != null && runCatching { rec.release() }.isSuccess
+        val descriptorClosed = runCatching { descriptor?.close() }.isSuccess
+        if (deleteFile || !stopped) {
+            if (uri != null) runCatching { context.contentResolver.delete(uri, null, null) }
+            if (target != null) runCatching { target.delete() }
+        }
+        return RecordingSaveOutcome.finish(deleteFile, stopped, recorderClosed && descriptorClosed, hasBytes = {
+            if (uri != null) runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize > 0 } == true
+            }.getOrDefault(false)
+            else target?.let { it.isFile && it.length() > 0 } == true
+        }, publish = {
+            if (uri == null) target != null
+            else runCatching {
+                context.contentResolver.update(uri,
+                    ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1
+            }.getOrDefault(false)
+        })
     }
 }

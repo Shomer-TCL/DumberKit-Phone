@@ -23,18 +23,18 @@ internal object RecordingSafety {
 
 /** Main-thread-only one-use request bound by identity, never by caller number or current primary call. */
 internal class RecordingStartGate<T : Any>(private val newToken: () -> String) {
-    private data class Request<T>(val token: String, val call: T, val number: String)
+    private data class Request<T>(val token: String, val call: T)
     private var pending: Request<T>? = null
 
-    fun issue(call: T, number: String): String? {
+    fun issue(call: T): String? {
         if (pending != null) return null
-        return newToken().also { pending = Request(it, call, number) }
+        return newToken().also { pending = Request(it, call) }
     }
 
-    fun take(token: String?, allowed: (T) -> Boolean): Pair<T, String>? {
+    fun take(token: String?, allowed: (T) -> Boolean): T? {
         val request = pending?.takeIf { it.token == token } ?: return null
         pending = null
-        return if (allowed(request.call)) request.call to request.number else null
+        return request.call.takeIf(allowed)
     }
 
     fun cancel(token: String) { if (pending?.token == token) pending = null }

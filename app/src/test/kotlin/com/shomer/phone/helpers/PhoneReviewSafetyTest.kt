@@ -49,15 +49,15 @@ class PhoneReviewSafetyTest {
         val gate = RecordingStartGate<Any> { (++next).toString() }
         val ended = Any()
         val live = Any()
-        val old = gate.issue(ended, "same")
-        assertNull(gate.issue(live, "same"))
+        val old = gate.issue(ended)
+        assertNull(gate.issue(live))
         gate.invalidateIf { it === ended }
-        val fresh = gate.issue(live, "same")
+        val fresh = gate.issue(live)
         assertNull(gate.take(old) { true })
         assertTrue(gate.hasPending())
-        assertSame(live, gate.take(fresh) { it === live }?.first)
+        assertSame(live, gate.take(fresh) { it === live })
         assertNull(gate.take(fresh) { true })
-        assertNull(gate.take(gate.issue(live, "same")) { false })
+        assertNull(gate.take(gate.issue(live)) { false })
         assertFalse(gate.hasPending())
     }
 

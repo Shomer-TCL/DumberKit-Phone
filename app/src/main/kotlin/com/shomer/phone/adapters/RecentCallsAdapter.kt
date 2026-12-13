@@ -86,6 +86,9 @@ import com.shomer.phone.models.CallLogItem
 import com.shomer.phone.models.RecentCall
 import org.joda.time.DateTime
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 class RecentCallsAdapter(
     activity: SimpleActivity,
@@ -866,8 +869,10 @@ class RecentCallsAdapter(
         }
     }
 
-        private fun bindShade(binding: ItemRecentCallBinding, call: RecentCall, contact: Contact?) {
+    private fun bindShade(binding: ItemRecentCallBinding, call: RecentCall, contact: Contact?) {
         val shade = binding.itemRecentsActions
+        val scope = Any()
+        shade.tag = scope
         if (shade.childCount > 0) {
             shade.removeAllViews()
         }
@@ -901,13 +906,6 @@ class RecentCallsAdapter(
             actions.add(R.string.port_number_history to { NumberHistoryDialog(simpleActivity, call.phoneNumber, shownName) })
             actions.add(R.string.port_call_back_later to { AddCallBackLaterDialog(simpleActivity, call.phoneNumber, shownName) })
         }
-        // the recordings made during this call (or the calls grouped on this row): play or delete them by keys
-        val recordings = CallRecorder.forCalls(activity, call.groupedCalls ?: listOf(call))
-        if (recordings.isNotEmpty()) {
-            actions.add(R.string.port_call_recording to {
-                RecordingsDialog(activity, only = recordings, onDone = { refreshShade(call) })
-            })
-        }
         // block straight from the list (asks first); unblocking stays in the menu's "Blocked numbers"
         if (!call.isUnknownNumber && isNougatPlus() && !activity.isEmergencyNumberHere(call.phoneNumber)) {
             actions.add(R.string.block_number to {
@@ -917,24 +915,27 @@ class RecentCallsAdapter(
         }
         actions.add(R.string.port_more_actions to { showPopupMenu(binding.overflowMenuAnchor, call) })
         addShadeViews(binding, call, actions)
+        // Don't delay opening or keyboard focus while MediaStore/Telecom are queried.
+        val snapshot = call.groupedCalls?.take(256) ?: listOf(call)
+        val context = activity.applicationContext
+        recordingLookup.execute {
+            val recordings = CallRecorder.forCalls(context, snapshot)
+            if (recordings.isEmpty()) return@execute
+            activity.runOnUiThread {
+                fun current() = !activity.isFinishing && !activity.isDestroyed && expandedCallId == call.id &&
+                    shade.tag === scope && shade.isShown && shade.isAttachedToWindow &&
+                    currentList.any { it === call }
+                if (!current()) return@runOnUiThread
+                addShadeAction(shade, R.string.port_call_recording) {
+                    if (current()) RecordingsDialog(activity, only = recordings, onDone = { refreshShade(call) })
+                }
+            }
+        }
     }
 
     private fun addShadeViews(binding: ItemRecentCallBinding, call: RecentCall, actions: List<Pair<Int, () -> Unit>>) {
         val shade = binding.itemRecentsActions
-        val padding = resources.getDimension(R.dimen.normal_margin).toInt()
-        actions.forEach { (title, action) ->
-            val view = TextView(activity).apply {
-                text = activity.getString(title)
-                setTextColor(textColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.9f)
-                setPadding(padding, padding / 2, padding, padding / 2)
-                isFocusable = true
-                isClickable = true
-                applyDpadFocusHighlight()
-                setOnClickListener { action() }
-            }
-            shade.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+        actions.forEach { (title, action) -> addShadeAction(shade, title, action) }
         shade.beVisible()
 
         if (focusShadeOnBind) {
@@ -945,6 +946,21 @@ class RecentCallsAdapter(
                 }
             }
         }
+    }
+
+    private fun addShadeAction(shade: ViewGroup, title: Int, action: () -> Unit) {
+        val padding = resources.getDimension(R.dimen.normal_margin).toInt()
+        val view = TextView(activity).apply {
+            text = activity.getString(title)
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.9f)
+            setPadding(padding, padding / 2, padding, padding / 2)
+            isFocusable = true
+            isClickable = true
+            applyDpadFocusHighlight()
+            setOnClickListener { action() }
+        }
+        shade.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun getAdjustedSimColor(simColor: Int): Int {
@@ -976,6 +992,8 @@ class RecentCallsAdapter(
     }
 
     companion object {
+        private val recordingLookup = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
+            ArrayBlockingQueue(1), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
         private const val VIEW_TYPE_DATE = 0
         private const val VIEW_TYPE_CALL = 1
         private const val NO_EXPANDED = Int.MIN_VALUE

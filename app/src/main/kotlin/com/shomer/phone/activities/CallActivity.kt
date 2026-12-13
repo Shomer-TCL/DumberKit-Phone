@@ -334,8 +334,6 @@ class CallActivity : SimpleActivity() {
 
     // ---- recording ----
 
-    private fun callNumberForFile() = callContact?.number ?: ""
-
     private fun toggleRecording() {
         if (CallRecorder.isRecording) {
             CallRecorder.stop(this)
@@ -346,7 +344,7 @@ class CallActivity : SimpleActivity() {
         handlePermission(PERMISSION_RECORD_AUDIO) { granted ->
             if (isDestroyed || isFinishing || sessionCall !== recordingTarget) return@handlePermission
             if (granted && canToggleRecording()) {
-                CallRecorder.start(this, recordingTarget, callNumberForFile())
+                CallRecorder.start(this, recordingTarget)
             } else {
                 toast(R.string.port_record_no_permission)
             }
@@ -358,7 +356,7 @@ class CallActivity : SimpleActivity() {
         if (CallRecorder.canRecordCalls(this) && config.recordEveryCall && !CallRecorder.isRecording &&
             !autoRecordStarted && hasPermission(PERMISSION_RECORD_AUDIO)) {
             val recordingTarget = sessionCall ?: return
-            autoRecordStarted = CallRecorder.start(this, recordingTarget, callNumberForFile())
+            autoRecordStarted = CallRecorder.start(this, recordingTarget)
         }
     }
 
