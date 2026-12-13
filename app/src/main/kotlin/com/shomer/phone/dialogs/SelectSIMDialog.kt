@@ -1,62 +1,60 @@
 package com.shomer.phone.dialogs
 
-import android.annotation.SuppressLint
 import android.telecom.PhoneAccountHandle
 import android.view.ViewGroup
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import androidx.appcompat.app.AlertDialog
-import org.fossify.commons.activities.BaseSimpleActivity
-import org.fossify.commons.extensions.getAlertDialogBuilder
-import org.fossify.commons.extensions.setupDialogStuff
-import org.fossify.commons.extensions.viewBinding
 import com.shomer.phone.R
 import com.shomer.phone.databinding.DialogSelectSimBinding
-import com.shomer.phone.extensions.config
-import com.shomer.phone.extensions.getAvailableSIMCardLabels
+import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.models.SIMAccount
+import org.fossify.commons.activities.BaseSimpleActivity
 
-@SuppressLint("MissingPermission")
-class SelectSIMDialog(
-    val activity: BaseSimpleActivity,
-    val phoneNumber: String,
-    onDismiss: () -> Unit = {},
-    val callback: (handle: PhoneAccountHandle?) -> Unit
+/** Selected handles come from a validated caller snapshot and are rechecked at placement. */
+internal class SelectSIMDialog(
+    activity: BaseSimpleActivity,
+    choices: List<SIMAccount>,
+    number: String,
+    onCancel: () -> Unit,
+    onSelected: (PhoneAccountHandle, Boolean) -> Unit
 ) {
-    private var dialog: AlertDialog? = null
-    private val binding by activity.viewBinding(DialogSelectSimBinding::inflate)
+    private val binding = DialogSelectSimBinding.inflate(activity.layoutInflater)
+    private var selected = false
+    lateinit var dialog: AlertDialog
+        private set
 
     init {
-        binding.selectSimRememberHolder.setOnClickListener {
-            binding.selectSimRemember.toggle()
+        val buttons = ArrayList<RadioButton>()
+        binding.selectSimRememberHolder.apply {
+            isFocusable = true
+            applyDpadFocusHighlight()
+            setOnClickListener { binding.selectSimRemember.toggle() }
         }
-
-        activity.getAvailableSIMCardLabels().forEachIndexed { index, SIMAccount ->
-            val radioButton = (activity.layoutInflater.inflate(R.layout.radio_button, null) as RadioButton).apply {
-                text = "${index + 1} - ${SIMAccount.label}"
-                id = index
-                setOnClickListener { selectedSIM(SIMAccount.handle) }
-            }
-            binding.selectSimRadioGroup.addView(radioButton, RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-
-        activity.getAlertDialogBuilder()
-            .apply {
-                activity.setupDialogStuff(binding.root, this) { alertDialog ->
-                    dialog = alertDialog
+        for (account in choices) {
+            val radio = (activity.layoutInflater.inflate(R.layout.radio_button, null) as RadioButton).apply {
+                text = account.label
+                id = android.view.View.generateViewId()
+                isFocusable = true
+                applyDpadFocusHighlight()
+                setOnClickListener {
+                    if (!selected) {
+                        selected = true
+                        onSelected(account.handle, binding.selectSimRemember.isChecked)
+                        dialog.dismiss()
+                    }
                 }
             }
-
-        dialog?.setOnDismissListener {
-            onDismiss()
+            buttons.add(radio)
+            binding.selectSimRadioGroup.addView(radio,
+                RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-    }
-
-    private fun selectedSIM(handle: PhoneAccountHandle) {
-        if (binding.selectSimRemember.isChecked) {
-            activity.config.saveCustomSIM(phoneNumber, handle)
-        }
-
-        callback(handle)
-        dialog?.dismiss()
+        dialog = AlertDialog.Builder(activity)
+            .setTitle(activity.getString(R.string.port_call_choose_account_for, number))
+            .setView(binding.root).setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnDismissListener { if (!selected) onCancel() }
+        dialog.show()
+        buttons.firstOrNull()?.requestFocusFromTouch()
     }
 }

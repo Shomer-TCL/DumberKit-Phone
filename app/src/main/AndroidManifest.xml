@@ -212,20 +212,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Privileged placement is app-internal. Public ACTION_DIAL stays on the inert keypad. -->
         <activity
             android:name=".activities.DialerActivity"
             android:configChanges="orientation|keyboard|keyboardHidden|navigation"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/dialer"
-            android:theme="@style/Theme.Transparent">
-
-            <intent-filter>
-                <action android:name="android.intent.action.CALL" />
-                <category android:name="android.intent.category.DEFAULT" />
-
-                <data android:scheme="tel" />
-            </intent-filter>
-        </activity>
+            android:theme="@style/Theme.Transparent" />
 
         <activity
             android:name=".activities.MissedCallActionActivity"

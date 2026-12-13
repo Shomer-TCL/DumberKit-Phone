@@ -59,6 +59,8 @@ import com.shomer.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.DialpadOpeningHandoff
 import com.shomer.phone.helpers.DialpadNumberMatch
+import com.shomer.phone.helpers.OutgoingDialPolicy
+import com.shomer.phone.extensions.parseTelPrefill
 import com.shomer.phone.helpers.DialpadOpeningHold
 import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.extensions.startContactDetailsIntent
@@ -82,6 +84,7 @@ class DialpadActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityDialpadBinding::inflate)
 
     private var number = ""
+    private val localComposition = OutgoingDialPolicy.LocalComposition()
     private val redial = RedialRequest()
     private val openingHold = DialpadOpeningHold()
     private var allContacts = ArrayList<Contact>()
@@ -176,15 +179,15 @@ class DialpadActivity : SimpleActivity() {
     }
 
     private fun checkDialIntent(): Boolean {
-        return if (
-            (intent.action == Intent.ACTION_DIAL || intent.action == Intent.ACTION_VIEW)
-            && intent.data != null && intent.dataString?.contains("tel:") == true
-        ) {
-            number = Uri.decode(intent.dataString).substringAfter("tel:")
-            true
-        } else {
-            false
-        }
+        localComposition.reset()
+        val action = intent.action
+        if (action != Intent.ACTION_DIAL && action != Intent.ACTION_VIEW) return false
+        // Treat every public request as a passive edit, including on a reused Activity.
+        val data = intent.data
+        val parsed = parseTelPrefill(data)
+        number = parsed?.dial.orEmpty()
+        if (data != null && parsed == null) toast(R.string.port_invalid_dial_number)
+        return true
     }
 
     // ---- keys ----
@@ -225,7 +228,7 @@ class DialpadActivity : SimpleActivity() {
         if (char != null) {
             if (event.repeatCount == 0) {
                 event.startTracking()
-                type(char)
+                type(char, localKeyDown = event.deviceId >= 0 && !event.isCanceled && hasWindowFocus())
                 startTone(char)
             }
             return true
@@ -367,14 +370,16 @@ class DialpadActivity : SimpleActivity() {
         else -> null
     }
 
-    private fun type(char: Char) {
-        setNumber(number + char)
+    private fun type(char: Char, localKeyDown: Boolean = false) {
+        if (number.length < 128) setNumber(number + char, localKeyDown)
     }
 
-    private fun setNumber(newNumber: String) {
+    private fun setNumber(newNumber: String, localKeyDown: Boolean = false) {
         openingHold.cancel()
         redial.invalidate()
+        val keypadOnly = localComposition.replace(number, localKeyDown)
         number = newNumber
+        if (keypadOnly && runLocallyTypedCode(newNumber)) return
         numberChanged()
     }
 
@@ -488,11 +493,15 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) openingHold.cancel()
+        if (!hasFocus) {
+            openingHold.cancel()
+            localComposition.reset()
+        }
     }
 
     override fun onPause() {
         openingHold.cancel()
+        localComposition.reset()
         redial.invalidate()
         super.onPause()
         cursorHandler.removeCallbacksAndMessages(null)
@@ -532,16 +541,6 @@ class DialpadActivity : SimpleActivity() {
         }
 
         val text = number
-        if (text == "*#06#") {
-            showImei()
-            return
-        }
-
-        if (text.length > 8 && text.startsWith("*#*#") && text.endsWith("#*#*")) {
-            runSecretCode(text, text.substring(4, text.length - 4))
-            return
-        }
-
         val digits = text.filter { it.isDigit() }
         val filtered = if (digits.isEmpty()) {
             arrayListOf()
@@ -678,6 +677,23 @@ class DialpadActivity : SimpleActivity() {
             callStarted = false
             toast(R.string.port_voicemail_failed)
         }
+    }
+
+    /** Dispatch is never reached by URI prefills, contact updates, or state restoration. */
+    private fun runLocallyTypedCode(text: String): Boolean {
+        if (!hasWindowFocus() || isFinishing || isDestroyed) return false
+        if (text == "*#06#") {
+            showImei()
+            return true
+        }
+        if (text.length > 8 && text.startsWith("*#*#") && text.endsWith("#*#*")) {
+            val code = text.substring(4, text.length - 4)
+            if (code.length in 1..32 && code.all { it in '0'..'9' }) {
+                runSecretCode(text, code)
+                return true
+            }
+        }
+        return false
     }
 
     /**

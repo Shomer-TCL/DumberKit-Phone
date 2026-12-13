@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="port_invalid_dial_number">This is not a supported phone number.</string>
+    <string name="port_call_permission_needed">Allow Phone permission before placing this call.</string>
+    <string name="port_call_sim_permission_needed">Allow Phone permission to find calling accounts. No call was placed.</string>
+    <string name="port_call_no_account">No calling account is available. Check your SIM and try again.</string>
+    <string name="port_call_selected_account_changed">That calling account is no longer available. No call was placed.</string>
+    <string name="port_call_choose_requires_default">Make this your default Phone app to choose the calling account.</string>
+    <string name="port_call_no_system_dialer">Could not open a system phone app. No call was placed.</string>
+    <string name="port_call_request_failed">Android could not start this call. Try again from the dialpad.</string>
+    <string name="port_call_confirm_display">%1$s (%2$s)</string>
+    <string name="port_call_choose_account_for">Choose line for %1$s</string>
+</resources>

@@ -4,138 +4,201 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
+import android.telecom.PhoneAccount
+import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
+import android.telecom.VideoProfile
 import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
-import android.widget.Toast
-import org.fossify.commons.extensions.*
-import org.fossify.commons.helpers.REQUEST_CODE_SET_DEFAULT_DIALER
+import androidx.appcompat.app.AlertDialog
 import com.shomer.phone.R
+import com.shomer.phone.dialogs.SelectSIMDialog
 import com.shomer.phone.extensions.config
-import com.shomer.phone.extensions.isOwnDefaultDialer
-import com.shomer.phone.extensions.getHandleToUse
+import com.shomer.phone.extensions.getAvailableSIMCardLabels
 import com.shomer.phone.extensions.isEmergencyNumberHere
+import com.shomer.phone.extensions.isOwnDefaultDialer
+import com.shomer.phone.extensions.parseTelPrefill
+import com.shomer.phone.helpers.OutgoingCallRequest
+import com.shomer.phone.helpers.OutgoingDialPolicy
+import org.fossify.commons.extensions.getBlockedNumbers
+import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.extensions.isNumberBlocked
+import org.fossify.commons.extensions.telecomManager
+import org.fossify.commons.extensions.toast
+import org.fossify.commons.helpers.PERMISSION_CALL_PHONE
+import org.fossify.commons.helpers.PERMISSION_READ_PHONE_STATE
+import java.util.Locale
 
+/** App-internal activity. An external ACTION_DIAL never reaches this transport. */
 class DialerActivity : SimpleActivity() {
-    private var callNumber: Uri? = null
+    private var submitted = false
+    private var stopped = false
+    private var selection: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        if (intent.action == Intent.ACTION_CALL && intent.data != null) {
-            callNumber = intent.data
-
-            // make sure Simple Dialer is the default Phone app before initiating an outgoing call
-            if (!isOwnDefaultDialer()) {
-                if (!askToBeDefaultDialer()) {
-                    // no "default phone app" screen to wait for: hand the number to the system instead of hanging here
-                    callWithSystemDialer()
-                }
-            } else {
-                initOutgoingCall()
-            }
-        } else {
-            toast(R.string.unknown_error_occurred)
+        if (savedInstanceState != null) {
+            // Never replay an interrupted/stale placement or an already submitted request.
             finish()
+            return
+        }
+        val number = parseTelPrefill(intent.data) ?: return fail(R.string.port_invalid_dial_number)
+        val request = when (intent.action) {
+            ACTION_PLACE_PRIVATE -> intent.getStringExtra(OutgoingCallRequest.EXTRA_TOKEN)?.let {
+                OutgoingCallRequest.claim(it, number.dial)
+            }
+            // Legacy internal notification entries carry no route authority.
+            Intent.ACTION_CALL -> OutgoingCallRequest.Request(number.dial, OutgoingDialPolicy.Mode.AUTOMATIC, null, null)
+            else -> null
+        } ?: run { finish(); return }
+        window.decorView.post {
+            if (current()) begin(number, request)
         }
     }
 
-    private fun callWithSystemDialer() {
-        try {
-            startActivity(Intent(Intent.ACTION_DIAL, callNumber))
-        } catch (ignored: Exception) {
-            toast(R.string.unknown_error_occurred)
+    override fun onStop() {
+        stopped = true
+        selection?.dismiss()
+        if (!submitted) finish()
+        super.onStop()
+    }
+
+    private fun current() = !submitted && !stopped && !isFinishing && !isDestroyed
+
+    private fun begin(number: OutgoingDialPolicy.Number, request: OutgoingCallRequest.Request) {
+        val emergency = isEmergencyNumberHere(number.network)
+        if (!isOwnDefaultDialer()) {
+            if (!emergency && request.mode != OutgoingDialPolicy.Mode.AUTOMATIC)
+                return fail(R.string.port_call_choose_requires_default)
+            return showInSystemDialer(number, emergency)
         }
-        finish()
+        handlePermission(PERMISSION_CALL_PHONE) callPermission@{ canCall ->
+            if (!current()) return@callPermission
+            if (!canCall) {
+                if (emergency) showInSystemDialer(number, true)
+                else fail(R.string.port_call_permission_needed)
+                return@callPermission
+            }
+            if (emergency) {
+                submit(number, request, handle = null, emergency = true)
+            } else {
+                choose(number, request)
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
-    private fun initOutgoingCall() {
-        try {
-            // emergency numbers always go through: no block, no SIM question, the number exactly as dialled
-            if (isEmergencyNumberHere(callNumber?.schemeSpecificPart)) {
-                Bundle().apply {
-                    putBoolean(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, false)
-                    telecomManager.placeCall(callNumber, this)
-                }
-                finish()
-                return
+    private fun choose(number: OutgoingDialPolicy.Number, request: OutgoingCallRequest.Request) {
+        handlePermission(PERMISSION_READ_PHONE_STATE) readPermission@{ allowed ->
+            if (!current()) return@readPermission
+            if (!allowed) {
+                fail(R.string.port_call_sim_permission_needed)
+                return@readPermission
             }
-
-            if (isNumberBlocked(callNumber.toString().replace("tel:", ""), getBlockedNumbers())) {
-                toast(R.string.calling_blocked_number)
-                finish()
-                return
-            }
-
-            applyAssistedDialing()
-            getHandleToUse(intent, callNumber.toString()) { handle ->
-                if (handle != null) {
-                    Bundle().apply {
-                        putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
-                        putBoolean(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, false)
-                        putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, false)
-                        telecomManager.placeCall(callNumber, this)
+            try {
+                val choices = getAvailableSIMCardLabels()
+                val handles = choices.map { it.handle }
+                val remembered = config.getCustomSIM(number.network)
+                val appDefault = config.defaultCallSIM
+                val system = telecomManager.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL)
+                val result = OutgoingDialPolicy.resolve(handles, request.mode, request.handle,
+                    remembered, appDefault, system, config.askSIMEveryCall)
+                when (result.action) {
+                    OutgoingDialPolicy.Action.NONE -> fail(R.string.port_call_no_account)
+                    OutgoingDialPolicy.Action.STALE -> fail(R.string.port_call_selected_account_changed)
+                    OutgoingDialPolicy.Action.USE -> submit(number, request, checkNotNull(result.selected), false)
+                    OutgoingDialPolicy.Action.SELECT -> {
+                        selection = SelectSIMDialog(this, choices, number.dial, onCancel = { finish() }) { handle, remember ->
+                            if (current()) submit(number, request, handle, emergency = false, remember = remember)
+                        }.dialog
                     }
                 }
-                finish()
+            } catch (_: RuntimeException) {
+                fail(R.string.port_call_request_failed)
             }
-        } catch (e: Exception) {
-            showErrorToast(e)
-            finish()
         }
     }
 
-    /** Abroad (the network's country isn't the SIM's), a number without a country code gets the SIM country's code. */
-    private fun applyAssistedDialing() {
-        if (!config.assistedDialing) {
+    @SuppressLint("MissingPermission")
+    private fun submit(number: OutgoingDialPolicy.Number, request: OutgoingCallRequest.Request,
+        handle: PhoneAccountHandle?, emergency: Boolean, remember: Boolean = false
+    ) {
+        if (!current()) return
+        if (!hasPermission(PERMISSION_CALL_PHONE) || !isOwnDefaultDialer()) {
+            if (emergency) showInSystemDialer(number, true) else fail(R.string.port_call_permission_needed)
             return
         }
-
+        if (!emergency && (handle == null || getAvailableSIMCardLabels().none { it.handle == handle }))
+            return fail(R.string.port_call_selected_account_changed)
+        val finalNumber = if (emergency) number.network else assistedNumber(number, checkNotNull(handle))
         try {
-            val number = callNumber?.schemeSpecificPart ?: return
-            val telephony = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
-            val home = telephony.simCountryIso.orEmpty().uppercase()
-            val network = telephony.networkCountryIso.orEmpty().uppercase()
-            if (home.isEmpty() || network.isEmpty() || home == network) {
-                return
+            if (!emergency) {
+                val blocked = getBlockedNumbers()
+                if (isNumberBlocked(number.network, blocked) ||
+                    isNumberBlocked(finalNumber.substringBefore(',').substringBefore(';'), blocked)) {
+                    fail(R.string.calling_blocked_number)
+                    return
+                }
+                // The settings can change while the provider is checking block rules.
+                if (!current() || !isOwnDefaultDialer() || !hasPermission(PERMISSION_CALL_PHONE) ||
+                    getAvailableSIMCardLabels().none { it.handle == handle }) {
+                    fail(R.string.port_call_selected_account_changed)
+                    return
+                }
             }
+            submitted = true
+            val settings = Bundle().apply {
+                if (handle != null) putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                putInt(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, VideoProfile.STATE_AUDIO_ONLY)
+            }
+            telecomManager.placeCall(Uri.fromParts(PhoneAccount.SCHEME_TEL, finalNumber, null), settings)
+        } catch (_: RuntimeException) {
+            fail(R.string.port_call_request_failed)
+            return
+        }
+        if (remember && handle != null) runCatching { config.saveCustomSIM(number.network, handle) }
+        if (finalNumber != number.dial && !emergency)
+            toast(getString(R.string.port_assisted_dialing_used, finalNumber))
+        runCatching { request.onSubmitted?.invoke() }
+        finish()
+    }
 
-            val digits = PhoneNumberUtils.stripSeparators(number)
-            if (digits.isEmpty() || digits.startsWith("+") || digits.startsWith("00") || digits.startsWith("*") || digits.startsWith("#")) {
-                return
-            }
-            @Suppress("DEPRECATION")
-            if (PhoneNumberUtils.isEmergencyNumber(digits)) {
-                return
-            }
+    /** Only the selected account's subscription may supply a country. No global fallback. */
+    private fun assistedNumber(number: OutgoingDialPolicy.Number, handle: PhoneAccountHandle): String {
+        if (!config.assistedDialing || number.network.length < 7 || number.network.startsWith("00") ||
+            number.network.any { it !in '0'..'9' }) return number.dial
+        return runCatching {
+            val line = getSystemService(TelephonyManager::class.java)?.createForPhoneAccountHandle(handle)
+                ?: return@runCatching number.dial
+            val home = line.simCountryIso.orEmpty().uppercase(Locale.ROOT)
+            val visited = line.networkCountryIso.orEmpty().uppercase(Locale.ROOT)
+            if (home.length != 2 || visited.length != 2 || home == visited) return@runCatching number.dial
+            val formatted = PhoneNumberUtils.formatNumberToE164(number.network, home)
+                ?: return@runCatching number.dial
+            val parsed = OutgoingDialPolicy.parse(formatted) ?: return@runCatching number.dial
+            if (isEmergencyNumberHere(parsed.network)) number.dial else parsed.network + number.postDial
+        }.getOrDefault(number.dial)
+    }
 
-            val international = PhoneNumberUtils.formatNumberToE164(digits, home) ?: return
-            callNumber = Uri.fromParts("tel", international, null)
-            toast(getString(R.string.port_assisted_dialing_used, international))
-        } catch (ignored: Exception) {
-            // anything odd: the number goes as it was dialled
+    private fun showInSystemDialer(number: OutgoingDialPolicy.Number, emergency: Boolean) {
+        try {
+            val system = telecomManager.systemDialerPackage?.takeIf { it.isNotBlank() && it != packageName }
+                ?: return fail(R.string.port_call_no_system_dialer)
+            val data = Uri.fromParts(PhoneAccount.SCHEME_TEL, if (emergency) number.network else number.dial, null)
+            // A separate system app receives only a passive prefill. A new user action is needed there.
+            startActivity(Intent(Intent.ACTION_DIAL, data).setPackage(system))
+            finish()
+        } catch (_: RuntimeException) {
+            fail(R.string.port_call_no_system_dialer)
         }
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
-        super.onActivityResult(requestCode, resultCode, resultData)
-        if (requestCode == REQUEST_CODE_SET_DEFAULT_DIALER) {
-            if (!isOwnDefaultDialer()) {
-                try {
-                    hideKeyboard()
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.parse("package:$packageName")
-                        startActivity(this)
-                    }
-                    toast(R.string.default_phone_app_prompt, Toast.LENGTH_LONG)
-                } catch (ignored: Exception) {
-                }
-                finish()
-            } else {
-                initOutgoingCall()
-            }
-        }
+    private fun fail(label: Int) {
+        if (!isFinishing && !isDestroyed) toast(label)
+        finish()
+    }
+
+    companion object {
+        internal const val ACTION_PLACE_PRIVATE = "com.shomer.phone.action.PLACE_PRIVATE"
     }
 }
