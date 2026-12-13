@@ -9,4 +9,7 @@
     <string name="phone_backup_too_large">This backup is too large to handle safely. The original file is unchanged.</string>
     <string name="phone_history_import_result">Added %1$d calls. %2$d already present, %3$d skipped, %4$d failed.</string>
     <string name="phone_contacts_import_result">Added %1$d contacts. %2$d already present, %3$d failed.</string>
+    <string name="phone_voicemail_unavailable">Visual voicemail could not be accessed or updated.</string>
+    <string name="phone_voicemail_request_sent">Requested voicemail audio. The carrier may take a moment.</string>
+    <string name="phone_voicemail_delete_title">Delete this voicemail?</string>
 </resources>

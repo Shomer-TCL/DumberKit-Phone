@@ -30,8 +30,10 @@ object VisualVoicemail {
         val uri: Uri get() = ContentUris.withAppendedId(VoicemailContract.Voicemails.CONTENT_URI, id)
     }
 
-    /** Newest first. Empty when there are none or Android doesn't let the app read them (not the default phone app). */
-    fun list(context: Context): List<Voicemail> {
+    fun list(context: Context): List<Voicemail> = load(context).getOrDefault(emptyList())
+
+    /** Distinguishes an inaccessible provider from a successfully loaded empty list. */
+    internal fun load(context: Context): Result<List<Voicemail>> = runCatching {
         val columns = arrayOf(
             VoicemailContract.Voicemails._ID,
             VoicemailContract.Voicemails.NUMBER,
@@ -43,15 +45,14 @@ object VisualVoicemail {
             VoicemailContract.Voicemails.SOURCE_PACKAGE
         )
         val result = ArrayList<Voicemail>()
-        try {
-            context.contentResolver.query(
+        checkNotNull(context.contentResolver.query(
                 VoicemailContract.Voicemails.CONTENT_URI,
                 columns,
                 "${VoicemailContract.Voicemails.DELETED} = 0",
                 null,
                 "${VoicemailContract.Voicemails.DATE} DESC"
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
+            )).use { cursor ->
+                while (result.size < 500 && cursor.moveToNext()) {
                     result.add(
                         Voicemail(
                             id = cursor.getLong(0),
@@ -66,9 +67,7 @@ object VisualVoicemail {
                     )
                 }
             }
-        } catch (ignored: Exception) {
-        }
-        return result
+        result
     }
 
     /** Whether a visual voicemail service has set itself up on this phone (says nothing about each carrier's plan). */
@@ -101,33 +100,31 @@ object VisualVoicemail {
         }
     }
 
-    fun markRead(context: Context, voicemail: Voicemail) {
-        try {
-            val values = ContentValues().apply { put(VoicemailContract.Voicemails.IS_READ, 1) }
-            context.contentResolver.update(voicemail.uri, values, null, null)
-        } catch (ignored: Exception) {
-        }
-    }
+    private fun hasExactIdentity(context: Context, voicemail: Voicemail): Boolean =
+        context.contentResolver.query(voicemail.uri,
+            arrayOf(VoicemailContract.Voicemails.DATE, VoicemailContract.Voicemails.NUMBER,
+                VoicemailContract.Voicemails.SOURCE_PACKAGE), null, null, null)?.use {
+            it.moveToFirst() && it.getLong(0) == voicemail.date && it.getString(1).orEmpty() == voicemail.number &&
+                it.getString(2).orEmpty() == voicemail.sourcePackage
+        } == true
 
-    fun delete(context: Context, voicemail: Voicemail): Boolean {
-        return try {
-            context.contentResolver.delete(voicemail.uri, null, null) > 0
-        } catch (e: Exception) {
-            false
-        }
-    }
+    fun markRead(context: Context, voicemail: Voicemail): Boolean = runCatching {
+        if (!hasExactIdentity(context, voicemail)) return false
+        val values = ContentValues().apply { put(VoicemailContract.Voicemails.IS_READ, 1) }
+        context.contentResolver.update(voicemail.uri, values, null, null) == 1
+    }.getOrDefault(false)
 
-    /** Asks the carrier's service to download a voicemail whose sound isn't on the phone yet. */
-    fun requestDownload(context: Context, voicemail: Voicemail) {
-        try {
-            val intent = Intent(VoicemailContract.ACTION_FETCH_VOICEMAIL, voicemail.uri)
-            if (voicemail.sourcePackage.isNotEmpty()) {
-                intent.setPackage(voicemail.sourcePackage)
-            }
-            context.sendBroadcast(intent)
-        } catch (ignored: Exception) {
-        }
-    }
+    fun delete(context: Context, voicemail: Voicemail): Boolean = runCatching {
+        hasExactIdentity(context, voicemail) && context.contentResolver.delete(voicemail.uri, null, null) == 1
+    }.getOrDefault(false)
+
+    /** Target only the recorded voicemail source; no unscoped broadcast on missing source. */
+    fun requestDownload(context: Context, voicemail: Voicemail): Boolean = runCatching {
+        if (voicemail.sourcePackage.isBlank() || !hasExactIdentity(context, voicemail)) return false
+        context.sendBroadcast(Intent(VoicemailContract.ACTION_FETCH_VOICEMAIL, voicemail.uri)
+            .setPackage(voicemail.sourcePackage))
+        true
+    }.getOrDefault(false)
 
     /** Dials the voicemail number of the SIM (the same as holding 1). */
     fun callVoicemail(context: Context): Boolean {
