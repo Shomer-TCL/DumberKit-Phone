@@ -169,7 +169,7 @@ Needs JDK 17 or newer (CI uses 21) and the Android SDK (compileSdk 36).
 
 ```bash
 ./gradlew assembleFossRelease   # release APK: app/build/outputs/apk/foss/release/
-./gradlew assembleFossDebug     # debug APK:   app/build/outputs/apk/foss/debug/ (what CI builds)
+./gradlew assembleFossDebug     # debug APK:   app/build/outputs/apk/foss/debug/
 ```
 
 The release build is signed with the key from `keystore.properties` (see `keystore.properties_sample`) or the
@@ -181,7 +181,9 @@ published locally, explicitly add `-PuseMavenLocal=true`; do not use that flag f
 FOSS debug/release compile and runtime classpaths and FOSS debug unit-test classpaths are locked in
 `app/gradle.lockfile`. After an intentional dependency update, run
 `./gradlew :app:dependencies --write-locks` and review changes to that file before committing it.
-The build check runs `:app:testFossDebugUnitTest` before assembling the debug APK.
+The manual review workflow (when explicitly enabled and run) tests and builds both FOSS variants, then
+stores only an unsigned release review APK. It has read-only repository access and does not sign or publish
+a release. Review the exact changes and complete hardware acceptance before signing separately.
 
 See [Flip 2 keypad acceptance](docs/flip2-dpad-checklist.md) before using Phone as the daily dialer, and
 [the cover-display evidence and AARE boundary](docs/flip2-cover-display.md) before enabling outside caller details.
