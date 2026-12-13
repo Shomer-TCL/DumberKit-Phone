@@ -6,6 +6,7 @@ import android.media.AudioManager.STREAM_DTMF
 import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 
 class ToneGeneratorHelper(context: Context, private val minToneLengthMs: Long) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -16,31 +17,43 @@ class ToneGeneratorHelper(context: Context, private val minToneLengthMs: Long) {
     }
 
     private var toneStartTimeMs = 0L
+    private val handler = Handler(Looper.getMainLooper())
+    private var active = false
+    private var released = false
+    private val delayedStop = Runnable { stopImmediately() }
 
     private fun isSilent(): Boolean {
         return audioManager.ringerMode in arrayOf(AudioManager.RINGER_MODE_SILENT, AudioManager.RINGER_MODE_VIBRATE)
     }
 
     fun startTone(char: Char) {
-        toneStartTimeMs = System.currentTimeMillis()
-        startTone(charToTone[char] ?: -1)
-    }
-
-    private fun startTone(tone: Int) {
-        if (tone != -1 && !isSilent()) {
-            toneGenerator?.startTone(tone)
-        }
+        if (released) return
+        stopImmediately()
+        val tone = charToTone[char] ?: return
+        if (isSilent()) return
+        toneStartTimeMs = SystemClock.uptimeMillis()
+        active = toneGenerator?.startTone(tone, 2_000) == true
     }
 
     fun stopTone() {
-        val timeSinceStartMs = System.currentTimeMillis() - toneStartTimeMs
-        if (timeSinceStartMs < minToneLengthMs) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                toneGenerator?.stopTone()
-            }, minToneLengthMs - timeSinceStartMs)
-        } else {
-            toneGenerator?.stopTone()
-        }
+        if (!active) return
+        val remaining = minToneLengthMs - (SystemClock.uptimeMillis() - toneStartTimeMs)
+        handler.removeCallbacks(delayedStop)
+        if (remaining > 0L) handler.postDelayed(delayedStop, remaining) else stopImmediately()
+    }
+
+    fun stopImmediately() {
+        handler.removeCallbacks(delayedStop)
+        if (!active) return
+        active = false
+        toneGenerator?.stopTone()
+    }
+
+    fun release() {
+        if (released) return
+        stopImmediately()
+        released = true
+        toneGenerator?.release()
     }
 
     companion object {

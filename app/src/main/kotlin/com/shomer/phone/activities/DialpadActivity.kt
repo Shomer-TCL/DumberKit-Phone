@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.provider.Telephony.Sms.Intents.SECRET_CODE_ACTION
 import android.telephony.TelephonyManager
 import android.view.KeyEvent
+import android.view.HapticFeedbackConstants
 import android.view.ViewConfiguration
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -62,6 +63,8 @@ import com.shomer.phone.helpers.DialpadNumberMatch
 import com.shomer.phone.helpers.OutgoingDialPolicy
 import com.shomer.phone.extensions.parseTelPrefill
 import com.shomer.phone.helpers.DialpadOpeningHold
+import com.shomer.phone.helpers.DialpadPress
+import com.shomer.phone.helpers.SoftKeys
 import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.extensions.startContactDetailsIntent
 import com.shomer.phone.helpers.RedialHistory
@@ -87,6 +90,17 @@ class DialpadActivity : SimpleActivity() {
     private val localComposition = OutgoingDialPolicy.LocalComposition()
     private val redial = RedialRequest()
     private val openingHold = DialpadOpeningHold()
+    private val dialHold = DialpadPress()
+    private val confirmPress = DialpadPress()
+    private var dialToneKey: OpeningDigitKey? = null
+
+    private enum class ConfirmAction { Activate, Call, Menu }
+    private data class ContactKey(val rawId: Int, val contactId: Int)
+    private data class ConfirmTarget(
+        val action: ConfirmAction, val number: String, val contact: ContactKey?,
+        val activityFocus: android.view.View?
+    )
+    private var confirmTarget: ConfirmTarget? = null
     private var allContacts = ArrayList<Contact>()
     private var speedDialValues = ArrayList<SpeedDial>()
     private var privateCursor: Cursor? = null
@@ -95,6 +109,7 @@ class DialpadActivity : SimpleActivity() {
     private var callStarted = false
     private val cursorHandler = Handler(Looper.getMainLooper())
     private var cursorShown = true
+    private var shownDialSoftkey = 0
 
     private var hasRussianLocale = false
     private val russianCharsMap by lazy {
@@ -114,7 +129,7 @@ class DialpadActivity : SimpleActivity() {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
         hasRussianLocale = Locale.getDefault().language == "ru"
-        setupEdgeToEdge(padTopSystem = listOf(binding.dialpadHolder), padBottomImeAndSystem = listOf(binding.dialpadList))
+        setupEdgeToEdge(padTopSystem = listOf(binding.dialpadHolder), moveBottomSystem = listOf(binding.dialpadSoftkeys.root))
 
         if (checkAppSideloading()) {
             return
@@ -128,17 +143,27 @@ class DialpadActivity : SimpleActivity() {
         binding.dialpadNumber.requestFocusFromTouch()
         // the cursor shows only while the keys type into the number
         binding.dialpadNumber.setOnFocusChangeListener { _, _ -> showNumber() }
-        checkDialIntent()
+        val restored = savedInstanceState?.getString(STATE_NUMBER)
+        if (restored == null) checkDialIntent() else number = restored
         if (savedInstanceState == null) {
             openingHold.arm(DialpadOpeningHandoff.shared.claim(
                 intent.getStringExtra(DialpadOpeningHandoff.EXTRA_TOKEN), number, SystemClock.uptimeMillis()
             ))
         }
         showNumber()
+        binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { previous, current ->
+            if (previous !== current) cancelConfirmationKey()
+        }
 
         ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
             gotContacts(contacts)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        // UI text only. Do not save an armed gesture, delayed redial or call submission.
+        outState.putString(STATE_NUMBER, number.take(MAX_VISIBLE_DIAL_STATE))
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -170,7 +195,7 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        openingHold.cancel()
+        cancelKeysAndTone()
         redial.invalidate()
         setIntent(intent)
         if (checkDialIntent()) {
@@ -197,11 +222,18 @@ class DialpadActivity : SimpleActivity() {
      * because the row would otherwise take OK as its click, which calls.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) binding.root.cancelDpadFocusRetry()
+        val key = OpeningDigitKey.from(event)
+        val fresh = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        if (fresh) {
+            binding.root.cancelDpadFocusRetry()
+            cancelConfirmationKey()
+            dialHold.cancel()
+        }
+        val active = hasWindowFocus() && !isFinishing && !isDestroyed
+        val now = SystemClock.uptimeMillis()
         when (openingHold.onKey(
-            OpeningDigitKey.from(event), event.action, event.repeatCount, event.isCanceled, event.eventTime,
-            SystemClock.uptimeMillis(), ViewConfiguration.getLongPressTimeout().toLong(), number,
-            hasWindowFocus() && !isFinishing && !isDestroyed
+            key, event.action, event.repeatCount, event.isCanceled, event.eventTime,
+            now, ViewConfiguration.getLongPressTimeout().toLong(), number, active
         )) {
             DialpadOpeningHold.Decision.COMMIT_HOLD -> {
                 handleDigitHold(event.keyCode)
@@ -210,26 +242,60 @@ class DialpadActivity : SimpleActivity() {
             DialpadOpeningHold.Decision.CONSUME -> return true
             DialpadOpeningHold.Decision.PASS -> Unit
         }
-        val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
-        if (ok && !binding.dialpadNumber.isFocused) {
-            val contact = focusedContact()
-            if (contact != null) {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                    startContactDetailsIntent(contact)
+        val action = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> ConfirmAction.Activate
+            KeyEvent.KEYCODE_CALL, KeyEvent.KEYCODE_SOFT_RIGHT -> ConfirmAction.Call
+            KeyEvent.KEYCODE_MENU -> ConfirmAction.Menu
+            else -> null
+        }
+        if (action != null) {
+            val contact = focusedContact()?.let { ContactKey(it.rawId, it.contactId) }
+            val target = ConfirmTarget(action, number, contact, currentFocus)
+            if (fresh && active && !event.isCanceled) {
+                confirmTarget = target
+                confirmPress.begin(key, event.eventTime, number, physicalOnly = false)
+            } else if (event.action == KeyEvent.ACTION_UP && confirmPress.owns(key)) {
+                val commit = confirmTarget == target && confirmPress.release(
+                    key, event.eventTime, now, number, active, event.isCanceled, minimumAge = 0L
+                )
+                cancelConfirmationKey()
+                if (commit) when (action) {
+                    ConfirmAction.Activate -> focusedContact()?.let { startContactDetailsIntent(it) } ?: initCall()
+                    ConfirmAction.Call -> callOrReturn()
+                    ConfirmAction.Menu -> showMenu()
                 }
-                return true
             }
+            return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun cancelConfirmationKey() {
+        confirmTarget = null
+        confirmPress.cancel()
+    }
+
+    private fun callOrReturn() {
+        if (number.isEmpty() && focusedContact() == null && CallManager.hasActiveCall()) {
+            startActivity(CallActivity.getStartIntent(this))
+        } else {
+            callFocusedOrTyped()
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val char = dialChar(keyCode)
         if (char != null) {
-            if (event.repeatCount == 0) {
-                event.startTracking()
-                type(char, localKeyDown = event.deviceId >= 0 && !event.isCanceled && hasWindowFocus())
-                startTone(char)
+            if (event.repeatCount == 0 && !event.isCanceled && hasWindowFocus()) {
+                val expected = number + char
+                val key = OpeningDigitKey.from(event)
+                type(char, localKeyDown = event.deviceId >= 0)
+                if (number == expected) {
+                    dialHold.begin(key, event.eventTime, expected)
+                    if (config.dialpadVibration) binding.dialpadNumber.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    dialToneKey = key
+                    startTone(char)
+                }
             }
             return true
         }
@@ -241,30 +307,6 @@ class DialpadActivity : SimpleActivity() {
                     event.startTracking()
                 }
                 return true
-            }
-
-            KeyEvent.KEYCODE_CALL -> {
-                if (event.repeatCount == 0) {
-                    // during a call, with nothing typed and nothing picked, the green key goes back to the call
-                    val rowFocused = currentFocus?.let { binding.dialpadList.findContainingItemView(it) } != null
-                    if (number.isEmpty() && !rowFocused && CallManager.hasActiveCall()) {
-                        startActivity(CallActivity.getStartIntent(this))
-                    } else {
-                        callFocusedOrTyped()
-                    }
-                }
-                return true
-            }
-
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                // OK on the number calls it (OK on a suggested contact: see dispatchKeyEvent)
-                if (binding.dialpadNumber.isFocused) {
-                    if (event.repeatCount == 0) {
-                        callFocusedOrTyped()
-                    }
-                    return true
-                }
-
             }
 
             KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -296,7 +338,7 @@ class DialpadActivity : SimpleActivity() {
             setNumber("")
             return true
         }
-        return handleDigitHold(keyCode) || super.onKeyLongPress(keyCode, event)
+        return super.onKeyLongPress(keyCode, event)
     }
 
     private fun handleDigitHold(keyCode: Int): Boolean {
@@ -335,7 +377,16 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (dialChar(keyCode) != null) {
-            stopTone()
+            val key = OpeningDigitKey.from(event)
+            if (dialToneKey == key) {
+                stopTone()
+                dialToneKey = null
+            }
+            if (dialHold.release(key, event.eventTime, SystemClock.uptimeMillis(), number,
+                    hasWindowFocus() && !isFinishing && !isDestroyed, event.isCanceled,
+                    ViewConfiguration.getLongPressTimeout().toLong())) {
+                handleDigitHold(keyCode)
+            }
             return true
         }
 
@@ -493,18 +544,29 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) {
-            openingHold.cancel()
-            localComposition.reset()
-        }
+        if (!hasFocus) cancelKeysAndTone()
     }
 
     override fun onPause() {
-        openingHold.cancel()
-        localComposition.reset()
+        cancelKeysAndTone()
         redial.invalidate()
         super.onPause()
         cursorHandler.removeCallbacksAndMessages(null)
+    }
+
+    override fun onDestroy() {
+        toneGeneratorHelper?.release()
+        toneGeneratorHelper = null
+        super.onDestroy()
+    }
+
+    private fun cancelKeysAndTone() {
+        openingHold.cancel()
+        localComposition.reset()
+        dialHold.cancel()
+        cancelConfirmationKey()
+        dialToneKey = null
+        toneGeneratorHelper?.stopImmediately()
     }
 
     /**
@@ -512,6 +574,11 @@ class DialpadActivity : SimpleActivity() {
      * the cursor is hidden. The hidden cursor stays as an invisible character, so the number doesn't move.
      */
     private fun showNumber() {
+        val right = if (number.isEmpty() && CallManager.hasActiveCall()) R.string.port_softkey_back_to_call else R.string.port_softkey_dial
+        if (shownDialSoftkey != right) {
+            shownDialSoftkey = right
+            SoftKeys.setLabels(binding.dialpadSoftkeys.root, R.string.port_softkey_menu, right)
+        }
         val contactPicked = currentFocus?.let { binding.dialpadList.findContainingItemView(it) } != null
         val cursorColor = if (!contactPicked && cursorShown) getProperPrimaryColor() else Color.TRANSPARENT
         binding.dialpadNumber.text = SpannableStringBuilder(number).append(CURSOR, ForegroundColorSpan(cursorColor), 0)
@@ -579,6 +646,7 @@ class DialpadActivity : SimpleActivity() {
         }
 
         binding.dialpadList.beVisibleIf(filtered.isNotEmpty())
+        binding.dialpadEmptyArea.beVisibleIf(filtered.isEmpty())
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
@@ -755,7 +823,7 @@ class DialpadActivity : SimpleActivity() {
         if (number.length <= 2 && !number.startsWith("0") && code != null && code in MIN_SPEED_DIAL_CODE..MAX_SPEED_DIAL_CODE) {
             val speedDial = speedDialValues.firstOrNull { it.id == code }
             if (speedDial?.isValid() == true) {
-                setNumber("")
+                // Preserve the displayed shortcut if the user backs out of confirmation or SIM selection.
                 initCall(speedDial.number, speedDial.getName(this))
                 return true
             }
@@ -769,6 +837,11 @@ class DialpadActivity : SimpleActivity() {
             return name
         }
         return name.map { hebrewKeys[it] ?: it }.joinToString("")
+    }
+
+    private companion object {
+        const val STATE_NUMBER = "typed_dial_number"
+        const val MAX_VISIBLE_DIAL_STATE = 512
     }
 
     private val hebrewKeys: Map<Char, Char> by lazy {

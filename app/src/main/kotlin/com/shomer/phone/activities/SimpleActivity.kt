@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.View
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.helpers.isQPlus
@@ -24,9 +25,21 @@ open class SimpleActivity : BaseSimpleActivity() {
      */
     protected open val okClicksOnRelease = false
     private val okHold = OkHold()
+    protected open fun focusedActionIdentity(view: View?): Any? = null
+    protected fun cancelOkGesture() = okHold.reset()
+
+    override fun onPause() {
+        cancelOkGesture()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) cancelOkGesture()
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (okClicksOnRelease && okHold.handle(event, currentFocus)) {
+        if (okClicksOnRelease && okHold.handle(event, currentFocus, focusedActionIdentity(currentFocus))) {
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -34,6 +47,11 @@ open class SimpleActivity : BaseSimpleActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (okClicksOnRelease) {
+            window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
+                if (old !== new) cancelOkGesture()
+            }
+        }
         if (leftSoftkeyIsMenu) {
             SoftKeys.leftKeyOpensMenu(this)
         }
