@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_callback_unavailable">This reminder is no longer available, or could not be updated.</string>
+    <string name="phone_callback_save_failed">Couldn’t save the reminder. Nothing was removed.</string>
+    <string name="phone_callback_alert_unavailable">Reminder saved. Check the list; notifications may be blocked or the alarm unavailable.</string>
+</resources>

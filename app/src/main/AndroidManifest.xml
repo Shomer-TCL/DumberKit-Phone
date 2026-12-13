@@ -241,9 +241,11 @@
             android:noHistory="true"
             android:theme="@style/Theme.Transparent" />
 
+        <receiver android:name=".receivers.CallBackLaterReceiver" android:exported="false" />
+
         <receiver
-            android:name=".receivers.CallBackLaterReceiver"
-            android:exported="true">
+            android:name=".receivers.CallBackBootReceiver"
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
