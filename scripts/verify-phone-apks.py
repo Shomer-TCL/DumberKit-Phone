@@ -63,7 +63,7 @@ def check(build_tools, apk, debug):
     attr(provider, "permission", permission)
     alias = node("activity-alias", namespace + "activities.SpeedDialFromSettings")
     attr(alias, "permission", permission)
-    node("permission", permission)
+    attr(node("permission", permission), "protectionLevel", "(type 0x11)0x12")
     signer = subprocess.run([str(build_tools / "apksigner"), "verify", "--verbose", str(apk)],
                             text=True, capture_output=True)
     if debug:
