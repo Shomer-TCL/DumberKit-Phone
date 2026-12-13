@@ -10,4 +10,5 @@
     <string name="port_call_request_failed">Android could not start this call. Try again from the dialpad.</string>
     <string name="port_call_confirm_display">%1$s (%2$s)</string>
     <string name="port_call_choose_account_for">Choose line for %1$s</string>
+    <string name="port_call_account_label">Calling account</string>
 </resources>

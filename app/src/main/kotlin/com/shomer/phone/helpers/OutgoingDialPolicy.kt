@@ -63,3 +63,28 @@ internal object OutgoingDialPolicy {
         return if (current.size == 1) Decision(Action.USE, current.single()) else Decision(Action.SELECT)
     }
 }
+
+/** One-use authorization is memory-only and is consumed even by a mismatched receiver. */
+internal class OutgoingRequestVault<T>(
+    private val monotonicMs: () -> Long, private val nextToken: () -> String
+) {
+    private data class Entry<T>(val number: String, val offeredAt: Long, val payload: T)
+    private val entries = LinkedHashMap<String, Entry<T>>()
+    private val maxAge = 5_000L
+
+    @Synchronized
+    fun offer(number: String, payload: T): String {
+        val now = monotonicMs()
+        entries.entries.removeAll { now - it.value.offeredAt !in 0..maxAge }
+        if (entries.size >= 8) entries.remove(entries.keys.first())
+        return nextToken().also { entries[it] = Entry(number, now, payload) }
+    }
+
+    @Synchronized
+    fun claim(token: String, number: String): T? = entries.remove(token)?.takeIf {
+        it.number == number && monotonicMs() - it.offeredAt in 0..maxAge
+    }?.payload
+
+    @Synchronized
+    fun cancel(token: String) { entries.remove(token) }
+}

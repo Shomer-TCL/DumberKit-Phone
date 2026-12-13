@@ -56,4 +56,22 @@ class OutgoingDialPolicyTest {
         assertEquals("available", OutgoingDialPolicy.resolve(listOf("available"), Mode.AUTOMATIC, null,
             null, null, null, true).selected)
     }
+
+    @Test fun queuedUITransferCanOnlyBeClaimedOnceBySameDestinationAndBeforeExpiry() {
+        var clock = 50L
+        var serial = 0
+        val vault = OutgoingRequestVault<String>({ clock }, { "token-${++serial}" })
+        val token = vault.offer("5550101", "original")
+        assertEquals("original", vault.claim(token, "5550101"))
+        assertNull(vault.claim(token, "5550101"))
+        val wrongNumber = vault.offer("5550101", "hold")
+        assertNull(vault.claim(wrongNumber, "5550102"))
+        assertNull(vault.claim(wrongNumber, "5550101"))
+        val expired = vault.offer("5550101", "late")
+        clock += 5_001L
+        assertNull(vault.claim(expired, "5550101"))
+        val gone = vault.offer("5550101", "canceled")
+        vault.cancel(gone)
+        assertNull(vault.claim(gone, "5550101"))
+    }
 }

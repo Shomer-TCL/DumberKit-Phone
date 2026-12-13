@@ -41,7 +41,7 @@ fun Context.getAvailableSIMCardLabels(): List<SIMAccount> {
             if (!phoneAccount.isEnabled || !phoneAccount.supportsUriScheme(android.telecom.PhoneAccount.SCHEME_TEL))
                 return@runCatching null
             val address = phoneAccount.address?.schemeSpecificPart.orEmpty()
-            val accountName = phoneAccount.label?.toString().orEmpty().ifBlank { getString(com.shomer.phone.R.string.select_sim) }
+            val accountName = phoneAccount.label?.toString().orEmpty().ifBlank { getString(com.shomer.phone.R.string.port_call_account_label) }
             val slot = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching slotCheck@{
                 val phone = getSystemService(android.telephony.TelephonyManager::class.java)
                 val subscriptions = getSystemService(android.telephony.SubscriptionManager::class.java)

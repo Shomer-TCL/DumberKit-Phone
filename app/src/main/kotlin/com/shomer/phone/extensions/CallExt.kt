@@ -1,24 +1,18 @@
 package com.shomer.phone.extensions
 
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
-import android.telecom.TelecomManager
 import org.fossify.commons.R
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.dialogs.CallConfirmationDialog
 import org.fossify.commons.dialogs.PermissionRequiredDialog
 import org.fossify.commons.extensions.canUseFullScreenIntent
 import org.fossify.commons.extensions.getPhoneNumberTypeText
-import org.fossify.commons.extensions.launchActivityIntent
 import org.fossify.commons.extensions.openFullScreenIntentSettings
 import org.fossify.commons.extensions.openNotificationSettings
-import org.fossify.commons.extensions.showErrorToast
-import org.fossify.commons.extensions.telecomManager
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.helpers.PERMISSION_CALL_PHONE
 import org.fossify.commons.helpers.PERMISSION_READ_PHONE_STATE
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.phone.BuildConfig

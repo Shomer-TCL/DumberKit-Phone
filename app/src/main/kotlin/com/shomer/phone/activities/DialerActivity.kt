@@ -43,14 +43,9 @@ class DialerActivity : SimpleActivity() {
             return
         }
         val number = parseTelPrefill(intent.data) ?: return fail(R.string.port_invalid_dial_number)
-        val request = when (intent.action) {
-            ACTION_PLACE_PRIVATE -> intent.getStringExtra(OutgoingCallRequest.EXTRA_TOKEN)?.let {
-                OutgoingCallRequest.claim(it, number.dial)
-            }
-            // Legacy internal notification entries carry no route authority.
-            Intent.ACTION_CALL -> OutgoingCallRequest.Request(number.dial, OutgoingDialPolicy.Mode.AUTOMATIC, null, null)
-            else -> null
-        } ?: run { finish(); return }
+        if (intent.action != ACTION_PLACE_PRIVATE) { finish(); return }
+        val token = intent.getStringExtra(OutgoingCallRequest.EXTRA_TOKEN)
+        val request = token?.let { OutgoingCallRequest.claim(it, number.dial) } ?: run { finish(); return }
         window.decorView.post {
             if (current()) begin(number, request)
         }
