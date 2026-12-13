@@ -1,5 +1,6 @@
 package com.shomer.phone.extensions
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.telecom.PhoneAccount

@@ -20,8 +20,13 @@ import java.util.UUID
 data class CallBackEntry(val id: Long, val number: String, val name: String, val dueAt: Long, val note: String)
 
 internal object CallBackIdentity {
-    fun uri(action: String, id: Long): Uri = Uri.Builder().scheme("shomer-phone")
-        .authority("callback").appendPath(action).appendPath(id.toString()).build()
+    fun path(action: String, id: Long) = action to id.toString()
+
+    fun uri(action: String, id: Long): Uri {
+        val (operation, row) = path(action, id)
+        return Uri.Builder().scheme("shomer-phone").authority("callback")
+            .appendPath(operation).appendPath(row).build()
+    }
     fun isDue(dueAt: Long, now: Long): Boolean = dueAt <= now
 }
 
