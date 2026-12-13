@@ -1,7 +1,6 @@
 package com.shomer.phone.helpers
 
 import com.shomer.phone.models.HistoryIdentity
-import com.shomer.phone.models.RecentCall
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -28,12 +27,11 @@ class CallHistoryPolicyTest {
     }
 
     @Test fun outgoingRepresentativeCannotHideGenuineMissInSameGroup() {
-        fun call(id: Int, type: Int) = RecentCall(id, "+12025550100", "Test", "", 1,
-            0, type, 1, 0, "", "", false)
-        val outgoing = call(10, 2)
-        val missed = call(11, 3)
-        val displayed = outgoing.copy(groupedCalls = arrayListOf(outgoing, missed))
-        assertEquals(listOf(missed), CallHistoryPolicy.filteredLeaves(listOf(displayed)) { it.type == 3 })
+        data class Row(val id: Int, val type: Int, val grouped: List<Row>? = null)
+        val outgoing = Row(10, 2)
+        val missed = Row(11, 3)
+        val displayed = outgoing.copy(grouped = listOf(outgoing, missed))
+        assertEquals(listOf(missed), CallHistoryPolicy.leafMatches(listOf(displayed), { it.grouped }) { it.type == 3 })
     }
 
     @Test fun exactKeysNeverConfuseSharedSuffixesAndSearchDoesNotConflateDialCommands() {

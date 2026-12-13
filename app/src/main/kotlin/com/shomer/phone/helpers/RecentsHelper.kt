@@ -15,6 +15,8 @@ import com.shomer.phone.extensions.getAvailableSIMCardLabels
 import com.shomer.phone.models.HistoryIdentity
 import com.shomer.phone.models.RecentCall
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
 
 class RecentsHelper(private val context: Context) {
     companion object {
@@ -22,6 +24,12 @@ class RecentsHelper(private val context: Context) {
         const val MAX_IMPORT_CALLS = 10_000
         const val MAX_HISTORY_READ = 20_000
         private const val PROVIDER_PAGE = 200
+        private val extendedProviderIds = ConcurrentHashMap<Long, Int>()
+        private val nextExtendedDisplayId = AtomicInteger(-1_000_000_000)
+
+        private fun displayId(providerId: Long): Int =
+            if (providerId in 1..Int.MAX_VALUE.toLong()) providerId.toInt()
+            else extendedProviderIds.computeIfAbsent(providerId) { nextExtendedDisplayId.getAndDecrement() }
     }
 
     data class MutationResult(val deleted: Int = 0, val failed: Int = 0, val permissionDenied: Boolean = false)
@@ -67,6 +75,7 @@ class RecentsHelper(private val context: Context) {
     private fun providerRows(limit: Int): List<RecentCall> {
         check(context.hasPermission(PERMISSION_READ_CALL_LOG))
         val results = ArrayList<RecentCall>()
+        val contactsAllowed = context.hasPermission(PERMISSION_READ_CONTACTS)
         val accounts = context.getAvailableSIMCardLabels().associateBy { it.handle.componentName.flattenToString() to it.handle.id }
         var prior: HistoryIdentity.Live? = null
         while (results.size < limit) {
@@ -82,7 +91,7 @@ class RecentsHelper(private val context: Context) {
                 while (read < page && cursor.moveToNext()) {
                     val presentation = if (cursor.isNull(9)) 0 else cursor.getInt(9)
                     val origin = HistoryIdentity.Live(cursor.getLong(0), cursor.getLong(4), cursor.getString(1),
-                        cursor.getString(8), cursor.getString(7), presentation, cursor.getInt(6))
+                        cursor.getString(8), cursor.getString(7), presentation, cursor.getInt(6), cursor.isNull(9))
                     check(prior == null || origin.timestamp < prior!!.timestamp ||
                         (origin.timestamp == prior!!.timestamp && origin.rowId < prior!!.rowId)) {
                         "Call History changed while reading"
@@ -92,12 +101,11 @@ class RecentsHelper(private val context: Context) {
                     val number = CallHistoryPolicy.visibleNumber(origin.providerNumber, presentation)
                     val sim = accounts[origin.accountComponent to origin.accountId]
                     results.add(RecentCall(
-                        id = if (origin.rowId in 1..Int.MAX_VALUE.toLong()) origin.rowId.toInt()
-                             else 1_500_000_000 + (origin.rowId and 0x1fffffff).toInt(),
+                        id = displayId(origin.rowId),
                         phoneNumber = number.orEmpty(),
-                        name = if (number == null) context.getString(R.string.unknown)
+                        name = if (number == null) context.getString(R.string.unknown) else if (!contactsAllowed) number
                                else cursor.getString(2)?.takeUnless { it.isBlank() || it == "-1" } ?: number,
-                        photoUri = if (number == null) "" else cursor.getString(3).orEmpty(),
+                        photoUri = if (number == null || !contactsAllowed) "" else cursor.getString(3).orEmpty(),
                         startTS = origin.timestamp, duration = cursor.getInt(5), type = origin.type,
                         simID = sim?.id ?: -1, simColor = sim?.color ?: -1,
                         specificNumber = "", specificType = "", isUnknownNumber = number == null, historyIdentity = origin
@@ -238,7 +246,7 @@ class RecentsHelper(private val context: Context) {
             Calls._ID to row.rowId.toString(), Calls.DATE to row.timestamp.toString(),
             Calls.NUMBER to row.providerNumber, Calls.PHONE_ACCOUNT_COMPONENT_NAME to row.accountComponent,
             Calls.PHONE_ACCOUNT_ID to row.accountId, Calls.TYPE to row.type.toString(),
-            Calls.NUMBER_PRESENTATION to row.presentation.takeUnless { it == 0 }?.toString()
+            Calls.NUMBER_PRESENTATION to row.presentation.takeUnless { row.presentationWasNull }?.toString()
         ))
     }
 

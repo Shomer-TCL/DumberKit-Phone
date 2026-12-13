@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
+import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import com.shomer.phone.R
 import com.shomer.phone.models.HistoryIdentity
 import com.shomer.phone.models.RecentCall
@@ -102,6 +103,7 @@ class CallArchive private constructor(context: Context) :
     fun getCalls(numberKey: String? = null, limit: Int = 500, offset: Int = 0): List<RecentCall> {
         if (!appContext.hasPermission(PERMISSION_READ_CALL_LOG)) return emptyList()
         val result = ArrayList<RecentCall>()
+        val contactsAllowed = appContext.hasPermission(PERMISSION_READ_CONTACTS)
         readableDatabase.query(TABLE, null, if (numberKey != null) "number_key = ?" else null,
             numberKey?.let { arrayOf(it) }, null, null, "date DESC,_id DESC",
             "${offset.coerceAtLeast(0)},${limit.coerceIn(1, MAX_ROWS)}").use { c ->
@@ -117,7 +119,8 @@ class CallArchive private constructor(context: Context) :
                 result.add(RecentCall(
                     id = Int.MIN_VALUE + (id % 500_000_000).toInt(),
                     phoneNumber = if (unknown) "" else number,
-                    name = if (unknown) appContext.getString(R.string.unknown) else value("name").ifEmpty { number },
+                    name = if (unknown) appContext.getString(R.string.unknown) else if (!contactsAllowed) number
+                        else value("name").ifEmpty { number },
                     photoUri = "",
                     startTS = value("date").toLong(),
                     duration = value("duration").toInt(),

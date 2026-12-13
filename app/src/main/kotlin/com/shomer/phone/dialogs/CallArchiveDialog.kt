@@ -2,6 +2,7 @@ package com.shomer.phone.dialogs
 
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.extensions.beGone
+import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.setupDialogStuff
@@ -14,6 +15,7 @@ import com.shomer.phone.adapters.RecentCallsAdapter
 import com.shomer.phone.databinding.DialogNumberHistoryBinding
 import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.models.RecentCall
+import com.shomer.phone.models.HistoryIdentity
 
 /** The app-retained archive: one bounded page in the dialog at a time. */
 class CallArchiveDialog(val activity: SimpleActivity) {
@@ -70,6 +72,10 @@ class CallArchiveDialog(val activity: SimpleActivity) {
             calls == null -> activity.getString(R.string.phone_history_view_failed)
             rows.isEmpty() -> activity.getString(R.string.port_call_archive_empty)
             else -> activity.getString(R.string.phone_history_page, target + 1, target + rows.size)
+        }
+        binding.numberHistoryNote.apply {
+            setText(R.string.phone_history_old_calls_redacted)
+            beVisibleIf(rows.any { (it.historyIdentity as? HistoryIdentity.Archived)?.presentation == 0 })
         }
         dialog?.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = readable && (calls?.size ?: 0) > PAGE
         if (calls != null) offset = target

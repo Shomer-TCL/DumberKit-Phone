@@ -28,8 +28,11 @@ internal object CallHistoryPolicy {
         return e164(value)?.let { "e164:$it" } ?: ("digits:" + if (value.startsWith('+')) "+$digits" else digits)
     }
 
+    fun <T> leafMatches(calls: List<T>, children: (T) -> List<T>?, predicate: (T) -> Boolean): List<T> =
+        calls.flatMap { children(it) ?: listOf(it) }.filter(predicate)
+
     fun filteredLeaves(calls: List<RecentCall>, predicate: (RecentCall) -> Boolean): List<RecentCall> =
-        calls.flatMap { it.groupedCalls ?: listOf(it) }.map { it.copy(groupedCalls = null) }.filter(predicate)
+        leafMatches(calls, { it.groupedCalls }, predicate).map { it.copy(groupedCalls = null) }
 
     fun exactSelector(values: List<Pair<String, String?>>): Pair<String, Array<String>> =
         values.joinToString(" AND ") { (column, value) -> if (value == null) "$column IS NULL" else "$column = ?" } to

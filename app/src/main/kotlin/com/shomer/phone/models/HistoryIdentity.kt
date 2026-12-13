@@ -10,6 +10,7 @@ sealed interface HistoryIdentity {
         val accountId: String?,
         val presentation: Int,
         val type: Int,
+        val presentationWasNull: Boolean = false,
     ) : HistoryIdentity
 
     data class Archived(
