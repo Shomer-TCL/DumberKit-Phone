@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="port_call_action_not_available">That call action is no longer available.</string>
-    <string name="port_call_action_not_confirmed">The phone network did not confirm that change.</string>
+    <string name="port_call_action_waiting">Waiting for the phone to confirm the previous change.</string>
+    <string name="port_call_action_not_confirmed">The phone did not confirm that change.</string>
     <string name="port_in_call_number_keys">Use the number keys to send tones during a call.</string>
     <string name="port_waiting_end_not_confirmed">The first call did not end. The waiting call was not answered.</string>
     <string name="port_waiting_end_explanation">This will end the current call. The phone will answer the waiting call only if it is still ringing.</string>

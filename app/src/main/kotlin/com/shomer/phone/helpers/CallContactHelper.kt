@@ -58,6 +58,11 @@ private object Lookup {
     val calls = WeakHashMap<Call, Entry>() // Main-thread only; per-call, not a persistent identity cache.
 }
 
+internal fun getCallerDisplay(context: Context, call: Call): CallContact {
+    val key = callerKey(call)
+    return Lookup.calls[call]?.takeIf { it.key == key }?.completed?.copy() ?: placeholder(context, key)
+}
+
 fun getCallContact(context: Context, call: Call?, callback: (CallContact) -> Unit) {
     val ctx = context.applicationContext
     if (Looper.myLooper() != Looper.getMainLooper()) {

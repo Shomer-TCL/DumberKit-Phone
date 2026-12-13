@@ -82,6 +82,9 @@ class CallActivity : SimpleActivity() {
     private var lastCallerKey: CallerKey? = null
     private val callerTarget = CallUiTarget<Call>()
     private val presentation = CallPresentation<Call>()
+    private val optionPress = InCallKeyPress()
+    private var lastHeldKey: CallerKey? = null
+    private var lastHeldState: Int? = null
     private var pendingFinish: Runnable? = null
     private var callDialog: DpadRadioGroupDialog? = null
     private var simDialog: AlertDialog? = null
@@ -182,6 +185,7 @@ class CallActivity : SimpleActivity() {
             // the status bar stays on screen, the time must be readable during a call
             showStatusBar(getProperBackgroundColor())
         } else if (isScreenResumed) {
+            optionPress.reset()
             // the window lost the focus while still on screen: the ear may have pulled down the notification shade
             shadeHandler.postDelayed({ closeShadeIfOpen() }, SHADE_CHECK_DELAY_MS)
         }
@@ -215,6 +219,7 @@ class CallActivity : SimpleActivity() {
     override fun onPause() {
         super.onPause()
         isScreenResumed = false
+        optionPress.reset()
         dismissCallDialogs()
         simPrompted = null
         callDurationHandler.removeCallbacks(dtmfMask)
@@ -534,7 +539,7 @@ class CallActivity : SimpleActivity() {
             contact.numberLabel, binding.callStatusLabel.text.toString())
             .filter { it.isNotBlank() }.joinToString("\n\n")
         extraDialog = AlertDialog.Builder(this).setTitle(R.string.port_call_details).setMessage(details)
-            .setPositiveButton(android.R.string.ok, null).show()
+            .setPositiveButton(android.R.string.ok, null).show().also { it.applyOwnedKeypadWindow(this) }
     }
 
     private fun dismissCallDialogs() {
@@ -696,7 +701,7 @@ class CallActivity : SimpleActivity() {
 
             // the left softkey is the Menu here too: the call's options (the hang-up timer is one of them)
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SOFT_LEFT -> {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
+                if (matchedOptionRelease(event) && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
                     showCallOptions()
                 }
                 return true
@@ -704,7 +709,7 @@ class CallActivity : SimpleActivity() {
 
             // the right softkey: speaker on or off (the choice of routes with Bluetooth connected)
             KeyEvent.KEYCODE_SOFT_RIGHT -> {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
+                if (matchedOptionRelease(event) && !isCallEnded && binding.ongoingCallHolder.isVisible()) {
                     changeCallAudioRoute()
                 }
                 return true
@@ -723,6 +728,17 @@ class CallActivity : SimpleActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun matchedOptionRelease(event: KeyEvent): Boolean = when (event.action) {
+        KeyEvent.ACTION_DOWN -> {
+            if (event.repeatCount == 0 && !event.isCanceled)
+                optionPress.arm(event.deviceId, event.keyCode, event.downTime, presentation.generation)
+            false
+        }
+        KeyEvent.ACTION_UP -> optionPress.release(event.deviceId, event.keyCode, event.downTime,
+            presentation.generation, event.isCanceled)
+        else -> false
+    }
+
     private fun handleRingingKey(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
@@ -731,7 +747,7 @@ class CallActivity : SimpleActivity() {
             // choices, as Menu does, since every other key answers then), right declines
             KeyEvent.KEYCODE_SOFT_LEFT -> {
                 if (anyKey) {
-                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    if (matchedOptionRelease(event)) {
                         showDeclineChoices()
                     }
                 } else if (down) {
@@ -771,14 +787,14 @@ class CallActivity : SimpleActivity() {
                     }
                     return true
                 }
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                if (matchedOptionRelease(event)) {
                     showDeclineChoices()
                 }
                 return true
             }
 
             KeyEvent.KEYCODE_BACK -> {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                if (matchedOptionRelease(event)) {
                     if (!isRingingSilenced) {
                         silenceRinging()
                     } else {
@@ -921,6 +937,7 @@ class CallActivity : SimpleActivity() {
             }.create()
         extraDialog = dialog
         dialog.show()
+        dialog.applyOwnedKeypadWindow(this)
         field.requestFocus()
     }
 
@@ -941,6 +958,7 @@ class CallActivity : SimpleActivity() {
             .create()
         extraDialog = dialog
         dialog.show()
+        dialog.applyOwnedKeypadWindow(this)
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
             isFocusableInTouchMode = true
             requestFocus()
@@ -1072,7 +1090,11 @@ class CallActivity : SimpleActivity() {
 
     private fun requestOngoingAction(action: Int, value: Int?, request: () -> Boolean) {
         val call = sessionCall ?: return
-        if (!isCurrentCall(call) || controlPending != null) return
+        if (!isCurrentCall(call)) return
+        if (controlPending != null) {
+            toast(R.string.port_call_action_waiting)
+            return
+        }
         val previousState = call.getStateCompat()
         if (!request()) {
             toast(R.string.port_call_action_not_available)
@@ -1184,6 +1206,7 @@ class CallActivity : SimpleActivity() {
         val second = (CallManager.getPhoneState() as? TwoCalls)?.onHold
         val state = CallManager.getState()
         if (presentation.update(primary, second, state)) {
+            optionPress.reset()
             dismissCallDialogs()
             if (state != Call.STATE_SELECT_PHONE_ACCOUNT) simPrompted = null
             if (state != Call.STATE_ACTIVE) {
@@ -1290,12 +1313,20 @@ class CallActivity : SimpleActivity() {
         fun label(call: Call, contact: CallContact) = if (call.getStateCompat() == Call.STATE_HOLDING)
             "${getString(R.string.call_on_hold)}: ${getContactNameOrNumber(contact)}"
             else getString(R.string.port_current_call, getContactNameOrNumber(contact))
-        if (heldCallerTarget.update(held)) {
+        val targetChanged = heldCallerTarget.update(held)
+        val key = callerKey(held)
+        val state = held?.getStateCompat()
+        if (targetChanged || lastHeldKey != key || lastHeldState != state) {
+            if (!targetChanged) {
+                heldCallerTarget.update(null)
+                heldCallerTarget.update(held)
+            }
+            lastHeldKey = key
+            lastHeldState = state
             // Never keep the last caller's text while the new lookup runs.
             binding.onHoldStatusHolder.text = if (held == null) "" else label(held, getCallerPlaceholder(this, held))
             if (held != null) {
                 val lookup = heldCallerTarget.generation
-                val key = callerKey(held)
                 getCallContact(applicationContext, held) { contact ->
                     runOnUiThread {
                         val currentHeld = (CallManager.getPhoneState() as? TwoCalls)?.onHold
@@ -1471,6 +1502,7 @@ class CallActivity : SimpleActivity() {
         }, onCancel = {
             // The platform owns account selection; Back never chooses a fallback account.
         })
+        simDialog?.applyOwnedKeypadWindow(this)
         if (simDialog == null) toast(R.string.port_call_action_not_available)
     }
 

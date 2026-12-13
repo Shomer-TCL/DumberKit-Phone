@@ -13,6 +13,8 @@ import com.shomer.phone.dialogs.DpadRadioGroupDialog
 import com.shomer.phone.extensions.getStateCompat
 import com.shomer.phone.extensions.hasCapability
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
+import com.shomer.phone.helpers.getCallerDisplay
 import com.shomer.phone.helpers.callerKey
 import com.shomer.phone.helpers.getCallContact
 import com.shomer.phone.helpers.getCallerPlaceholder
@@ -150,13 +152,14 @@ class ConferenceCallsAdapter(
     private fun choose(parent: Call, child: Call, action: Int) {
         if (!available(parent, child, action) || !isForeground()) return
         if (action == SPLIT) request(parent, child, SPLIT) else {
-            val label = getCallerPlaceholder(activity, child).name
+            val label = getCallerDisplay(activity, child).name
             val dialog = AlertDialog.Builder(activity).setTitle(R.string.end_call)
                 .setMessage(activity.getString(R.string.port_end_conference_participant, label))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ -> request(parent, child, END) }.create()
             confirmation = dialog
             dialog.show()
+            dialog.applyOwnedKeypadWindow(activity)
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
                 isFocusableInTouchMode = true
                 requestFocus()
