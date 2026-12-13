@@ -1,0 +1,9 @@
+<resources>
+    <dimen name="incall_diamond_size">122dp</dimen>
+    <dimen name="incall_diamond_icon_size">38dp</dimen>
+    <dimen name="incall_diamond_icon_padding">8dp</dimen>
+    <dimen name="incall_diamond_ok_size">20dp</dimen>
+    <dimen name="incall_name_size">21sp</dimen>
+    <dimen name="incall_avatar_size">82dp</dimen>
+    <dimen name="incall_action_padding">4dp</dimen>
+</resources>

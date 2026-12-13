@@ -30,6 +30,9 @@ class DpadRadioGroupDialog(
     private var wasInit = false
     private var selectedItemId = -1
 
+    internal fun dismiss() = dialog?.dismiss()
+    internal fun isShowing(): Boolean = dialog?.isShowing == true
+
     init {
         val view = DialogRadioGroupBinding.inflate(activity.layoutInflater, null, false)
         val buttons = ArrayList<RadioButton>()
@@ -80,8 +83,9 @@ class DpadRadioGroupDialog(
 
     private fun itemSelected(checkedId: Int) {
         if (wasInit) {
-            callback(items[checkedId].value)
+            val value = items[checkedId].value
             dialog?.dismiss()
+            callback(value)
         }
     }
 }

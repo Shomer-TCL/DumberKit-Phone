@@ -2,79 +2,130 @@ package com.shomer.phone.helpers
 
 import android.content.Context
 import android.net.Uri
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract.PhoneLookup
 import android.telecom.Call
-import org.fossify.commons.extensions.formatPhoneNumber
-import org.fossify.commons.extensions.getMyContactsCursor
-import org.fossify.commons.extensions.getPhoneNumberTypeText
-import org.fossify.commons.helpers.ContactsHelper
-import org.fossify.commons.helpers.MyContactsContentProvider
-import org.fossify.commons.helpers.ensureBackgroundThread
+import android.telecom.TelecomManager
 import com.shomer.phone.R
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.isConference
 import com.shomer.phone.models.CallContact
+import org.fossify.commons.extensions.formatPhoneNumber
+import java.util.WeakHashMap
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+internal data class CallerKey(val conference: Boolean, val presentation: Int, val displayName: String, val scheme: String, val address: String)
+
+internal fun callerKey(call: Call?): CallerKey {
+    val details = call?.details
+    val presentation = details?.handlePresentation ?: TelecomManager.PRESENTATION_UNKNOWN
+    val handle = details?.handle?.takeIf { presentation == TelecomManager.PRESENTATION_ALLOWED }
+    val name = details?.callerDisplayName.orEmpty().takeIf {
+        presentation == TelecomManager.PRESENTATION_ALLOWED &&
+            details?.callerDisplayNamePresentation == TelecomManager.PRESENTATION_ALLOWED
+    }.orEmpty()
+    return CallerKey(call.isConference(), presentation, name.safeCallerLabel(), handle?.scheme.orEmpty(),
+        handle?.schemeSpecificPart.orEmpty().safeCallerLabel())
+}
+
+private fun String.safeCallerLabel(): String = filterNot { it.isISOControl() ||
+    Character.getType(it) == Character.FORMAT.toInt() }.take(160)
+
+internal fun getCallerPlaceholder(context: Context, call: Call?): CallContact = placeholder(context, callerKey(call))
+
+private fun placeholder(context: Context, key: CallerKey): CallContact {
+    if (key.conference) return CallContact(context.getString(R.string.conference), "", "", "")
+    val number = if (key.scheme == "tel" && key.address.isNotBlank() && context.config.formatPhoneNumbers)
+        runCatching { key.address.formatPhoneNumber() }.getOrDefault(key.address)
+        else key.address
+    val name = key.displayName.ifBlank { number }.ifBlank { context.getString(R.string.unknown_caller) }
+    return CallContact(name, "", number, "")
+}
+
+private object Lookup {
+    val main = Handler(Looper.getMainLooper())
+    // Limit both threads and queued work; a slow contacts provider never delays showing an incoming call.
+    val executor = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS, ArrayBlockingQueue(4)).apply {
+        allowCoreThreadTimeOut(true)
+    }
+    data class Entry(val key: CallerKey, var completed: CallContact? = null,
+                     val callbacks: MutableList<(CallContact) -> Unit> = mutableListOf())
+    val calls = WeakHashMap<Call, Entry>() // Main-thread only; per-call, not a persistent identity cache.
+}
 
 fun getCallContact(context: Context, call: Call?, callback: (CallContact) -> Unit) {
-    if (call.isConference()) {
-        callback(CallContact(context.getString(R.string.conference), "", "", ""))
+    val ctx = context.applicationContext
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+        Lookup.main.post { getCallContact(ctx, call, callback) }
         return
     }
-
-    val privateCursor = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-    ensureBackgroundThread {
-        val callContact = CallContact("", "", "", "")
-        val handle = try {
-            call?.details?.handle?.toString()
-        } catch (e: NullPointerException) {
-            null
-        }
-
-        if (handle == null) {
-            callback(callContact)
-            return@ensureBackgroundThread
-        }
-
-        val uri = Uri.decode(handle)
-        if (uri.startsWith("tel:")) {
-            val number = uri.substringAfter("tel:")
-            ContactsHelper(context).getContacts(getAll = true, showOnlyContactsWithNumbers = true) { contacts ->
-                val privateContacts = MyContactsContentProvider.getContacts(context, privateCursor)
-                if (privateContacts.isNotEmpty()) {
-                    contacts.addAll(privateContacts)
-                }
-
-                val contactsWithMultipleNumbers = contacts.filter { it.phoneNumbers.size > 1 }
-                val numbersToContactIDMap = HashMap<String, Int>()
-                contactsWithMultipleNumbers.forEach { contact ->
-                    contact.phoneNumbers.forEach { phoneNumber ->
-                        numbersToContactIDMap[phoneNumber.value] = contact.contactId
-                        numbersToContactIDMap[phoneNumber.normalizedNumber] = contact.contactId
-                    }
-                }
-
-                callContact.number = if (context.config.formatPhoneNumbers) {
-                    number.formatPhoneNumber()
-                } else {
-                    number
-                }
-
-                val contact = contacts.firstOrNull { it.doesHavePhoneNumber(number) }
-                if (contact != null) {
-                    callContact.name = contact.getNameToDisplay()
-                    callContact.photoUri = contact.photoUri
-
-                    if (contact.phoneNumbers.size > 1) {
-                        val specificPhoneNumber = contact.phoneNumbers.firstOrNull { it.value == number }
-                        if (specificPhoneNumber != null) {
-                            callContact.numberLabel = context.getPhoneNumberTypeText(specificPhoneNumber.type, specificPhoneNumber.label)
-                        }
-                    }
-                } else {
-                    callContact.name = callContact.number
-                }
-
-                callback(callContact)
+    val key = callerKey(call)
+    val fallback = placeholder(ctx, key)
+    if (call == null || key.conference || key.address.isBlank() ||
+        key.presentation != TelecomManager.PRESENTATION_ALLOWED || key.scheme !in setOf("tel", "sip")) {
+        callback(fallback)
+        return
+    }
+    val existing = Lookup.calls[call]?.takeIf { it.key == key }
+    if (existing != null) {
+        val cached = existing.completed
+        if (cached != null) callback(cached.copy())
+        else if (existing.callbacks.size < 4) existing.callbacks.add(callback)
+        else callback(fallback)
+        return
+    }
+    val entry = Lookup.Entry(key, callbacks = mutableListOf(callback))
+    Lookup.calls[call] = entry
+    val cancellation = CancellationSignal()
+    val timeout = Runnable {
+        cancellation.cancel()
+        if (Lookup.calls[call] === entry && entry.completed == null) publish(entry, fallback)
+    }
+    try {
+        Lookup.executor.execute {
+            val contact = lookup(ctx, key, fallback, cancellation)
+            Lookup.main.post {
+                Lookup.main.removeCallbacks(timeout)
+                if (Lookup.calls[call] === entry && callerKey(call) == key && entry.completed == null)
+                    publish(entry, contact)
             }
         }
+        Lookup.main.postDelayed(timeout, 2_500L)
+    } catch (_: java.util.concurrent.RejectedExecutionException) {
+        publish(entry, fallback)
+    }
+}
+
+private fun publish(entry: Lookup.Entry, contact: CallContact) {
+    entry.completed = contact.copy()
+    val callbacks = entry.callbacks.toList()
+    entry.callbacks.clear()
+    callbacks.forEach { it(contact.copy()) }
+}
+
+private fun lookup(context: Context, key: CallerKey, fallback: CallContact, signal: CancellationSignal): CallContact {
+    val uri = Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(key.address)).buildUpon()
+        .apply { if (key.scheme == "sip") appendQueryParameter(PhoneLookup.QUERY_PARAMETER_SIP_ADDRESS, "true") }
+        .build()
+    return try {
+        val columns = arrayOf(PhoneLookup.DISPLAY_NAME, PhoneLookup.PHOTO_THUMBNAIL_URI, PhoneLookup.TYPE, PhoneLookup.LABEL)
+        context.contentResolver.query(uri, columns, null, null, null, signal)?.use {
+            if (!it.moveToFirst()) return fallback
+            val name = it.getString(0).orEmpty().safeCallerLabel().ifBlank { fallback.name }
+            val photo = it.getString(1).orEmpty().takeIf { url ->
+                val parsed = Uri.parse(url)
+                parsed.scheme == "content" && parsed.authority == "com.android.contacts"
+            }.orEmpty()
+            val label = if (it.isNull(2)) "" else Phone.getTypeLabel(context.resources, it.getInt(2), it.getString(3))
+                .toString().safeCallerLabel()
+            CallContact(name, photo, fallback.number, label)
+        } ?: fallback
+    } catch (_: RuntimeException) {
+        fallback
     }
 }

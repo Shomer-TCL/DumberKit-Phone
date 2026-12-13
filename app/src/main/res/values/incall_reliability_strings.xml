@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="port_call_action_not_available">That call action is no longer available.</string>
+    <string name="port_call_action_not_confirmed">The phone network did not confirm that change.</string>
+    <string name="port_in_call_number_keys">Use the number keys to send tones during a call.</string>
+    <string name="port_waiting_end_not_confirmed">The first call did not end. The waiting call was not answered.</string>
+    <string name="port_waiting_end_explanation">This will end the current call. The phone will answer the waiting call only if it is still ringing.</string>
+    <string name="port_waiting_ending_current">Waiting for the current call to end.</string>
+    <string name="port_reply_text_unavailable">Text replies are not available for this caller.</string>
+    <string name="port_decline_with_message_requested">Asked the phone to decline and send the reply.</string>
+    <string name="port_dtmf_needs_active_call">Number tones are available once the call is active.</string>
+    <string name="port_dtmf_busy">Number tone not accepted. Wait briefly and try again.</string>
+    <string name="port_dtmf_keypad_entry">Keypad: %1$s</string>
+    <string name="port_select_phone_account_status">Choose a calling account</string>
+    <string name="port_call_updating">Updating call…</string>
+    <string name="port_softkey_headset">Headset</string>
+    <string name="port_duration_ended">%1$s (call ended)</string>
+    <string name="port_end_conference_participant">Disconnect %1$s from this conference?</string>
+    <string name="port_call_details">Call details</string>
+    <string name="port_current_call">Current call: %1$s</string>
+    <string name="port_call_waiting_actions">Menu: call waiting options</string>
+</resources>

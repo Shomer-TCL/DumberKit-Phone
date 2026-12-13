@@ -43,7 +43,7 @@
         android:paddingStart="@dimen/activity_margin"
         android:paddingTop="@dimen/medium_margin"
         android:paddingEnd="@dimen/activity_margin"
-        android:textSize="@dimen/dpad_call_name_text_size"
+        android:textSize="@dimen/incall_name_size"
         tools:text="Caller name" />
 
     <TextView
@@ -169,8 +169,8 @@
 
         <ImageView
             android:id="@+id/caller_avatar"
-            android:layout_width="@dimen/dpad_call_avatar_size"
-            android:layout_height="@dimen/dpad_call_avatar_size"
+            android:layout_width="@dimen/incall_avatar_size"
+            android:layout_height="@dimen/incall_avatar_size"
             android:layout_gravity="center"
             android:contentDescription="@null"
             android:focusable="false"
@@ -188,7 +188,7 @@
         android:layout_height="wrap_content"
         android:gravity="bottom"
         android:orientation="vertical"
-        android:paddingBottom="@dimen/big_margin"
+        android:paddingBottom="@dimen/incall_action_padding"
         android:visibility="gone"
         tools:visibility="visible">
 
@@ -331,8 +331,8 @@
             <FrameLayout
                 android:id="@+id/call_dpad_diamond"
                 android:layoutDirection="ltr"
-                android:layout_width="@dimen/port_call_pad_size"
-                android:layout_height="@dimen/port_call_pad_size"
+                android:layout_width="@dimen/incall_diamond_size"
+                android:layout_height="@dimen/incall_diamond_size"
                 android:background="@drawable/port_call_pad_diamond">
 
                 <ImageView
@@ -351,8 +351,8 @@
 
                 <View
                     android:id="@+id/call_dpad_ok"
-                    android:layout_width="@dimen/port_call_pad_ok_size"
-                    android:layout_height="@dimen/port_call_pad_ok_size"
+                    android:layout_width="@dimen/incall_diamond_ok_size"
+                    android:layout_height="@dimen/incall_diamond_ok_size"
                     android:layout_gravity="center" />
 
                 <ImageView
@@ -390,7 +390,7 @@
         android:id="@+id/incoming_call_holder"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingBottom="@dimen/big_margin"
+        android:paddingBottom="@dimen/incall_action_padding"
         android:gravity="center"
         android:orientation="vertical"
         android:visibility="gone">
