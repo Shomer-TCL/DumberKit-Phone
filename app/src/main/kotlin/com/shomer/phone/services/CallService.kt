@@ -143,7 +143,9 @@ class CallService : InCallService() {
         val call = CallManager.getPrimaryCall()
         val state = call.getStateCompat()
         val ongoing = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING
-        if (call == null || !(ongoing || (state == Call.STATE_RINGING && !call.isOutgoing()))) {
+        if (call == null || !config.outerScreenCaller || !OuterCallScreen.hasOuterDisplay(this) ||
+            !(ongoing || (state == Call.STATE_RINGING && !call.isOutgoing()))
+        ) {
             ++outerGeneration
             outerSurface = null
             OuterCallScreen.hide()

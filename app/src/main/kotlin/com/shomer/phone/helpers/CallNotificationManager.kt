@@ -57,9 +57,10 @@ class CallNotificationManager(private val context: Context) {
         if (surface == previous) return
         val request = policy.beginRefresh()
         val freshRinging = state == Call.STATE_RINGING && (previous?.call !== call || previous.state != state)
+        val fsi = high && (freshRinging || previous?.channel != INCOMING_CHANNEL) && canShowFullScreen()
         // Even an identity change on the same Call publishes a blank placeholder first.
         // No stale name or photo remains after Telecom changes its presentation.
-        publishNotification(null, null, surface, fullscreen = freshRinging && high && canShowFullScreen(), alert = freshRinging)
+        publishNotification(null, null, surface, fullscreen = fsi, alert = freshRinging)
         visible = surface
         getCallContact(context.applicationContext, call) { contact ->
             val avatar = callContactAvatarHelper.getCallContactAvatar(contact)
