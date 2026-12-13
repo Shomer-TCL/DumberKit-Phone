@@ -6,6 +6,7 @@ import com.shomer.phone.R
 import com.shomer.phone.extensions.startCallIntent
 import com.shomer.phone.helpers.CallBackIdentity
 import com.shomer.phone.helpers.CallBackLater
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
 import org.fossify.commons.extensions.toast
 
 /** Explicit private shade action. Opening a card never places a call or removes a reminder. */
@@ -42,6 +43,7 @@ class CallBackActionActivity : SimpleActivity() {
             .setPositiveButton(R.string.port_call_now, null)
             .setOnCancelListener { finish() }
             .show()
+        dialog.applyOwnedKeypadWindow(this)
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (helper.getEntry(id) != entry) {

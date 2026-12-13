@@ -11,6 +11,7 @@ import org.fossify.commons.extensions.onGlobalLayout
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.models.RadioItem
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
 
 /**
  * Same as Commons' RadioGroupDialog, but usable with keys: every option is one full-width D-pad stop with a clear
@@ -62,6 +63,7 @@ class DpadRadioGroupDialog(
         builder.apply {
             activity.setupDialogStuff(view.root, this, titleId) { alertDialog ->
                 dialog = alertDialog
+                alertDialog.applyOwnedKeypadWindow(activity)
             }
         }
 
