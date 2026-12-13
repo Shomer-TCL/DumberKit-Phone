@@ -33,7 +33,9 @@ class CallNotificationManager(private val context: Context) {
     private val callContactAvatarHelper = CallContactAvatarHelper(context)
     private val main = Handler(Looper.getMainLooper())
     private val policy = CallNotificationPolicy()
-    private data class Surface(val call: Call, val state: Int, val channel: String, val identity: CallCallerFingerprint)
+    private data class Surface(
+        val call: Call, val state: Int, val channel: String, val identity: CallCallerFingerprint, val showAnswer: Boolean
+    )
     private var visible: Surface? = null
 
     /** Never wait on the contacts provider before putting call controls on screen. */
@@ -52,7 +54,8 @@ class CallNotificationManager(private val context: Context) {
         val high = state == Call.STATE_RINGING && !lowPriority
         val channel = if (high) INCOMING_CHANNEL else ONGOING_CHANNEL
         ensureChannel(channel)
-        val surface = Surface(call, state, channel, CallCallerFingerprint.capture(call))
+        val surface = Surface(call, state, channel, CallCallerFingerprint.capture(call),
+            state == Call.STATE_RINGING && CallManager.canAnswerWithoutEnding(call))
         val previous = visible
         if (surface == previous) return
         val request = policy.beginRefresh()
@@ -98,7 +101,7 @@ class CallNotificationManager(private val context: Context) {
         val open = PendingIntent.getActivity(context, 0, CallActivity.getStartIntent(context).apply {
             data = actionUri("open", token)
         }, PendingIntent.FLAG_IMMUTABLE)
-        val answer = if (ringing) PendingIntent.getActivity(context, 0, CallActivity.getStartIntent(context).apply {
+        val answer = if (surface.showAnswer) PendingIntent.getActivity(context, 0, CallActivity.getStartIntent(context).apply {
             action = CallNotificationActions.ACTION_ANSWER
             data = actionUri("answer", token)
             putExtra(CallNotificationActions.EXTRA_TOKEN, token)
@@ -122,7 +125,7 @@ class CallNotificationManager(private val context: Context) {
         fun view(name: String, thumbnail: Bitmap?) = RemoteViews(context.packageName, R.layout.call_notification).apply {
             setText(R.id.notification_caller_name, name)
             setText(R.id.notification_call_status, status)
-            setVisibleIf(R.id.notification_accept_call, ringing)
+            setVisibleIf(R.id.notification_accept_call, answer != null)
             if (answer != null) setOnClickPendingIntent(R.id.notification_accept_call, answer)
             setOnClickPendingIntent(R.id.notification_decline_call, decline)
             if (thumbnail != null) setImageViewBitmap(R.id.notification_thumbnail, thumbnail)

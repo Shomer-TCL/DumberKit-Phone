@@ -21,6 +21,13 @@ internal object CallTopology {
         )
     }
 
+    /** Android Telecom may disconnect another live call if its hold capacity is not known. */
+    fun canAnswerWithoutEnding(otherRoots: List<Pair<Int, Boolean>>): Boolean {
+        if (otherRoots.isEmpty()) return true
+        val (state, canHold) = otherRoots.singleOrNull() ?: return false
+        return state == Call.STATE_HOLDING || (state == Call.STATE_ACTIVE && canHold)
+    }
+
     private fun rank(state: Int): Int = when (state) {
         Call.STATE_RINGING -> 0
         Call.STATE_SELECT_PHONE_ACCOUNT, Call.STATE_DIALING, Call.STATE_CONNECTING -> 1

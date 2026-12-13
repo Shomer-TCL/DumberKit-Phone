@@ -41,4 +41,13 @@ class CallTopologyTest {
         val second = Entry(Call.STATE_ACTIVE)
         assertEquals(listOf(second, first), ranked(first, second, previous = second))
     }
+
+    @Test fun uncertainHoldCapacityNeverOffersOneTapAnswerFromShade() {
+        assertTrue(CallTopology.canAnswerWithoutEnding(emptyList()))
+        assertTrue(CallTopology.canAnswerWithoutEnding(listOf(Call.STATE_ACTIVE to true)))
+        assertTrue(CallTopology.canAnswerWithoutEnding(listOf(Call.STATE_HOLDING to false)))
+        assertFalse(CallTopology.canAnswerWithoutEnding(listOf(Call.STATE_ACTIVE to false)))
+        assertFalse(CallTopology.canAnswerWithoutEnding(listOf(Call.STATE_CONNECTING to true)))
+        assertFalse(CallTopology.canAnswerWithoutEnding(listOf(Call.STATE_ACTIVE to true, Call.STATE_HOLDING to true)))
+    }
 }

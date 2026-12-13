@@ -91,7 +91,7 @@ class CallManager {
 
         private fun clearBinding() {
             dtmf.cancel()
-            callbacks.forEach { (target, callback) -> target.unregisterCallback(callback) }
+            callbacks.forEach { (target, callback) -> runCatching { target.unregisterCallback(callback) } }
             callbacks.clear()
             calls.clear()
             remotelyHeldCalls.clear()
@@ -214,6 +214,14 @@ class CallManager {
         internal fun acceptRinging(target: Call): Boolean =
             isPrimaryLive(target) && target.getStateCompat() == Call.STATE_RINGING &&
                 requestCallControl { target.answer(VideoProfile.STATE_AUDIO_ONLY) }
+
+        fun canAnswerWithoutEnding(target: Call): Boolean {
+            if (!isPrimaryLive(target) || target.getStateCompat() != Call.STATE_RINGING) return false
+            val others = rankedCalls().filterNot { it === target }.map {
+                it.getStateCompat() to it.hasCapability(Call.Details.CAPABILITY_HOLD)
+            }
+            return CallTopology.canAnswerWithoutEnding(others)
+        }
 
         /** True when a separate live root is present; conference children aren't waiting calls. */
         fun hasWaitingCall() = rankedCalls().let { it.size > 1 && it.first().getStateCompat() == Call.STATE_RINGING }

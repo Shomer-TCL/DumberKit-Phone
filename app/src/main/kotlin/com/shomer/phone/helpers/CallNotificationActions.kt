@@ -33,7 +33,9 @@ internal object CallNotificationActions {
         val token = intent.getStringExtra(EXTRA_TOKEN)
         intent.removeExtra(EXTRA_TOKEN)
         intent.action = null
-        val bound = take(token)?.takeIf { it.state == Call.STATE_RINGING } ?: return false
+        val bound = take(token)?.takeIf {
+            it.state == Call.STATE_RINGING && CallManager.canAnswerWithoutEnding(it.call)
+        } ?: return false
         return CallManager.acceptRinging(bound.call)
     }
 
