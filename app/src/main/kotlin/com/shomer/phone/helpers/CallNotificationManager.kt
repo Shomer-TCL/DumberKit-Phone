@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.telecom.Call
@@ -54,17 +55,26 @@ class CallNotificationManager(private val context: Context) {
                 cancelNotification()
                 return
             }
-            CallNotificationPolicy.Refresh.KEEP -> return
+            CallNotificationPolicy.Refresh.KEEP -> {
+                retireStaleRingingCard(call, state)
+                return
+            }
             CallNotificationPolicy.Refresh.UPDATE -> Unit
         }
-        if (call == null) return
+        if (call == null) {
+            retireStaleRingingCard(null, state)
+            return
+        }
         val ringing = state == Call.STATE_RINGING
         val preferred = if (ringing && !lowPriority) INCOMING_CHANNEL else ONGOING_CHANNEL
         val alternate = if (preferred == INCOMING_CHANNEL) ONGOING_CHANNEL else INCOMING_CHANNEL
         val channel = when {
             isReadable(preferred) -> preferred
             ringing && isReadable(alternate) -> alternate
-            else -> return
+            else -> {
+                retireStaleRingingCard(call, state, channelAvailable = false)
+                return
+            }
         }
         val surface = Surface(call, state, channel, CallCallerFingerprint.capture(call),
             ringing && CallManager.canAnswerWithoutEnding(call))
@@ -76,7 +86,10 @@ class CallNotificationManager(private val context: Context) {
         val fsi = ringing && !lowPriority && channel == INCOMING_CHANNEL && canShowFullScreen()
         // Publish the new call under a new Android key before retiring the
         // earlier one. Waiting is a new incoming alert, not an ongoing update.
-        if (!publishNotification(null, null, surface, tag, fullscreen = fsi, alert = freshRinging)) return
+        if (!publishNotification(null, null, surface, tag, fullscreen = fsi, alert = freshRinging)) {
+            retireStaleRingingCard(call, state, identityUnchanged = previous?.identity == surface.identity)
+            return
+        }
         if (tag != visibleTag) {
             visibleTag?.let { notificationManager.cancel(it, CALL_NOTIFICATION_ID) }
             notificationManager.cancel(CALL_NOTIFICATION_ID) // legacy untagged card, if present
@@ -109,6 +122,17 @@ class CallNotificationManager(private val context: Context) {
                     }
                 }
             }
+        }
+    }
+
+    private fun retireStaleRingingCard(
+        call: Call?, state: Int, identityUnchanged: Boolean = true, channelAvailable: Boolean = true
+    ) {
+        val old = visible ?: return
+        if (CoverCallNotification.shouldRetire(
+                old.call, old.state, call, state, identityUnchanged, channelAvailable
+            )) {
+            cancelNotification()
         }
     }
 
@@ -175,13 +199,23 @@ class CallNotificationManager(private val context: Context) {
             .setOnlyAlertOnce(!alert)
             .setOngoing(true)
             .setStyle(Notification.DecoratedCustomViewStyle())
+        val genericTitle = context.getString(if (ringing) R.string.dpad_incoming_call else R.string.ongoing_call)
         val public = builder()
-            .setCustomContentView(view(context.getString(if (ringing) R.string.dpad_incoming_call else R.string.ongoing_call), null))
+            .setContentTitle(genericTitle)
+            .setCustomContentView(view(genericTitle, null))
             .build()
         val notice = builder()
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setCustomContentView(view(privateName, avatar))
+        CoverCallNotification.stateFor(state)?.let { coverState ->
+            // Keep the identity in Android's private title; protocol extras carry no caller data.
+            // This is the same Telecom-owned card, never a second alert or a display window.
+            notice.setContentTitle(privateName).addExtras(Bundle().apply {
+                putInt(CoverCallNotification.EXTRA_VERSION, CoverCallNotification.VERSION)
+                putString(CoverCallNotification.EXTRA_STATE, coverState)
+            })
+        }
         if (state == Call.STATE_ACTIVE && call.details.connectTimeMillis > 0L) {
             notice.setWhen(call.details.connectTimeMillis).setShowWhen(true).setUsesChronometer(true)
         }
