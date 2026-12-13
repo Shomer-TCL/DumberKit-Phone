@@ -25,6 +25,7 @@ import com.shomer.phone.receivers.CallActionReceiver
 class CallNotificationManager(private val context: Context) {
     companion object {
         private const val CALL_NOTIFICATION_ID = 42
+        private const val CALL_TAG_PREFIX = "shomer-call-"
         const val ONGOING_CHANNEL = "simple_dialer_call"
         const val INCOMING_CHANNEL = "simple_dialer_call_high_priority"
     }
@@ -37,6 +38,7 @@ class CallNotificationManager(private val context: Context) {
         val call: Call, val state: Int, val channel: String, val identity: CallCallerFingerprint, val showAnswer: Boolean
     )
     private var visible: Surface? = null
+    private var visibleTag: String? = null
 
     /** Never wait on the contacts provider before putting call controls on screen. */
     fun setupNotification(lowPriority: Boolean = false) {
@@ -51,49 +53,67 @@ class CallNotificationManager(private val context: Context) {
             CallNotificationPolicy.Refresh.UPDATE -> Unit
         }
         if (call == null) return
-        val high = state == Call.STATE_RINGING && !lowPriority
-        val channel = if (high) INCOMING_CHANNEL else ONGOING_CHANNEL
-        ensureChannel(channel)
+        val ringing = state == Call.STATE_RINGING
+        val preferred = if (ringing && !lowPriority) INCOMING_CHANNEL else ONGOING_CHANNEL
+        val alternate = if (preferred == INCOMING_CHANNEL) ONGOING_CHANNEL else INCOMING_CHANNEL
+        val channel = when {
+            isReadable(preferred) -> preferred
+            ringing && isReadable(alternate) -> alternate
+            else -> return
+        }
         val surface = Surface(call, state, channel, CallCallerFingerprint.capture(call),
-            state == Call.STATE_RINGING && CallManager.canAnswerWithoutEnding(call))
+            ringing && CallManager.canAnswerWithoutEnding(call))
         val previous = visible
         if (surface == previous) return
         val request = policy.beginRefresh()
-        val freshRinging = state == Call.STATE_RINGING && (previous?.call !== call || previous.state != state)
-        val fsi = high && (freshRinging || previous?.channel != INCOMING_CHANNEL) && canShowFullScreen()
-        // Even an identity change on the same Call publishes a blank placeholder first.
-        // No stale name or photo remains after Telecom changes its presentation.
-        publishNotification(null, null, surface, fullscreen = fsi, alert = freshRinging)
+        val freshRinging = ringing && (previous?.call !== call || previous.state != state)
+        val tag = visibleTag?.takeIf { previous?.call === call } ?: CALL_TAG_PREFIX + java.util.UUID.randomUUID()
+        val fsi = ringing && !lowPriority && channel == INCOMING_CHANNEL && canShowFullScreen()
+        // Publish the new call under a new Android key before retiring the
+        // earlier one. Waiting is a new incoming alert, not an ongoing update.
+        if (!publishNotification(null, null, surface, tag, fullscreen = fsi, alert = freshRinging)) return
+        if (tag != visibleTag) {
+            visibleTag?.let { notificationManager.cancel(it, CALL_NOTIFICATION_ID) }
+            notificationManager.cancel(CALL_NOTIFICATION_ID) // legacy untagged card, if present
+            cancelOtherCallCards(keep = tag)
+        }
+        visibleTag = tag
         visible = surface
-        getCallContact(context.applicationContext, call) { contact ->
-            val avatar = callContactAvatarHelper.getCallContactAvatar(contact)
-            main.post {
-                val current = CallManager.getPrimaryCall()
-                if (policy.shouldPublish(request, call, state, current, current.getStateCompat())) {
-                    // Enrichment is silent and must not open a second full-screen window.
-                    publishNotification(contact, avatar, surface, fullscreen = false, alert = false)
+        runCatching {
+            getCallContact(context.applicationContext, call) { contact ->
+                val avatar = callContactAvatarHelper.getCallContactAvatar(contact)
+                main.post {
+                    val current = CallManager.getPrimaryCall()
+                    if (policy.shouldPublish(request, call, state, current, current.getStateCompat())) {
+                        // Keep the same key and FSI token: a fast enrichment
+                        // cannot remove a still-pending original FSI request.
+                        publishNotification(contact, avatar, surface, tag, fullscreen = fsi, alert = false)
+                    }
                 }
             }
         }
     }
 
-    fun canShowFullScreen(): Boolean {
-        ensureChannel(INCOMING_CHANNEL)
+    private fun isReadable(channelId: String): Boolean {
+        ensureChannel(channelId)
         if (!notificationManager.areNotificationsEnabled()) return false
-        val channel = notificationManager.getNotificationChannel(INCOMING_CHANNEL) ?: return false
-        if (channel.importance < NotificationManager.IMPORTANCE_HIGH) return false
-        if (Build.VERSION.SDK_INT >= 28 && channel.group?.let {
+        val channel = notificationManager.getNotificationChannel(channelId) ?: return false
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        return Build.VERSION.SDK_INT < 28 || channel.group?.let {
             notificationManager.getNotificationChannelGroup(it)?.isBlocked
-        } == true) return false
-        return Build.VERSION.SDK_INT < 34 || notificationManager.canUseFullScreenIntent()
+        } != true
     }
+
+    fun canShowFullScreen(): Boolean = isReadable(INCOMING_CHANNEL) &&
+        (notificationManager.getNotificationChannel(INCOMING_CHANNEL)?.importance ?: 0) >= NotificationManager.IMPORTANCE_HIGH &&
+        (Build.VERSION.SDK_INT < 34 || notificationManager.canUseFullScreenIntent())
 
     private fun actionUri(kind: String, token: String) =
         Uri.Builder().scheme("shomer-phone").authority("call-notification").appendPath(kind).appendPath(token).build()
 
     private fun publishNotification(
-        contact: CallContact?, avatar: Bitmap?, surface: Surface, fullscreen: Boolean, alert: Boolean
-    ) {
+        contact: CallContact?, avatar: Bitmap?, surface: Surface, tag: String, fullscreen: Boolean, alert: Boolean
+    ): Boolean {
         val (call, state, channel) = surface
         val token = CallNotificationActions.bind(call, state)
         val ringing = state == Call.STATE_RINGING
@@ -148,7 +168,18 @@ class CallNotificationManager(private val context: Context) {
             notice.setWhen(call.details.connectTimeMillis).setShowWhen(true).setUsesChronometer(true)
         }
         if (fullscreen) notice.setFullScreenIntent(open, true)
-        runCatching { notificationManager.notify(CALL_NOTIFICATION_ID, notice.build()) }
+        return runCatching { notificationManager.notify(tag, CALL_NOTIFICATION_ID, notice.build()) }.isSuccess
+    }
+
+    private fun cancelOtherCallCards(keep: String?) {
+        runCatching {
+            for (card in notificationManager.activeNotifications) {
+                val tag = card.tag
+                if (card.id == CALL_NOTIFICATION_ID && tag != keep &&
+                    (tag == null || tag.startsWith(CALL_TAG_PREFIX))
+                ) notificationManager.cancel(tag, CALL_NOTIFICATION_ID)
+            }
+        }
     }
 
     private fun ensureChannel(channel: String) {
@@ -164,7 +195,10 @@ class CallNotificationManager(private val context: Context) {
     fun cancelNotification() {
         policy.beginRefresh()
         visible = null
+        visibleTag?.let { notificationManager.cancel(it, CALL_NOTIFICATION_ID) }
+        visibleTag = null
         CallNotificationActions.clear()
         notificationManager.cancel(CALL_NOTIFICATION_ID)
+        cancelOtherCallCards(keep = null)
     }
 }
