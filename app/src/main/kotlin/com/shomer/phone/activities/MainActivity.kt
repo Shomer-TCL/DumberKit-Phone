@@ -13,7 +13,6 @@ import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
-import android.os.LocaleList
 import android.os.Looper
 import android.telecom.Call
 import android.view.KeyEvent
@@ -52,9 +51,10 @@ import com.shomer.phone.adapters.RecentCallsAdapter
 import com.shomer.phone.adapters.ViewPagerAdapter
 import com.shomer.phone.databinding.ActivityMainBinding
 import com.shomer.phone.dialogs.ChangeSortingDialog
+import com.shomer.phone.dialogs.chooseContactNumber
+import com.shomer.phone.dpad.isOk
 import com.shomer.phone.dialogs.DpadLetterDialog
 import com.shomer.phone.dialogs.FilterContactSourcesDialog
-import com.shomer.phone.extensions.clearMissedCalls
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.isOwnDefaultDialer
 import com.shomer.phone.extensions.launchCreateNewContactIntent
@@ -91,8 +91,8 @@ import org.greenrobot.eventbus.ThreadMode
 import java.util.Locale
 
 /**
- * Tabs Call history / Contacts / Favorites for keypad phones, laid out and controlled like DumberKit Contacts:
- * a top bar with "Ab" (jump to letter), search and menu, ←/→ switch the tabs, a digit opens dialing with it.
+ * Keypad-first call history. Contacts and Favorites are opened from the menu;
+ * a digit opens the Dialpad and holds remain tied to the original key press.
  */
 class MainActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityMainBinding::inflate)
@@ -328,9 +328,7 @@ class MainActivity : SimpleActivity() {
         binding.mainMore.setOnClickListener { showMoreMenu() }
         binding.mainSearchClose.setOnClickListener { closeSearch() }
 
-        // Traditional T9 and similar keyboards: "visible password" disables predictive mode, so names are typed
-        // letter by letter (ABC), and the locale hint switches to English just for this field
-        binding.mainSearchInput.imeHintLocales = LocaleList(Locale.ENGLISH)
+        // Let the user's active IME language enter the same scripts the contact lists show.
 
         binding.mainSearchInput.doAfterTextChanged { text ->
             if (isSearchOpen && !searchFromHistory) {
@@ -352,7 +350,8 @@ class MainActivity : SimpleActivity() {
 
     private fun showMoreMenu() {
         invalidateDeferredFocus()
-        dpadPopupMenu(binding.mainMore).apply {
+        val anchor = if (isSearchOpen) binding.mainSearchClose else binding.mainMore
+        dpadPopupMenu(anchor).apply {
             inflate(R.menu.menu)
             refreshMenuItems(menu)
             setOnMenuItemClickListener { onMenuItemClicked(it) }
@@ -365,7 +364,8 @@ class MainActivity : SimpleActivity() {
         menu.apply {
             // the dialpad has its own button in the top bar
             findItem(R.id.dpad_dialpad).isVisible = false
-            findItem(R.id.port_open_contacts).isVisible = currentFragment is RecentsFragment && visibleTabs(config.showTabs).contains(TAB_CONTACTS)
+            findItem(R.id.port_open_contacts).isVisible = currentFragment !is ContactsFragment
+            findItem(R.id.port_open_favorites).isVisible = currentFragment !is FavoritesFragment
             findItem(R.id.clear_call_history).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_search_history).isVisible = currentFragment is RecentsFragment
             findItem(R.id.port_call_stats).isVisible = currentFragment is RecentsFragment
@@ -390,6 +390,7 @@ class MainActivity : SimpleActivity() {
         when (menuItem.itemId) {
             R.id.dpad_dialpad -> launchDialpad()
             R.id.port_open_contacts -> openContactsPage()
+            R.id.port_open_favorites -> openPage(TAB_FAVORITES)
             R.id.clear_call_history -> clearCallHistory()
             R.id.port_call_filter -> showCallFilterDialog()
             R.id.port_call_stats -> CallStatsDialog(this)
@@ -412,6 +413,8 @@ class MainActivity : SimpleActivity() {
 
     /** [historyOnly]: "Search call history" from the menu looks in the calls themselves, not in the contacts. */
     private fun openSearch(historyOnly: Boolean = false) {
+        invalidateDeferredFocus()
+        val request = ++searchUiGeneration
         searchFromHistory = !historyOnly && getCurrentFragment() is RecentsFragment && visibleTabs(config.showTabs).contains(TAB_CONTACTS)
         if (!isSearchOpen) {
             getAllFragments().forEach { it?.finishActMode() }
@@ -422,7 +425,7 @@ class MainActivity : SimpleActivity() {
         binding.mainSearchInput.apply {
             setText("")
             moveFocusOutOfList { requestFocus() }
-            showSearchKeyboard(this)
+            showSearchKeyboard(this, request)
         }
         if (!searchFromHistory) {
             getCurrentFragment()?.onSearchQueryChanged("")
@@ -430,23 +433,25 @@ class MainActivity : SimpleActivity() {
     }
 
     /** Connects the phone's keyboard (e.g. Traditional T9) right away, so it's active before the first key press. */
-    private fun showSearchKeyboard(input: EditText, attemptsLeft: Int = 10) {
+    private var searchUiGeneration = 0L
+    private fun showSearchKeyboard(input: EditText, request: Long, attemptsLeft: Int = 10) {
         input.postDelayed({
-            if (!isSearchOpen || isDestroyed) {
+            if (request != searchUiGeneration || !isSearchOpen || !input.isFocused || isFinishing || isDestroyed) {
                 return@postDelayed
             }
 
             val inputMethodManager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
             if (!input.hasWindowFocus() || !inputMethodManager.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)) {
                 if (attemptsLeft > 0) {
-                    showSearchKeyboard(input, attemptsLeft - 1)
+                    showSearchKeyboard(input, request, attemptsLeft - 1)
                 }
             }
         }, 50)
     }
 
-    private fun closeSearch() {
+    private fun closeSearch(restoreList: Boolean = true) {
         invalidateDeferredFocus()
+        val request = ++searchUiGeneration
         if (!isSearchOpen) {
             return
         }
@@ -457,10 +462,12 @@ class MainActivity : SimpleActivity() {
         binding.mainSearchBar.beGone()
         binding.mainToolbar.beVisible()
         getAllFragments().forEach { it?.onSearchClosed() }
-        binding.root.post {
-            if (!focusCurrentList()) {
-                binding.mainSearch.requestFocus()
-            }
+        val navigation = focusNavigation
+        val original = getCurrentFragment()
+        if (restoreList) binding.root.post {
+            if (request != searchUiGeneration || navigation != focusNavigation || isSearchOpen ||
+                original !== getCurrentFragment() || !hasWindowFocus()) return@post
+            if (!focusCurrentList()) binding.mainSearch.requestFocus()
         }
     }
 
@@ -478,20 +485,27 @@ class MainActivity : SimpleActivity() {
     private var searchFromHistory = false
 
     /** "Contacts" in the menu: the contacts list, on its first row. Back returns to the call history. */
-    private fun openContactsPage() {
-        val contactsTab = visibleTabs(config.showTabs).indexOf(TAB_CONTACTS)
-        if (contactsTab >= 0) {
-            switchTab(contactsTab - binding.viewPager.currentItem)
+    private fun openContactsPage() = openPage(TAB_CONTACTS)
+
+    private fun openPage(page: Int) {
+        val index = visibleTabs(config.showTabs).indexOf(page)
+        if (index < 0) return
+        closeSearch(restoreList = false)
+        switchTab(index - binding.viewPager.currentItem)
+        if (page == TAB_FAVORITES) {
+            val navigation = focusNavigation
+            getFavoritesFragment()?.refreshItems {
+                if (navigation == focusNavigation && getCurrentFragment() is FavoritesFragment &&
+                    binding.viewPager.isFocused) focusCurrentList()
+            }
         }
     }
 
-    /** Back on the contacts list goes to the call history, on its first row. */
+    /** Back on either contact page returns to History. */
     private fun backToHistory(): Boolean {
         val historyTab = visibleTabs(config.showTabs).indexOf(TAB_CALL_HISTORY)
-        if (getCurrentFragment() !is ContactsFragment || historyTab < 0) {
-            return false
-        }
-
+        val current = getCurrentFragment() ?: return false
+        if (current is RecentsFragment || historyTab < 0) return false
         switchTab(historyTab - binding.viewPager.currentItem)
         return true
     }
@@ -504,8 +518,10 @@ class MainActivity : SimpleActivity() {
 
         binding.viewPager.setCurrentItem(contactsTab, false)
         val navigation = focusNavigation
+        val request = searchUiGeneration
         binding.root.post {
-            if (navigation == focusNavigation && binding.viewPager.currentItem == contactsTab) then()
+            if (navigation == focusNavigation && request == searchUiGeneration && isSearchOpen &&
+                binding.viewPager.currentItem == contactsTab && hasWindowFocus()) then()
         }
     }
 
@@ -551,7 +567,7 @@ class MainActivity : SimpleActivity() {
      * to the toolbar. Put it back on the row unless we moved it away on purpose.
      */
     /** The row keepFocusInList puts the focus back on; forgotten when the tab changes (it was the other tab's row). */
-    private var lastListPosition = -1
+    private var lastListIdentity: RowIdentity? = null
 
     /** While a tab switch puts the focus on the first row nothing else moves it (keepFocusInList stays out). */
     private var switchingTabs = false
@@ -570,24 +586,25 @@ class MainActivity : SimpleActivity() {
                 releaseEmptyTabFocus()
             }
             when {
-                item != null -> lastListPosition = list.getChildAdapterPosition(item)
-                switchingTabs || allowLeavingList || newFocus == null || newFocus.isInside(binding.viewPager) -> lastListPosition = -1
-                lastListPosition >= 0 -> {
-                    // move it back right away, before the next frame, so the toolbar doesn't flash as focused
-                    val position = lastListPosition
+                item != null -> {
+                    lastListIdentity = list.identityAt(list.getChildAdapterPosition(item))
+                }
+                switchingTabs || allowLeavingList || newFocus == null || newFocus.isInside(binding.viewPager) -> {
+                    lastListIdentity = null
+                }
+                lastListIdentity != null -> {
+                    val expected = lastListIdentity
+                    val position = list.positionOf(expected)
                     val row = list.findViewHolderForAdapterPosition(position)?.itemView
-                    if (row != null) {
+                    if (row != null && position >= 0) {
                         row.requestFocus()
-                    } else {
+                    } else if (position >= 0) {
                         val navigation = focusNavigation
                         list.post {
                             if (navigation != focusNavigation || getCurrentFragment()?.getListView() !== list ||
-                                currentFocus !== newFocus || !list.hasWindowFocus()
-                            ) return@post
-                            // the rows are gone (call history cleared): the empty tab keeps the arrows working
-                            if (!switchingTabs && !list.focusItem(position) && getCurrentFragment()?.focusContent() != true) {
-                                holdFocusInEmptyTab()
-                            }
+                                currentFocus !== newFocus || !list.hasWindowFocus() || switchingTabs) return@post
+                            val currentPosition = list.positionOf(expected)
+                            if (currentPosition >= 0) list.focusItem(currentPosition)
                         }
                     }
                 }
@@ -744,7 +761,7 @@ class MainActivity : SimpleActivity() {
         val fragment = getAllFragments().getOrNull(target)
         val list = fragment?.getListView()
         switchingTabs = true
-        lastListPosition = -1
+        lastListIdentity = null
         // the old tab's row loses the focus: with the top bar out of reach for a moment it can't land on "Ab"
         toolbarButtons.forEach { it.isFocusable = false }
         // the pager takes the focus itself, not one of its rows
@@ -758,7 +775,7 @@ class MainActivity : SimpleActivity() {
             toolbarButtons.forEach { it.isFocusable = true }
             binding.viewPager.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             binding.viewPager.isFocusable = false
-            lastListPosition = -1
+                lastListIdentity = null
             switchingTabs = false
         }
 
@@ -798,20 +815,44 @@ class MainActivity : SimpleActivity() {
 
     // ---- keys ----
 
-    private fun getFocusedItem(): Any? {
-        val list = getCurrentFragment()?.getListView() ?: return null
-        val position = list.focusedAdapterPosition()
-        return when (val adapter = list.adapter) {
-            is ContactsAdapter -> adapter.contacts.getOrNull(position)
-            is RecentCallsAdapter -> adapter.currentList.getOrNull(position) as? RecentCall
-            else -> null
-        }
+    private sealed interface RowIdentity {
+        data class ContactRow(val rawId: Int, val contactId: Int, val source: String) : RowIdentity
+        data class CallRow(val id: Int, val time: Long) : RowIdentity
     }
+
+    private fun RecyclerView.itemAt(position: Int): Any? = when (val adapter = adapter) {
+        is ContactsAdapter -> adapter.contacts.getOrNull(position)
+        is RecentCallsAdapter -> adapter.currentList.getOrNull(position) as? RecentCall
+        else -> null
+    }
+
+    private fun RecyclerView.identityAt(position: Int): RowIdentity? = when (val item = itemAt(position)) {
+        is Contact -> RowIdentity.ContactRow(item.rawId, item.contactId, item.source)
+        is RecentCall -> RowIdentity.CallRow(item.id, item.startTS)
+        else -> null
+    }
+
+    private fun RecyclerView.positionOf(identity: RowIdentity?): Int {
+        if (identity == null) return RecyclerView.NO_POSITION
+        return (0 until (adapter?.itemCount ?: 0)).firstOrNull { identityAt(it) == identity } ?: RecyclerView.NO_POSITION
+    }
+
+    override fun focusedActionIdentity(view: View?): Any? {
+        val list = getCurrentFragment()?.getListView() ?: return null
+        val row = view?.let { list.findContainingItemView(it) } ?: return null
+        return list.identityAt(list.getChildAdapterPosition(row))
+    }
+
+    private fun getFocusedItem(): Any? = getCurrentFragment()?.getListView()?.let { it.itemAt(it.focusedAdapterPosition()) }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // A held arrow may repeat while the list is just waiting for its next row to lay out.
         // Fresh navigation cancels; repeats don't drop the temporary focus anchor.
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) invalidateDeferredFocus()
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (!isOk(event.keyCode)) cancelOkGesture()
+            invalidateDeferredFocus()
+            if (focusListOnStart) startFocusDone()
+        }
         val inEditText = currentFocus is EditText
 
         // open the popup and the letter grid on key up, otherwise the new window receives the key up and stops
@@ -962,8 +1003,17 @@ class MainActivity : SimpleActivity() {
                         // typed in the call history: now the matching contacts
                         searchFromHistory = false
                         switchToContacts {
-                            getCurrentFragment()?.onSearchQueryChanged(getCurrentQuery())
-                            binding.root.post { focusCurrentList(0) }
+                            val current = getCurrentFragment()
+                            current?.onSearchQueryChanged(getCurrentQuery())
+                            val history = focusNavigation
+                            val request = searchUiGeneration
+                            val query = getCurrentQuery()
+                            binding.root.post {
+                                if (history == focusNavigation && request == searchUiGeneration && isSearchOpen &&
+                                    query == getCurrentQuery() && current === getCurrentFragment() && hasWindowFocus()) {
+                                    focusCurrentList(0)
+                                }
+                            }
                         }
                     } else {
                         focusCurrentList(0)
@@ -994,6 +1044,7 @@ class MainActivity : SimpleActivity() {
                 when (val item = getFocusedItem()) {
                     is Contact -> startCallWithConfirmationCheck(item)
                     is RecentCall -> if (!item.isUnknownNumber) startCallWithConfirmationCheck(item.phoneNumber, item.name)
+                        else toast(R.string.port_phone_no_action_number)
                     // nothing picked: the dialer, like the green key on the home screen
                     else -> launchDialpad()
                 }
@@ -1009,8 +1060,9 @@ class MainActivity : SimpleActivity() {
                 }
 
                 when (val item = getFocusedItem()) {
-                    is Contact -> item.getPrimaryNumber()?.let { launchSendSMSIntent(it) }
+                    is Contact -> chooseContactNumber(item, smsOnly = true) { launchSendSMSIntent(it) }
                     is RecentCall -> if (!item.isUnknownNumber) launchSendSMSIntent(item.phoneNumber)
+                        else toast(R.string.port_phone_no_action_number)
                     else -> launchDialpad("#")
                 }
                 return true
@@ -1045,6 +1097,8 @@ class MainActivity : SimpleActivity() {
         }
 
         intent.removeExtra(EXTRA_SHOW_MISSED_CALLS)
+        closeSearch(restoreList = false)
+        showCallHistoryTab()
         binding.viewPager.post {
             getRecentsFragment()?.setCallFilter(CALL_FILTER_MISSED)
         }
@@ -1182,9 +1236,6 @@ class MainActivity : SimpleActivity() {
                 }
                 updateBottomTabItemColors(it.customView, true, getTabDrawableIds(true)[it.position])
 
-                if (getCurrentFragment() is RecentsFragment) {
-                    clearMissedCalls()
-                }
             }
         )
 
@@ -1205,15 +1256,13 @@ class MainActivity : SimpleActivity() {
         return resources.getColoredDrawableWithColor(drawableId, getProperTextColor())
     }
 
-    private fun getTabLabel(tab: Int): String {
-        val stringId = when (tab) {
-            TAB_CONTACTS -> R.string.contacts_tab
-            TAB_FAVORITES -> R.string.favorites_tab
-            else -> R.string.call_history_tab
-        }
-
-        return resources.getString(stringId)
+    private fun getTabLabelId(tab: Int): Int = when (tab) {
+        TAB_CONTACTS -> R.string.contacts_tab
+        TAB_FAVORITES -> R.string.favorites_tab
+        else -> R.string.call_history_tab
     }
+
+    private fun getTabLabel(tab: Int): String = getString(getTabLabelId(tab))
 
     private fun refreshItems() {
         if (isDestroyed || isFinishing) {
@@ -1228,6 +1277,8 @@ class MainActivity : SimpleActivity() {
                 mainTabsHolder.getTabAt(viewPager.currentItem)?.select()
                 viewPager.addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
                     override fun onPageSelected(position: Int) {
+                        val tab = visibleTabs(config.showTabs).getOrNull(position) ?: return
+                        binding.mainTitle.text = getString(if (tab == TAB_CALL_HISTORY) R.string.app_launcher_name else getTabLabelId(tab))
                         invalidateDeferredFocus()
                         mainTabsHolder.getTabAt(position)?.select()
                         getAllFragments().forEach { it?.finishActMode() }
@@ -1287,7 +1338,7 @@ class MainActivity : SimpleActivity() {
         val loadContacts = {
             cacheContacts()
             getContactsFragment()?.refreshItems()
-            getFavoritesFragment()?.refreshItems()
+            if (getCurrentFragment() is FavoritesFragment) getFavoritesFragment()?.refreshItems()
         }
 
         if (recents == null) {
@@ -1312,8 +1363,10 @@ class MainActivity : SimpleActivity() {
             return
         }
 
+        val navigation = focusNavigation
         binding.root.postDelayed({
-            if (!focusListOnStart || isSearchOpen) {
+            if (!focusListOnStart || isSearchOpen || isFinishing || isDestroyed ||
+                navigation != focusNavigation) {
                 return@postDelayed
             }
 

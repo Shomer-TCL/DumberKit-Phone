@@ -37,6 +37,8 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
     RefreshItemsListener {
     private lateinit var binding: FragmentLettersLayoutBinding
     private var allContacts = ArrayList<Contact>()
+    private var loadGeneration = 0L
+    private var query = ""
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -52,7 +54,14 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
         }
 
         binding.fragmentPlaceholder.text = context.getString(placeholderResId)
-        binding.fragmentPlaceholder2.beGone()
+        binding.fragmentPlaceholder2.apply {
+            text = context.getString(R.string.request_access)
+            setOnClickListener {
+                activity?.handlePermission(PERMISSION_READ_CONTACTS) { granted ->
+                    if (granted) refreshItems()
+                }
+            }
+        }
     }
 
     override fun setupColors(textColor: Int, primaryColor: Int, properPrimaryColor: Int) {
@@ -69,50 +78,59 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
     }
 
     override fun refreshItems(invalidate: Boolean, callback: (() -> Unit)?) {
+        val owner = activity ?: return
+        val request = ++loadGeneration
+        if (!context.hasPermission(PERMISSION_READ_CONTACTS)) {
+            allContacts.clear()
+            renderQuery()
+            callback?.invoke()
+            return
+        }
+        val ignored = context.baseConfig.ignoredContactSources.toSet()
         ContactsHelper(context).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
-            allContacts = contacts
-
-            if (SMT_PRIVATE !in context.baseConfig.ignoredContactSources) {
-                val privateCursor = context?.getMyContactsCursor(favoritesOnly = true, withPhoneNumbersOnly = true)
-                val privateContacts = MyContactsContentProvider.getContacts(context, privateCursor).map {
-                    it.copy(starred = 1)
-                }
-                if (privateContacts.isNotEmpty()) {
-                    allContacts.addAll(privateContacts)
-                    allContacts.sort()
-                }
-            }
-            val favorites = contacts.filter { it.starred == 1 } as ArrayList<Contact>
-
-            allContacts = if (activity!!.config.isCustomOrderSelected) {
-                sortByCustomOrder(favorites)
-            } else {
-                favorites
-            }
-
-            activity?.runOnUiThread {
-                gotContacts(allContacts)
+            val privateFavorites = if (SMT_PRIVATE !in ignored) {
+                runCatching {
+                    val cursor = context.getMyContactsCursor(favoritesOnly = true, withPhoneNumbersOnly = true)
+                    MyContactsContentProvider.getContacts(context, cursor).map { it.copy(starred = 1) }
+                }.getOrDefault(emptyList())
+            } else emptyList()
+            val favorites = (contacts.filter { it.starred == 1 && it.source !in ignored } + privateFavorites)
+                .distinctBy { Triple(it.rawId, it.contactId, it.source) }
+            val ordered = if (owner.config.isCustomOrderSelected) sortByCustomOrder(favorites) else ArrayList(favorites)
+            owner.runOnUiThread {
+                if (request != loadGeneration || activity !== owner || !isAttachedToWindow ||
+                    owner.isFinishing || owner.isDestroyed) return@runOnUiThread
+                allContacts = if (context.hasPermission(PERMISSION_READ_CONTACTS)) ordered else arrayListOf()
+                renderQuery()
                 callback?.invoke()
             }
         }
     }
 
+    override fun onDetachedFromWindow() {
+        ++loadGeneration
+        super.onDetachedFromWindow()
+    }
+
     private fun gotContacts(contacts: ArrayList<Contact>) {
         setupLetterFastScroller(contacts)
+        val permitted = context.hasPermission(PERMISSION_READ_CONTACTS)
         binding.apply {
-            if (contacts.isEmpty()) {
-                fragmentPlaceholder.beVisible()
-                fragmentList.beGone()
-            } else {
-                fragmentPlaceholder.beGone()
-                fragmentList.beVisible()
-
-                updateListAdapter()
-            }
+            fragmentPlaceholder.setText(when {
+                !permitted -> R.string.could_not_access_contacts
+                query.isNotBlank() -> R.string.no_items_found
+                else -> R.string.no_contacts_found
+            })
+            fragmentPlaceholder.beVisibleIf(contacts.isEmpty())
+            fragmentPlaceholder2.beVisibleIf(!permitted)
+            fragmentList.beVisibleIf(contacts.isNotEmpty())
+        }
+        if (contacts.isNotEmpty()) updateListAdapter(contacts) else {
+            (binding.fragmentList.adapter as? ContactsAdapter)?.updateItems(contacts)
         }
     }
 
-    private fun updateListAdapter() {
+    private fun updateListAdapter(rows: ArrayList<Contact>) {
         val viewType = context.config.viewType
         setViewType(viewType)
 
@@ -120,7 +138,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
         if (currAdapter == null) {
             ContactsAdapter(
                 activity = activity as SimpleActivity,
-                contacts = allContacts,
+                contacts = rows,
                 recyclerView = binding.fragmentList,
                 refreshItemsListener = this,
                 viewType = viewType,
@@ -153,7 +171,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
             }
         } else {
             currAdapter.viewType = viewType
-            currAdapter.updateItems(allContacts)
+            currAdapter.updateItems(rows, query)
         }
     }
 
@@ -173,7 +191,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
 
         val orderList = Converters().jsonToStringList(favoritesOrder)
         val map = orderList.withIndex().associate { it.value to it.index }
-        val sorted = favorites.sortedBy { map[it.contactId.toString()] }
+        val sorted = favorites.sortedBy { map[it.contactId.toString()] ?: Int.MAX_VALUE }
 
         return ArrayList(sorted)
     }
@@ -192,22 +210,26 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
     }
 
     override fun onSearchClosed() {
-        binding.fragmentPlaceholder.beVisibleIf(allContacts.isEmpty())
-        (binding.fragmentList.adapter as? ContactsAdapter)?.updateItems(allContacts)
-        setupLetterFastScroller(allContacts)
+        query = ""
+        renderQuery()
     }
 
     override fun onSearchQueryChanged(text: String) {
-        val fixedText = text.trim().replace("\\s+".toRegex(), " ")
-        val contacts = allContacts.filter {
-            it.name.contains(fixedText, true) || (text.toLongOrNull() != null && it.doesContainPhoneNumber(fixedText))
-        }.sortedByDescending {
-            it.name.startsWith(fixedText, true)
-        }.toMutableList() as ArrayList<Contact>
+        query = text.trim().replace("""\s+""".toRegex(), " ")
+        renderQuery()
+    }
 
-        binding.fragmentPlaceholder.beVisibleIf(contacts.isEmpty())
-        (binding.fragmentList.adapter as? ContactsAdapter)?.updateItems(contacts, fixedText)
-        setupLetterFastScroller(contacts)
+    private fun renderQuery() {
+        val permitted = context.hasPermission(PERMISSION_READ_CONTACTS)
+        val rows = when {
+            !permitted -> arrayListOf()
+            query.isBlank() -> ArrayList(allContacts)
+            else -> allContacts.filter {
+                it.getNameToDisplay().contains(query, true) ||
+                    it.nickname.contains(query, true) || it.doesContainPhoneNumber(query)
+            }.sortedByDescending { it.getNameToDisplay().startsWith(query, true) }.toCollection(ArrayList())
+        }
+        gotContacts(rows)
     }
 
     private fun setViewType(viewType: Int) {

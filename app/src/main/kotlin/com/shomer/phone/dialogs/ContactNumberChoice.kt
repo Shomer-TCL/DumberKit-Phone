@@ -12,11 +12,12 @@ import org.fossify.commons.models.contacts.Contact
 internal fun SimpleActivity.chooseContactNumber(
     contact: Contact,
     typed: String = "",
+    smsOnly: Boolean = false,
     action: (String) -> Unit
 ) {
     val choices = contact.phoneNumbers.mapNotNull { phone ->
         val number = phone.normalizedNumber.ifBlank { phone.value }.trim()
-        if (number.isBlank()) null else {
+        if (number.isBlank() || (smsOnly && !SMS_NUMBER.matches(number))) null else {
             val shown = phone.value.ifBlank { number }
             val label = getPhoneNumberTypeText(phone.type, phone.label)
             number to if (label.isBlank()) shown else getString(R.string.port_dialpad_number_with_label, shown, label)
@@ -36,3 +37,5 @@ internal fun SimpleActivity.chooseContactNumber(
         }
     }
 }
+
+private val SMS_NUMBER = Regex("""\+?[0-9][0-9 .()-]{0,39}""")

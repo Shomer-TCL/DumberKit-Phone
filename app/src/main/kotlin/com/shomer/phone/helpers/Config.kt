@@ -11,6 +11,7 @@ import com.google.gson.reflect.TypeToken
 import org.fossify.commons.helpers.BaseConfig
 import org.fossify.commons.helpers.TAB_CALL_HISTORY
 import org.fossify.commons.helpers.TAB_CONTACTS
+import org.fossify.commons.helpers.TAB_FAVORITES
 import com.shomer.phone.extensions.getPhoneAccountHandleModel
 import com.shomer.phone.extensions.putPhoneAccountHandle
 import com.shomer.phone.models.SpeedDial
@@ -132,8 +133,8 @@ class Config(context: Context) : BaseConfig(context) {
     }
 
     var showTabs: Int
-        // DumberKit: only the call history; the contacts list stays as a page reached from the menu, never a tab
-        get() = TAB_CALL_HISTORY or TAB_CONTACTS
+        // History remains the launch page. Contacts and Favorites are reached from the menu.
+        get() = TAB_CALL_HISTORY or TAB_CONTACTS or TAB_FAVORITES
         set(showTabs) = prefs.edit().putInt(SHOW_TABS, showTabs).apply()
 
     var groupSubsequentCalls: Boolean
