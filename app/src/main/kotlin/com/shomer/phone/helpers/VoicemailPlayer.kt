@@ -40,7 +40,7 @@ internal object VoicemailPlayer {
             .setAudioAttributes(attributes)
             .setOnAudioFocusChangeListener({ change ->
                 val session = target
-                if (change <= AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && session != null) finish(session)
+                if (change < 0 && session != null) finish(session)
             }, main).build()
         val session = Session(owner, uri, player, audio, request)
         target = session

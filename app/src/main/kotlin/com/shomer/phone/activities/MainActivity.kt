@@ -105,7 +105,9 @@ class MainActivity : SimpleActivity() {
     private var isFirstResume = true
     private var appliedListColors: Pair<Int, Int>? = null
     private var allowLeavingList = false
-    var cachedContacts = ArrayList<Contact>()
+    var cachedContacts: List<Contact> = emptyList()
+        private set
+    private var contactsCacheGeneration = 0L
 
     private val firstRunPreferences by lazy { getSharedPreferences("phone_setup_prompts", MODE_PRIVATE) }
 
@@ -1445,24 +1447,30 @@ class MainActivity : SimpleActivity() {
     }
 
     fun cacheContacts() {
-        val privateCursor = getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
+        val generation = ++contactsCacheGeneration
+        if (!hasPermission(PERMISSION_READ_CONTACTS)) {
+            cachedContacts = emptyList()
+            getRecentsFragment()?.contactsLoaded()
+            return
+        }
+        val allowedSources = config.ignoredContactSources.toSet()
         ContactsHelper(this).getContacts(getAll = true, showOnlyContactsWithNumbers = true) { contacts ->
-            if (SMT_PRIVATE !in config.ignoredContactSources) {
-                val privateContacts = MyContactsContentProvider.getContacts(this, privateCursor)
-                if (privateContacts.isNotEmpty()) {
-                    contacts.addAll(privateContacts)
+            if (SMT_PRIVATE !in allowedSources) {
+                runCatching {
+                    getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use { cursor ->
+                        contacts.addAll(MyContactsContentProvider.getContacts(this, cursor))
+                    }
                     contacts.sort()
                 }
             }
-
-            try {
-                cachedContacts.clear()
-                cachedContacts.addAll(contacts)
-            } catch (ignored: Exception) {
+            val snapshot = contacts.toList()
+            runOnUiThread {
+                if (generation == contactsCacheGeneration && !isFinishing && !isDestroyed &&
+                    hasPermission(PERMISSION_READ_CONTACTS) && config.ignoredContactSources.toSet() == allowedSources) {
+                    cachedContacts = snapshot
+                    getRecentsFragment()?.contactsLoaded()
+                }
             }
-
-            // the call history may be on screen before the contacts: its rows look up names and locations again
-            runOnUiThread { getRecentsFragment()?.contactsLoaded() }
         }
     }
 

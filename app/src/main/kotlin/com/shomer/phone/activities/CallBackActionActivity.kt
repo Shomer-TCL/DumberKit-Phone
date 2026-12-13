@@ -51,7 +51,10 @@ class CallBackActionActivity : SimpleActivity() {
                 dialog.dismiss()
                 finish()
             } else {
-                startCallIntent(entry.number)
+                startCallIntent(entry.number) {
+                    dialog.dismiss()
+                    finish()
+                }
                 // Keep the reminder until explicit Done. A chooser/call can fail or be canceled.
             }
         }
