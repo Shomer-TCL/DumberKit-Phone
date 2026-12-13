@@ -33,7 +33,7 @@ internal object CallNotificationActions {
         val token = intent.getStringExtra(EXTRA_TOKEN)
         intent.removeExtra(EXTRA_TOKEN)
         intent.action = null
-        val bound = take(token)?.takeIf {
+        val bound = take(token) {
             it.state == Call.STATE_RINGING && CallManager.canAnswerWithoutEnding(it.call)
         } ?: return false
         return CallManager.acceptRinging(bound.call)
@@ -41,10 +41,10 @@ internal object CallNotificationActions {
 
     fun decline(token: String?): Boolean = take(token)?.let { CallManager.rejectExact(it.call) } == true
 
-    private fun take(token: String?): Target? {
+    private fun take(token: String?, allowed: (Target) -> Boolean = { true }): Target? {
         val bound = target ?: return null
         if (token != bound.token || token == issuedToken || !CallManager.isPrimaryLive(bound.call) ||
-            bound.call.getStateCompat() != bound.state
+            bound.call.getStateCompat() != bound.state || !allowed(bound)
         ) return null
         issuedToken = token
         return bound
