@@ -8,6 +8,10 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.shomer.phone.R
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.util.UUID
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -44,33 +48,99 @@ object PortFiles {
 
     /** A safe file name with the extension added once. */
     fun fileName(base: String, extension: String): String {
-        val clean = base.trim().replace('/', '_').ifEmpty { "export" }
+        val clean = base.trim().map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }
+            .joinToString("").take(140).ifEmpty { "export" }
         return if (matches(clean, extension)) clean else "$clean.$extension"
     }
 
-    /** Opens [name] in [location] for writing, replacing this app's earlier file of that name. Null when it failed. */
-    fun openForWrite(context: Context, location: Int, name: String, mime: String): OutputStream? = try {
+    data class Written<T>(val name: String, val result: T)
+
+    /** Create a distinct export; don't replace the previous copy on a failed write. */
+    fun <T> writeSafely(
+        context: Context, location: Int, name: String, mime: String, write: (OutputStream) -> T
+    ): Written<T> {
+        require(name.length in 1..180 && '/' !in name && name != "." && name != "..")
         if (location == LOCATION_APP_FOLDER || !mediaStoreUsable()) {
             val dir = if (location == LOCATION_APP_FOLDER || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                appFolder(context)
+                checkNotNull(appFolder(context))
             } else {
                 @Suppress("DEPRECATION")
                 Environment.getExternalStoragePublicDirectory(relativeDir(location))
             }
-            dir?.mkdirs()
-            dir?.let { File(it, name).outputStream() }
-        } else {
-            val existing = list(context, location, "").firstOrNull { it.name == name }?.uri
-            val uri = existing ?: context.contentResolver.insert(collection(location), ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir(location))
-            })
-            uri?.let { context.contentResolver.openOutputStream(it, "wt") }
+            check(dir.isDirectory || dir.mkdirs())
+            val destination = File(dir, uniqueName(name) { File(dir, it).exists() })
+            val temporary = File.createTempFile(".phone-export-", ".part", dir)
+            try {
+                val result = FileOutputStream(temporary).use { stream ->
+                    write(stream).also { stream.flush(); stream.fd.sync() }
+                }
+                Files.move(temporary.toPath(), destination.toPath())
+                return Written(destination.name, result)
+            } finally {
+                temporary.delete()
+            }
         }
-    } catch (e: Exception) {
-        null
+        val resolver = context.contentResolver
+        val used = list(context, location, "").mapTo(hashSetOf()) { it.name }
+        val selected = uniqueName(name) { it in used }
+        val uri = checkNotNull(resolver.insert(collection(location), ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, selected)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir(location))
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }))
+        var published = false
+        try {
+            val result = checkNotNull(resolver.openOutputStream(uri, "w")).use { output ->
+                write(output).also { output.flush() }
+            }
+            check(resolver.update(uri, ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }, null, null) == 1)
+            published = true
+            val actual = runCatching {
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                }
+            }.getOrNull() ?: selected
+            return Written(actual, result)
+        } finally {
+            if (!published) runCatching { resolver.delete(uri, null, null) }
+        }
     }
+
+    private fun uniqueName(name: String, exists: (String) -> Boolean): String {
+        if (!exists(name)) return name
+        val relative = name.lastIndexOf('.')
+        val prefix = if (relative > 0) name.substring(0, relative) else name
+        val suffix = if (relative > 0) name.substring(relative) else ""
+        return generateSequence { "${prefix.take(140)}-${UUID.randomUUID().toString().take(10)}$suffix" }
+            .first { !exists(it) }
+    }
+
+    fun readBoundedText(input: InputStream, maxBytes: Int): String {
+        require(maxBytes > 0)
+        val saved = ByteArrayOutputStream(minOf(maxBytes, 8192))
+        val buffer = ByteArray(8192)
+        input.use { reader ->
+            while (true) {
+                val count = reader.read(buffer)
+                if (count < 0) break
+                if (count == 0) {
+                    val b = reader.read()
+                    if (b < 0) break
+                    if (saved.size() == maxBytes) throw FileTooLarge()
+                    saved.write(b)
+                } else {
+                    if (count > maxBytes - saved.size()) throw FileTooLarge()
+                    saved.write(buffer, 0, count)
+                }
+            }
+        }
+        return saved.toByteArray().decodeToString(throwOnInvalidSequence = true)
+    }
+
+    class FileTooLarge : IllegalArgumentException()
 
     fun openForRead(context: Context, found: Found): InputStream? = try {
         context.contentResolver.openInputStream(found.uri)

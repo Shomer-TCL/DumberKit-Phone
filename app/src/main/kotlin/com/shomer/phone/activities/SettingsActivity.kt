@@ -31,7 +31,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.Menu
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import org.fossify.commons.dialogs.ChangeDateTimeFormatDialog
 import com.shomer.phone.dialogs.DpadRadioGroupDialog
@@ -698,8 +697,9 @@ class SettingsActivity : SimpleActivity() {
             ExportCallHistoryDialog(this) { filename ->
                 chooseLocation { location ->
                     toast(R.string.exporting)
-                    RecentsHelper(this).getRecentCalls(queryLimit = Int.MAX_VALUE) { recents ->
-                        exportCallHistory(recents, location, PortFiles.fileName(filename, "json"))
+                    RecentsHelper(this).getHistoryForExport { result ->
+                        result.onSuccess { recents -> exportCallHistory(recents, location, PortFiles.fileName(filename, "json")) }
+                        result.onFailure { runOnUiThread { toast(R.string.phone_history_export_unavailable) } }
                     }
                 }
             }
@@ -724,17 +724,21 @@ class SettingsActivity : SimpleActivity() {
                     val where = PortFiles.shownPath(this, location, name)
                     toast(R.string.exporting)
                     ensureBackgroundThread {
-                        val out = PortFiles.openForWrite(this, location, name, CONTACTS_FILE_TYPE)
-                        val count = try {
-                            out?.let { PortVcf.export(this, it) }
-                        } catch (e: Exception) {
-                            null
+                        val result = runCatching {
+                            PortFiles.writeSafely(this, location, name, CONTACTS_FILE_TYPE) { output ->
+                                PortVcf.export(this, output).also { if (it == 0) throw NoExportEntries() }
+                            }
                         }
                         runOnUiThread {
-                            when (count) {
-                                null -> toast(getString(R.string.port_save_failed, where))
-                                0 -> toast(R.string.no_entries_for_exporting)
-                                else -> toast(getString(R.string.port_contacts_exported, count, where))
+                            result.onSuccess { written ->
+                                toast(getString(R.string.port_contacts_exported, written.result,
+                                    PortFiles.shownPath(this, location, written.name)))
+                            }.onFailure { error ->
+                                when (error) {
+                                    is NoExportEntries -> toast(R.string.no_entries_for_exporting)
+                                    is PortFiles.FileTooLarge -> toast(R.string.phone_backup_too_large)
+                                    else -> toast(getString(R.string.port_save_failed, where))
+                                }
                             }
                         }
                     }
@@ -750,16 +754,21 @@ class SettingsActivity : SimpleActivity() {
                 chooseFile("vcf") { file ->
                     toast(R.string.importing)
                     ensureBackgroundThread {
-                        val result = try {
-                            PortFiles.openForRead(this, file)?.let { PortVcf.import(this, PortVcf.parse(it)) }
-                        } catch (e: Exception) {
-                            null
+                        val result = runCatching {
+                            val input = checkNotNull(PortFiles.openForRead(this, file))
+                            PortVcf.import(this, PortVcf.parse(input))
                         }
                         runOnUiThread {
-                            when {
-                                result == null -> toast(R.string.invalid_file_format)
-                                result.first == 0 && result.second == 0 -> toast(R.string.no_entries_for_importing)
-                                else -> toast(getString(R.string.port_contacts_imported, result.first, result.second))
+                            result.onSuccess { imported ->
+                                if (imported.added + imported.duplicates + imported.failed == 0) {
+                                    toast(R.string.no_entries_for_importing)
+                                } else {
+                                    toast(getString(R.string.phone_contacts_import_result,
+                                        imported.added, imported.duplicates, imported.failed))
+                                }
+                            }.onFailure { error ->
+                                toast(if (error is PortFiles.FileTooLarge) R.string.phone_backup_too_large
+                                    else R.string.invalid_file_format)
                             }
                         }
                     }
@@ -768,52 +777,60 @@ class SettingsActivity : SimpleActivity() {
         }
     }
 
+    private class NoExportEntries : Exception()
+
     private fun importCallHistory(file: PortFiles.Found) {
-        try {
-            val jsonString = PortFiles.openForRead(this, file)!!.use { inputStream ->
-                inputStream.bufferedReader().readText()
+        ensureBackgroundThread {
+            val parsed = runCatching {
+                val input = checkNotNull(PortFiles.openForRead(this, file))
+                val json = PortFiles.readBoundedText(input, 8 * 1024 * 1024)
+                Json.decodeFromString<List<RecentCall>>(json).also {
+                    if (it.size > RecentsHelper.MAX_IMPORT_CALLS) throw PortFiles.FileTooLarge()
+                }
             }
-
-            val objects = Json.decodeFromString<List<RecentCall>>(jsonString)
-
-            if (objects.isEmpty()) {
-                toast(R.string.no_entries_for_importing)
-                return
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                parsed.onSuccess { objects ->
+                    if (objects.isEmpty()) {
+                        toast(R.string.no_entries_for_importing)
+                    } else {
+                        RecentsHelper(this).restoreRecentCalls(this, objects) { result ->
+                            runOnUiThread {
+                                if (result.permissionDenied) toast(R.string.phone_history_export_unavailable)
+                                else toast(getString(R.string.phone_history_import_result,
+                                    result.inserted, result.duplicates, result.skipped, result.failed))
+                            }
+                        }
+                    }
+                }.onFailure { error ->
+                    toast(if (error is PortFiles.FileTooLarge) R.string.phone_backup_too_large
+                        else R.string.invalid_file_format)
+                }
             }
-
-            RecentsHelper(this).restoreRecentCalls(this, objects) {
-                toast(R.string.importing_successful)
-            }
-        } catch (_: SerializationException) {
-            toast(R.string.invalid_file_format)
-        } catch (_: IllegalArgumentException) {
-            toast(R.string.invalid_file_format)
-        } catch (e: Exception) {
-            showErrorToast(e)
         }
     }
 
     private fun exportCallHistory(recents: List<RecentCall>, location: Int, name: String) {
         if (recents.isEmpty()) {
-            toast(R.string.no_entries_for_exporting)
+            runOnUiThread { toast(R.string.no_entries_for_exporting) }
             return
         }
-
-        val where = PortFiles.shownPath(this, location, name)
-        try {
-            val outputStream = PortFiles.openForWrite(this, location, name, CALL_HISTORY_FILE_TYPE)
-            if (outputStream == null) {
-                toast(getString(R.string.port_save_failed, where))
-                return
+        ensureBackgroundThread {
+            val written = runCatching {
+                PortFiles.writeSafely(this, location, name, CALL_HISTORY_FILE_TYPE) { output ->
+                    val json = Json.encodeToString(recents).toByteArray(Charsets.UTF_8)
+                    if (json.size > 8 * 1024 * 1024) throw PortFiles.FileTooLarge()
+                    output.write(json)
+                }
             }
-
-            val jsonString = Json.encodeToString(recents)
-            outputStream.use {
-                it.write(jsonString.toByteArray())
+            runOnUiThread {
+                written.onSuccess {
+                    toast(getString(R.string.port_saved_to, PortFiles.shownPath(this, location, it.name)))
+                }.onFailure { error ->
+                    if (error is PortFiles.FileTooLarge) toast(R.string.phone_backup_too_large)
+                    else toast(getString(R.string.port_save_failed, PortFiles.shownPath(this, location, name)))
+                }
             }
-            toast(getString(R.string.port_saved_to, where))
-        } catch (e: Exception) {
-            showErrorToast(e)
         }
     }
 

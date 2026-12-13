@@ -5,4 +5,8 @@
     <string name="phone_callback_alert_unavailable">Reminder saved. Check the list; notifications may be blocked or the alarm unavailable.</string>
     <string name="phone_screening_needs_role">Set up Android caller ID and screening</string>
     <string name="phone_screening_hidden_unavailable">Hidden numbers are not sent to this app for screening. Check Android phone settings.</string>
+    <string name="phone_history_export_unavailable">Call history is unavailable. Check Phone access and try again.</string>
+    <string name="phone_backup_too_large">This backup is too large to handle safely. The original file is unchanged.</string>
+    <string name="phone_history_import_result">Added %1$d calls. %2$d already present, %3$d skipped, %4$d failed.</string>
+    <string name="phone_contacts_import_result">Added %1$d contacts. %2$d already present, %3$d failed.</string>
 </resources>

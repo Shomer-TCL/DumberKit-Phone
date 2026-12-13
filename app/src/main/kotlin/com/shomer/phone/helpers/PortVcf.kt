@@ -14,6 +14,11 @@ import java.io.OutputStream
  * Other fields (photos, addresses, birthdays) are left out on export and skipped on import.
  */
 object PortVcf {
+    private const val MAX_CARDS = 10_000
+    private const val MAX_BYTES = 6 * 1024 * 1024
+    private const val MAX_LINE = 8_192
+    private const val MAX_VALUES = 64
+
     class Card(
         var formatted: String = "",
         var given: String = "",
@@ -33,8 +38,13 @@ object PortVcf {
         val args = arrayOf(StructuredName.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE)
         context.contentResolver.query(ContactsContract.Data.CONTENT_URI, projection, selection, args, null)?.use { c ->
             while (c.moveToNext()) {
-                val card = cards.getOrPut(c.getLong(0)) { Card() }
-                val data1 = c.getString(2) ?: ""
+                val card = cards.getOrPut(c.getLong(0)) {
+                    if (cards.size >= MAX_CARDS) throw PortFiles.FileTooLarge()
+                    Card()
+                }
+                val data1 = c.getString(2).orEmpty()
+                if (data1.length > MAX_LINE) throw PortFiles.FileTooLarge()
+                if (card.phones.size + card.emails.size >= MAX_VALUES) throw PortFiles.FileTooLarge()
                 when (c.getString(1)) {
                     StructuredName.CONTENT_ITEM_TYPE -> {
                         card.formatted = data1
@@ -51,8 +61,9 @@ object PortVcf {
         val text = StringBuilder()
         var count = 0
         for (card in cards.values) {
-            if (card.formatted.isBlank() && card.phones.isEmpty()) continue
-            val name = card.formatted.ifBlank { card.phones.first().second }
+            if (card.formatted.isBlank() && card.phones.isEmpty() && card.emails.isEmpty()) continue
+            val name = card.formatted.ifBlank { card.phones.firstOrNull()?.second ?: card.emails.first() }
+            text.clear()
             text.append("BEGIN:VCARD\r\nVERSION:3.0\r\n")
             text.append("FN:").append(escape(name)).append("\r\n")
             text.append("N:").append(escape(card.family)).append(';').append(escape(card.given)).append(";;;\r\n")
@@ -61,19 +72,21 @@ object PortVcf {
             }
             card.emails.forEach { text.append("EMAIL:").append(escape(it)).append("\r\n") }
             text.append("END:VCARD\r\n")
+            out.write(text.toString().toByteArray(Charsets.UTF_8))
             count++
         }
-        out.use { it.write(text.toString().toByteArray(Charsets.UTF_8)) }
         return count
     }
 
     /** Reads the cards in a .vcf file. */
     fun parse(input: InputStream): List<Card> {
-        val raw = input.use { it.bufferedReader(Charsets.UTF_8).readText() }
+        val raw = PortFiles.readBoundedText(input, MAX_BYTES)
         // Lines that start with a space or tab continue the line before.
         val lines = ArrayList<String>()
-        raw.split("\r\n", "\n").forEach { line ->
+        raw.lineSequence().forEach { line ->
+            if (line.length > MAX_LINE) throw PortFiles.FileTooLarge()
             if ((line.startsWith(" ") || line.startsWith("\t")) && lines.isNotEmpty()) {
+                if (lines.last().length + line.length - 1 > MAX_LINE) throw PortFiles.FileTooLarge()
                 lines[lines.size - 1] = lines.last() + line.substring(1)
             } else {
                 lines += line
@@ -92,7 +105,13 @@ object PortVcf {
             when (key) {
                 "BEGIN" -> if (value.trim().equals("VCARD", true)) card = Card()
                 "END" -> if (value.trim().equals("VCARD", true)) {
-                    card?.let { if (it.formatted.isNotBlank() || it.given.isNotBlank() || it.phones.isNotEmpty()) cards += it }
+                    card?.let {
+                        if (it.formatted.isNotBlank() || it.given.isNotBlank() || it.family.isNotBlank() ||
+                            it.phones.isNotEmpty() || it.emails.isNotEmpty()) {
+                            if (cards.size >= MAX_CARDS) throw PortFiles.FileTooLarge()
+                            cards += it
+                        }
+                    }
                     card = null
                 }
 
@@ -105,11 +124,13 @@ object PortVcf {
 
                 "TEL" -> card?.let {
                     val number = unescape(value).removePrefix("tel:").trim()
+                    if (it.phones.size + it.emails.size >= MAX_VALUES) throw PortFiles.FileTooLarge()
                     if (number.isNotEmpty()) it.phones += phoneType(params) to number
                 }
 
                 "EMAIL" -> card?.let {
                     val email = unescape(value).trim()
+                    if (it.phones.size + it.emails.size >= MAX_VALUES) throw PortFiles.FileTooLarge()
                     if (email.isNotEmpty()) it.emails += email
                 }
             }
@@ -121,7 +142,10 @@ object PortVcf {
      * Adds the cards as phone contacts (no account). A card is skipped when one of its numbers is already saved.
      * Returns how many were added and how many were skipped.
      */
-    fun import(context: Context, cards: List<Card>): Pair<Int, Int> {
+    data class ImportResult(val added: Int, val duplicates: Int, val failed: Int)
+
+    fun import(context: Context, cards: List<Card>): ImportResult {
+        require(cards.size <= MAX_CARDS)
         val known = HashSet<String>()
         context.contentResolver.query(Phone.CONTENT_URI, arrayOf(Phone.NUMBER), null, null, null)?.use { c ->
             while (c.moveToNext()) {
@@ -130,11 +154,14 @@ object PortVcf {
         }
 
         var added = 0
-        var skipped = 0
+        var duplicates = 0
+        var failures = 0
         for (card in cards) {
-            val keys = card.phones.mapNotNull { key(it.second) }
-            if (keys.any { it in known }) {
-                skipped++
+            val newNumbers = card.phones.distinctBy { key(it.second) ?: it.second }.filter {
+                key(it.second)?.let { item -> item !in known } ?: true
+            }
+            if (card.phones.isNotEmpty() && newNumbers.isEmpty() && card.emails.isEmpty()) {
+                duplicates++
                 continue
             }
 
@@ -153,7 +180,7 @@ object PortVcf {
                 .withValue(StructuredName.FAMILY_NAME, card.family)
                 .build()
 
-            card.phones.forEach { (type, number) ->
+            newNumbers.forEach { (type, number) ->
                 ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
                     .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
                     .withValue(ContactsContract.Data.MIMETYPE, Phone.CONTENT_ITEM_TYPE)
@@ -172,20 +199,21 @@ object PortVcf {
             }
 
             try {
-                context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                val rows = context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                check(rows.firstOrNull()?.uri != null)
                 added++
-                known += keys
+                known += newNumbers.mapNotNull { key(it.second) }
             } catch (e: Exception) {
-                skipped++
+                failures++
             }
         }
-        return added to skipped
+        return ImportResult(added, duplicates, failures)
     }
 
-    /** The last 9 digits of a number, so "+972 50..." and "050..." match. Null when it has too few digits. */
+    /** Match full reviewed numbers, not suffixes that may belong to someone else. */
     private fun key(number: String): String? {
-        val digits = number.filter { it.isDigit() }
-        return if (digits.length < 5) null else digits.takeLast(9)
+        val normalized = number.trim().filter { it == '+' || it.isDigit() || it in ",;*#" }
+        return normalized.takeIf { it.count(Char::isDigit) >= 3 }
     }
 
     private fun typeName(type: Int): String = when (type) {
