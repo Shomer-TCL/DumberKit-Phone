@@ -11,7 +11,7 @@ import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getColorStateList
 import org.fossify.commons.extensions.getContrastColor
-import org.fossify.commons.extensions.getMyContactsCursor
+import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.Converters
@@ -90,7 +90,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
         ContactsHelper(context).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
             val privateFavorites = if (SMT_PRIVATE !in ignored) {
                 runCatching {
-                    val cursor = context.getMyContactsCursor(favoritesOnly = true, withPhoneNumbersOnly = true)
+                    val cursor = context.getShomerContactsCursor(favoritesOnly = true, withPhoneNumbersOnly = true)
                     MyContactsContentProvider.getContacts(context, cursor).map { it.copy(starred = 1) }
                 }.getOrDefault(emptyList())
             } else emptyList()

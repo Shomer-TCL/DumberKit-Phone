@@ -8,7 +8,8 @@ import android.os.Looper
 import android.telecom.Call
 import android.telecom.CallScreeningService
 import org.fossify.commons.extensions.baseConfig
-import org.fossify.commons.extensions.getMyContactsCursor
+import com.shomer.phone.extensions.getShomerContactsCursor
+import com.shomer.phone.extensions.hasShomerContacts
 import org.fossify.commons.extensions.isNumberBlocked
 import org.fossify.commons.helpers.ContactLookupResult
 import org.fossify.commons.helpers.SimpleContactsHelper
@@ -43,8 +44,10 @@ class SimpleCallScreeningService : CallScreeningService() {
                         isNumberBlocked(number) -> true
                         !baseConfig.blockUnknownNumbers -> false
                         checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED -> false
-                        else -> getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use { cursor ->
-                            SimpleContactsHelper(this).existsSync(number, cursor) == ContactLookupResult.NotFound
+                        else -> getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use { cursor ->
+                            // Failed companion reads must not silently treat private contacts as unknown.
+                            (cursor != null || !hasShomerContacts()) &&
+                                SimpleContactsHelper(this).existsSync(number, cursor) == ContactLookupResult.NotFound
                         }
                     }
                 }.getOrDefault(false)

@@ -11,7 +11,7 @@ import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beGoneIf
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.beVisible
-import org.fossify.commons.extensions.getMyContactsCursor
+import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.isVisible
 import org.fossify.commons.extensions.underlineText

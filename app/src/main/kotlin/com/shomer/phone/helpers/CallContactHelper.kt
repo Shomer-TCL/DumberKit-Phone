@@ -16,7 +16,7 @@ import com.shomer.phone.models.CallContact
 import org.fossify.commons.extensions.formatPhoneNumber
 import android.Manifest
 import android.content.pm.PackageManager
-import org.fossify.commons.extensions.getMyContactsCursor
+import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.helpers.SMT_PRIVATE
 import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
@@ -158,7 +158,7 @@ private fun privateContact(context: Context, key: CallerKey, fallback: CallConta
         fun matchKey(value: String?): String? =
             missedDestination(value)?.takeIf { it.count(Char::isDigit) >= 3 }
         val wanted = matchKey(key.address) ?: return null
-        context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)?.use { cursor ->
+        context.getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)?.use { cursor ->
             val phonesColumn = cursor.getColumnIndexOrThrow("phone_numbers")
             val namesColumn = cursor.getColumnIndexOrThrow("name")
             var result: CallContact? = null

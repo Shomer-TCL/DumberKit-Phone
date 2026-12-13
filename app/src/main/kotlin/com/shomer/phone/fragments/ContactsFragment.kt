@@ -10,7 +10,7 @@ import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getColorStateList
 import org.fossify.commons.extensions.getContrastColor
-import org.fossify.commons.extensions.getMyContactsCursor
+import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.normalizeString
 import org.fossify.commons.extensions.underlineText
@@ -122,7 +122,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                 ContactsHelper(context).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
                     val snapshot = runCatching {
                         val private = if (SMT_PRIVATE in hidden) emptyList() else {
-                            val cursor = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
+                            val cursor = context.getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
                             try { MyContactsContentProvider.getContacts(context, cursor) }
                             finally { runCatching { cursor?.close() } }
                         }

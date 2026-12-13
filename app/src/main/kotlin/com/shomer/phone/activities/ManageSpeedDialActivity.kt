@@ -25,7 +25,7 @@ import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.focusedAdapterPosition
 import com.shomer.phone.interfaces.RemoveSpeedDialListener
 import com.shomer.phone.models.SpeedDial
-import org.fossify.commons.extensions.getMyContactsCursor
+import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getPhoneNumberTypeText
 import org.fossify.commons.extensions.hasPermission
@@ -136,7 +136,7 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
             ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
                 ensureBackgroundThread {
                     val result = runCatching {
-                        val privateCursor = getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
+                        val privateCursor = getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
                         val privateContacts = MyContactsContentProvider.getContacts(this, privateCursor)
                         (contacts + privateContacts)
                             .filter { contact -> contact.phoneNumbers.any { SpeedDialCodec.number(it.value) != null } }

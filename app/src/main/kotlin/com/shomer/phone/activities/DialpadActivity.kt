@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.checkAppSideloading
-import org.fossify.commons.extensions.getMyContactsCursor
+import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.launchSendSMSIntent
@@ -523,7 +523,7 @@ class DialpadActivity : SimpleActivity() {
                     val contactsIndex = withContext(Dispatchers.Default) {
                         val privateContacts = if (SMT_PRIVATE !in config.ignoredContactSources) {
                             runCatching {
-                                val cursor = getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
+                                val cursor = getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
                                 MyContactsContentProvider.getContacts(this@DialpadActivity, cursor)
                             }.getOrDefault(arrayListOf())
                         } else emptyList()
