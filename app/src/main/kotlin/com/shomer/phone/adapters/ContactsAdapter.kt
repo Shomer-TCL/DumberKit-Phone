@@ -458,23 +458,22 @@ class ContactsAdapter(
     private fun createShortcut() {
         val contact = contacts.firstOrNull { selectedKeys.contains(it.rawId) } ?: return
         val manager = activity.shortcutManager
-        if (manager.isRequestPinShortcutSupported) {
-            SimpleContactsHelper(activity).getShortcutImage(contact.photoUri, contact.getNameToDisplay()) { image ->
-                activity.runOnUiThread {
-                    activity.handlePermission(PERMISSION_CALL_PHONE) { hasPermission ->
-                        val action = if (hasPermission) Intent.ACTION_CALL else Intent.ACTION_DIAL
-                        val intent = Intent(action).apply {
-                            data = Uri.fromParts("tel", getSelectedPhoneNumber(), null)
-                        }
-
-                        val shortcut = ShortcutInfo.Builder(activity, contact.hashCode().toString())
-                            .setShortLabel(contact.getNameToDisplay())
-                            .setIcon(Icon.createWithBitmap(image))
-                            .setIntent(intent)
-                            .build()
-
-                        manager.requestPinShortcut(shortcut, null)
-                    }
+        val owner = activity as? SimpleActivity ?: return
+        if (!manager.isRequestPinShortcutSupported) return
+        owner.chooseContactNumber(contact) { exactNumber ->
+            if (contacts.none { sameContact(it, contact) }) return@chooseContactNumber
+            val label = contact.getNameToDisplay()
+            SimpleContactsHelper(owner).getShortcutImage(contact.photoUri, label) { image ->
+                owner.runOnUiThread {
+                    if (owner.isFinishing || owner.isDestroyed || !owner.hasWindowFocus() ||
+                        contacts.none { sameContact(it, contact) }) return@runOnUiThread
+                    val prefill = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", exactNumber, null))
+                    val shortcut = ShortcutInfo.Builder(owner, contact.hashCode().toString())
+                        .setShortLabel(label.ifBlank { exactNumber })
+                        .setIcon(Icon.createWithBitmap(image))
+                        .setIntent(prefill)
+                        .build()
+                    manager.requestPinShortcut(shortcut, null)
                 }
             }
         }
