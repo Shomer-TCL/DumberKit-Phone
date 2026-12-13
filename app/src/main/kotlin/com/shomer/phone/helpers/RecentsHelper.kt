@@ -72,14 +72,15 @@ class RecentsHelper(private val context: Context) {
 
     /** Queries fresh pages by provider ID + timestamp; never merges an old displayed snapshot back into the provider view. */
     @SuppressLint("MissingPermission")
-    private fun providerRows(limit: Int): List<RecentCall> {
+    private fun providerRows(limit: Int, predicate: (RecentCall) -> Boolean = { true }): List<RecentCall> {
         check(context.hasPermission(PERMISSION_READ_CALL_LOG))
         val results = ArrayList<RecentCall>()
         val contactsAllowed = context.hasPermission(PERMISSION_READ_CONTACTS)
         val accounts = context.getAvailableSIMCardLabels().associateBy { it.handle.componentName.flattenToString() to it.handle.id }
         var prior: HistoryIdentity.Live? = null
-        while (results.size < limit) {
-            val page = minOf(PROVIDER_PAGE, limit - results.size)
+        var visited = 0
+        while (results.size < limit && visited < MAX_HISTORY_READ + 1) {
+            val page = minOf(PROVIDER_PAGE, limit - results.size, MAX_HISTORY_READ + 1 - visited)
             val uri = if (isNougatPlus()) Calls.CONTENT_URI.buildUpon().appendQueryParameter(Calls.LIMIT_PARAM_KEY, page.toString()).build()
                 else Calls.CONTENT_URI
             val after = prior
@@ -98,9 +99,10 @@ class RecentsHelper(private val context: Context) {
                     }
                     prior = origin
                     read++
+                    visited++
                     val number = CallHistoryPolicy.visibleNumber(origin.providerNumber, presentation)
                     val sim = accounts[origin.accountComponent to origin.accountId]
-                    results.add(RecentCall(
+                    val entry = RecentCall(
                         id = displayId(origin.rowId),
                         phoneNumber = number.orEmpty(),
                         name = if (number == null) context.getString(R.string.unknown) else if (!contactsAllowed) number
@@ -109,7 +111,8 @@ class RecentsHelper(private val context: Context) {
                         startTS = origin.timestamp, duration = cursor.getInt(5), type = origin.type,
                         simID = sim?.id ?: -1, simColor = sim?.color ?: -1,
                         specificNumber = "", specificType = "", isUnknownNumber = number == null, historyIdentity = origin
-                    ))
+                    )
+                    if (predicate(entry)) results.add(entry)
                 }
             }
             if (read < page) break
@@ -131,7 +134,7 @@ class RecentsHelper(private val context: Context) {
             val found = runCatching {
                 synchronized(CallArchive.providerAndArchiveLock) {
                     val visibility = privacy()
-                    val calls = providerRows(queryLimit.coerceIn(1, MAX_HISTORY_READ)).filter { allowed(it, visibility) }
+                    val calls = providerRows(queryLimit.coerceIn(1, MAX_HISTORY_READ)) { allowed(it, visibility) }
                     runCatching { CallArchive.get(context).preserve(calls, ::exactNumber) }
                     calls to visibility.privateContacts
                 }

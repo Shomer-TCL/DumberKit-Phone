@@ -3,6 +3,8 @@ package com.shomer.phone.fragments
 import android.content.Context
 import android.provider.CallLog.Calls
 import android.util.AttributeSet
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beGoneIf
@@ -51,6 +53,9 @@ class RecentsFragment(
     // Search state and UI updates are confined to the main thread.
     private var searchQuery: String? = null
     private val searchGeneration = RecentsSearchGeneration()
+    private var historyLimit = RecentsHelper.QUERY_LIMIT
+    private var historyLoading = false
+    private var hasMoreHistory = true
 
     /** Which calls the list shows (all, missed, incoming, outgoing, from contacts); not kept after the app closes. */
     var callFilter = CALL_FILTER_ALL
@@ -86,6 +91,16 @@ class RecentsFragment(
             }
         }
         updateFilterStrip()
+        binding.recentsList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
+                if (dy <= 0 || searchQuery != null || historyLoading || !hasMoreHistory ||
+                    historyLimit >= RecentsHelper.MAX_HISTORY_READ) return
+                val manager = view.layoutManager as? LinearLayoutManager ?: return
+                if (manager.findLastVisibleItemPosition() < manager.itemCount - 5) return
+                historyLimit = (historyLimit + RecentsHelper.QUERY_LIMIT).coerceAtMost(RecentsHelper.MAX_HISTORY_READ)
+                refreshCallLog()
+            }
+        })
     }
 
     private fun updateFilterStrip() {
@@ -128,28 +143,15 @@ class RecentsFragment(
             searchGeneration.invalidate()
         }
 
-        var shown = false
-        val onShown = {
-            activity?.runOnUiThread {
-                if (!shown) {
-                    shown = true
-                    callback?.invoke()
-                }
-            }
-        }
-
-        refreshCallLog(loadAll = false, onShown = { onShown() }) {
-            onShown()
-            binding.recentsList.runAfterAnimations {
-                refreshCallLog(loadAll = true)
-            }
-        }
+        if (invalidate) historyLimit = RecentsHelper.QUERY_LIMIT
+        refreshCallLog(callback = callback)
     }
 
     override fun onSearchClosed() {
         searchQuery = null
         searchGeneration.invalidate()
-        gotRecents(allRecentCalls)
+        historyLimit = RecentsHelper.QUERY_LIMIT
+        refreshCallLog()
     }
 
     override fun onAttachedToWindow() {
@@ -160,6 +162,7 @@ class RecentsFragment(
     override fun onDetachedFromWindow() {
         searchGeneration.invalidate()
         refreshGeneration++
+        historyLoading = false
         super.onDetachedFromWindow()
     }
 
@@ -171,6 +174,7 @@ class RecentsFragment(
         callFilter = filter
         searchGeneration.invalidate()
         updateFilterStrip()
+        if (filter != CALL_FILTER_ALL || historyLimit < RecentsHelper.MAX_HISTORY_READ) refreshCallLog()
         if (allRecentCalls.isEmpty()) {
             // the calls are still loading, they show up filtered
             return
@@ -205,8 +209,9 @@ class RecentsFragment(
     }
 
     override fun onSearchQueryChanged(text: String) {
+        val start = searchQuery == null
         searchQuery = text
-        updateSearchResult()
+        if (start) refreshCallLog() else updateSearchResult()
     }
 
     private fun updateSearchResult() {
@@ -333,23 +338,25 @@ class RecentsFragment(
     private var refreshGeneration = 0
     private var providerUnavailable = false
 
-    private fun refreshCallLog(loadAll: Boolean = false, onShown: (() -> Unit)? = null, callback: (() -> Unit)? = null) {
+    private fun refreshCallLog(callback: (() -> Unit)? = null) {
         updateFilterStrip()
         val started = invalidations
         val generation = ++refreshGeneration
         val owner = activity ?: return
         var unavailable = false
-        val limit = if (loadAll) RecentsHelper.MAX_HISTORY_READ else RecentsHelper.QUERY_LIMIT
+        historyLoading = true
+        val limit = if (searchQuery != null || callFilter != CALL_FILTER_ALL) RecentsHelper.MAX_HISTORY_READ else historyLimit
         val delivered: (List<RecentCall>) -> Unit = { calls ->
             val prepared = groupCallsByDate(calls)
             owner.runOnUiThread {
                 if (generation == refreshGeneration && started == invalidations &&
                     activity === owner && isAttachedToWindow && !owner.isFinishing && !owner.isDestroyed) {
                     val stillAllowed = context.hasPermission(PERMISSION_READ_CALL_LOG)
+                    historyLoading = false
                     providerUnavailable = unavailable || !stillAllowed
+                    hasMoreHistory = !providerUnavailable && calls.sumOf { it.groupedCalls?.size ?: 1 } >= limit
                     allRecentCalls = if (stillAllowed) prepared else emptyList()
                     if (searchQuery == null) gotRecents(allRecentCalls) else updateSearchResult()
-                    onShown?.invoke()
                     callback?.invoke()
                 }
             }
