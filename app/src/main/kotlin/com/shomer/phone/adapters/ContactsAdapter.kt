@@ -38,6 +38,7 @@ import com.shomer.phone.extensions.dumberKitContacts
 import com.shomer.phone.extensions.startActivityOnTop
 import com.shomer.phone.extensions.startCallWithConfirmationCheck
 import com.shomer.phone.activities.MainActivity
+import com.shomer.phone.dialogs.chooseContactNumber
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.dpadPopupMenu
 import android.provider.ContactsContract
@@ -177,6 +178,10 @@ class ContactsAdapter(
         val multipleSIMs = activity.areMultipleSIMsAvailable()
         activity.isContactBlocked(contact) { blocked ->
             activity.runOnUiThread {
+                val row = recyclerView.findContainingItemView(anchor)
+                if (activity.isFinishing || activity.isDestroyed || !anchor.isAttachedToWindow || row == null ||
+                    contacts.getOrNull(recyclerView.getChildAdapterPosition(row))?.let { sameContact(it, contact) } != true)
+                    return@runOnUiThread
                 activity.dpadPopupMenu(anchor).apply {
                     menu.apply {
                         if (hasNumber && multipleSIMs) {
@@ -200,6 +205,8 @@ class ContactsAdapter(
                     }
 
                     setOnMenuItemClickListener { item ->
+                        if (activity.isFinishing || activity.isDestroyed ||
+                            contacts.none { sameContact(it, contact) }) return@setOnMenuItemClickListener false
                         when (item.itemId) {
                             R.id.dpad_call -> (activity as SimpleActivity).startCallWithConfirmationCheck(contact)
                             R.id.cab_call_sim_1 -> runForContact(contact) { callContact(true) }
@@ -218,7 +225,12 @@ class ContactsAdapter(
         }
     }
 
-    /** Reuses the multi-select actions for a single contact. They read the selection right away, so it can be cleared after. */
+    private fun sameContact(a: Contact, b: Contact): Boolean =
+        a.rawId == b.rawId && a.contactId == b.contactId && a.source == b.source &&
+            a.getNameToDisplay() == b.getNameToDisplay() &&
+            a.phoneNumbers.map { it.value } == b.phoneNumbers.map { it.value }
+
+    /** Reuses actions that pin a snapshot before their asynchronous work starts. */
     private fun runForContact(contact: Contact, action: () -> Unit) {
         selectedKeys.clear()
         selectedKeys.add(contact.rawId)
@@ -334,30 +346,47 @@ class ContactsAdapter(
 
     @SuppressLint("MissingPermission")
     private fun callContact(useSimOne: Boolean) {
-        val number = getSelectedPhoneNumber() ?: return
-        activity.callContactWithSim(number, useSimOne)
+        val contact = getSelectedItems().singleOrNull() ?: return
+        val owner = activity as SimpleActivity
+        owner.chooseContactNumber(contact) { number ->
+            if (contacts.any { sameContact(it, contact) }) owner.callContactWithSim(number, useSimOne)
+        }
     }
 
     private fun removeDefaultSIM() {
-        val phoneNumber = getSelectedPhoneNumber() ?: return
-        activity.config.removeCustomSIM(phoneNumber)
-        finishActMode()
+        val contact = getSelectedItems().singleOrNull() ?: return
+        (activity as SimpleActivity).chooseContactNumber(contact) { number ->
+            if (contacts.any { sameContact(it, contact) }) {
+                activity.config.removeCustomSIM(number)
+                finishActMode()
+            }
+        }
     }
 
     private fun sendSMS() {
+        val selected = getSelectedItems()
+        if (selected.isEmpty() || selected.size > 30) {
+            activity.toast(R.string.phone_contact_action_limit)
+            return
+        }
+        val owner = activity as SimpleActivity
         val numbers = ArrayList<String>()
-        getSelectedItems().map { simpleContact ->
-            val contactNumbers = simpleContact.phoneNumbers
-            val primaryNumber = contactNumbers.firstOrNull { it.isPrimary }
-            val normalizedNumber = primaryNumber?.normalizedNumber ?: contactNumbers.firstOrNull()?.normalizedNumber
-
-            if (normalizedNumber != null) {
-                numbers.add(normalizedNumber)
+        fun choose(index: Int) {
+            if (owner.isFinishing || owner.isDestroyed) return
+            if (index == selected.size) {
+                owner.launchSendSMSIntent(numbers.distinct().joinToString(";"))
+                return
+            }
+            val contact = selected[index]
+            if (contacts.none { sameContact(it, contact) }) return
+            owner.chooseContactNumber(contact, smsOnly = true) { number ->
+                if (contacts.any { sameContact(it, contact) }) {
+                    numbers.add(number)
+                    choose(index + 1)
+                }
             }
         }
-
-        val recipient = TextUtils.join(";", numbers)
-        activity.launchSendSMSIntent(recipient)
+        choose(0)
     }
 
     private fun viewContactDetails() {
@@ -366,42 +395,47 @@ class ContactsAdapter(
     }
 
     private fun askConfirmDelete() {
-        val itemsCnt = selectedKeys.size
-        val firstItem = getSelectedItems().firstOrNull() ?: return
-        val items = if (itemsCnt == 1) {
-            "\"${firstItem.getNameToDisplay()}\""
-        } else {
-            resources.getQuantityString(R.plurals.delete_contacts, itemsCnt, itemsCnt)
+        val selected = getSelectedItems()
+        if (selected.isEmpty()) return
+        if (selected.any { it.isPrivate() }) {
+            activity.toast(R.string.phone_private_contact_delete_in_contacts)
+            return
         }
-
-        val baseString = R.string.deletion_confirmation
-        val question = String.format(resources.getString(baseString), items)
-
+        val items = if (selected.size == 1) "\"${selected.single().getNameToDisplay()}\""
+        else resources.getQuantityString(R.plurals.delete_contacts, selected.size, selected.size)
+        val question = String.format(resources.getString(R.string.deletion_confirmation), items)
         ConfirmationDialog(activity, question) {
-            activity.handlePermission(PERMISSION_WRITE_CONTACTS) {
-                deleteContacts()
+            activity.handlePermission(PERMISSION_WRITE_CONTACTS) { granted ->
+                if (!granted) activity.toast(R.string.phone_contacts_delete_denied)
+                else deleteContacts(selected.filter { target -> contacts.any { sameContact(it, target) } })
             }
         }
     }
 
-    private fun deleteContacts() {
-        if (selectedKeys.isEmpty()) {
-            return
-        }
-
-        val contactsToRemove = getSelectedItems()
-        val positions = getSelectedItemPositions()
-        contacts.removeAll(contactsToRemove)
-        val idsToRemove = contactsToRemove.map { it.rawId }.toMutableList() as ArrayList<Int>
-
-        SimpleContactsHelper(activity).deleteContactRawIDs(idsToRemove) {
+    private fun deleteContacts(selected: List<Contact>) {
+        val resolver = activity.contentResolver
+        ensureBackgroundThread {
+            var failed = 0
+            val targetUri = ContactsContract.RawContacts.CONTENT_URI
+            for (item in selected) {
+                if (item.isPrivate()) { failed++; continue }
+                val selector = "${ContactsContract.RawContacts._ID} = ? AND ${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0"
+                val args = arrayOf(item.rawId.toString(), item.contactId.toString())
+                val confirmed = runCatching {
+                    val revision = resolver.query(targetUri, arrayOf(ContactsContract.RawContacts.VERSION,
+                        ContactsContract.RawContacts.ACCOUNT_NAME), selector, args, null)?.use {
+                        if (it.moveToFirst() && it.getString(1).orEmpty() == item.source) it.getString(0) else null
+                    } ?: return@runCatching false
+                    resolver.delete(targetUri, "$selector AND ${ContactsContract.RawContacts.VERSION} = ?",
+                        args + revision) == 1
+                }.getOrDefault(false)
+                if (!confirmed) failed++
+            }
             activity.runOnUiThread {
-                if (contacts.isEmpty()) {
-                    refreshItemsListener?.refreshItems()
-                    finishActMode()
-                } else {
-                    removeSelectedItems(positions)
-                }
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (failed > 0 || selected.isEmpty()) activity.toast(R.string.phone_contacts_delete_unverified)
+                refreshItemsListener?.refreshItems(invalidate = true)
+                finishActMode()
             }
         }
     }
