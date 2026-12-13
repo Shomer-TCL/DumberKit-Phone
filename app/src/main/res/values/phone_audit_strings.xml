@@ -3,4 +3,6 @@
     <string name="phone_callback_unavailable">This reminder is no longer available, or could not be updated.</string>
     <string name="phone_callback_save_failed">Couldn’t save the reminder. Nothing was removed.</string>
     <string name="phone_callback_alert_unavailable">Reminder saved. Check the list; notifications may be blocked or the alarm unavailable.</string>
+    <string name="phone_screening_needs_role">Set up Android caller ID and screening</string>
+    <string name="phone_screening_hidden_unavailable">Hidden numbers are not sent to this app for screening. Check Android phone settings.</string>
 </resources>

@@ -1,6 +1,8 @@
 package com.shomer.phone.dialogs
 
 import android.app.Activity
+import android.app.role.RoleManager
+import android.os.Build
 import android.text.InputType
 import org.fossify.commons.extensions.addBlockedNumber
 import org.fossify.commons.extensions.baseConfig
@@ -48,8 +50,9 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
         val config = activity.baseConfig
         val items = arrayListOf(
             RadioItem(ADD, activity.getString(R.string.port_block_add)),
-            RadioItem(UNKNOWN, onOff(R.string.port_block_unknown, config.blockUnknownNumbers)),
-            RadioItem(HIDDEN, onOff(R.string.port_block_hidden, config.blockHiddenNumbers))
+            RadioItem(UNKNOWN, if (screeningActive()) onOff(R.string.port_block_unknown, config.blockUnknownNumbers)
+                else activity.getString(R.string.phone_screening_needs_role)),
+            RadioItem(HIDDEN, activity.getString(R.string.phone_screening_hidden_unavailable))
         )
         numbers.forEachIndexed { index, blocked ->
             val name = blocked.contactName
@@ -60,12 +63,23 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
             when (val id = picked as Int) {
                 ADD -> addNumber()
                 UNKNOWN -> {
-                    config.blockUnknownNumbers = !config.blockUnknownNumbers
-                    BlockedNumbersDialog(activity, UNKNOWN)
+                    if (screeningActive()) {
+                        config.blockUnknownNumbers = !config.blockUnknownNumbers
+                        BlockedNumbersDialog(activity, UNKNOWN)
+                    } else {
+                        val launched = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) runCatching {
+                            val roles = activity.getSystemService(RoleManager::class.java)
+                            if (roles?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true) {
+                                activity.startActivity(roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
+                                true
+                            } else false
+                        }.getOrDefault(false) else false
+                        if (!launched) activity.toast(R.string.phone_screening_needs_role)
+                    }
                 }
 
                 HIDDEN -> {
-                    config.blockHiddenNumbers = !config.blockHiddenNumbers
+                    activity.toast(R.string.phone_screening_hidden_unavailable)
                     BlockedNumbersDialog(activity, HIDDEN)
                 }
 
@@ -73,6 +87,10 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
             }
         }
     }
+
+    private fun screeningActive(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        runCatching { activity.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true }
+            .getOrDefault(false)
 
     private fun onOff(labelId: Int, on: Boolean) =
         "${activity.getString(labelId)}: ${activity.getString(if (on) R.string.port_on else R.string.port_off)}"
