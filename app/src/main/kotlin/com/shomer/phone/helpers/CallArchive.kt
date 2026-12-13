@@ -104,7 +104,7 @@ class CallArchive private constructor(context: Context) :
         val result = ArrayList<RecentCall>()
         readableDatabase.query(TABLE, null, if (numberKey != null) "number_key = ?" else null,
             numberKey?.let { arrayOf(it) }, null, null, "date DESC,_id DESC",
-            "${limit.coerceIn(1, MAX_ROWS)} OFFSET ${offset.coerceAtLeast(0)}").use { c ->
+            "${offset.coerceAtLeast(0)},${limit.coerceIn(1, MAX_ROWS)}").use { c ->
             fun value(column: String) = c.getString(c.getColumnIndexOrThrow(column)).orEmpty()
             while (c.moveToNext()) {
                 val id = c.getLong(c.getColumnIndexOrThrow("_id"))

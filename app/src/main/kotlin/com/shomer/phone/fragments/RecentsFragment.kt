@@ -251,10 +251,11 @@ class RecentsFragment(
         }
     }
 
-    private fun showOrHidePlaceholder(show: Boolean) {
+    private fun showOrHidePlaceholder(show: Boolean, hasSearch: Boolean) {
         if (context.hasPermission(PERMISSION_READ_CALL_LOG)) {
             binding.recentsPlaceholder.text = context.getString(when {
                 providerUnavailable -> R.string.could_not_access_the_call_history
+                hasSearch -> R.string.phone_history_no_matches
                 callFilter == CALL_FILTER_ALL -> R.string.no_previous_calls
                 else -> R.string.port_no_calls_of_kind
             })
@@ -275,14 +276,14 @@ class RecentsFragment(
         binding.progressIndicator.hide()
         if (recents.isEmpty()) {
             binding.apply {
-                showOrHidePlaceholder(true)
+                showOrHidePlaceholder(true, searchQuery != null && highlightText.isNotBlank())
                 recentsPlaceholder2.beGoneIf(context.hasPermission(PERMISSION_READ_CALL_LOG))
                 recentsList.beGone()
             }
             recentsAdapter?.updateItems(recents, highlightText)
         } else {
             binding.apply {
-                showOrHidePlaceholder(false)
+                showOrHidePlaceholder(false, false)
                 recentsPlaceholder2.beGone()
                 recentsList.beVisible()
             }
@@ -333,6 +334,7 @@ class RecentsFragment(
     private var providerUnavailable = false
 
     private fun refreshCallLog(loadAll: Boolean = false, onShown: (() -> Unit)? = null, callback: (() -> Unit)? = null) {
+        updateFilterStrip()
         val started = invalidations
         val generation = ++refreshGeneration
         val owner = activity ?: return
@@ -343,9 +345,10 @@ class RecentsFragment(
             owner.runOnUiThread {
                 if (generation == refreshGeneration && started == invalidations &&
                     activity === owner && isAttachedToWindow && !owner.isFinishing && !owner.isDestroyed) {
-                    providerUnavailable = unavailable
-                    allRecentCalls = prepared
-                    if (searchQuery == null) gotRecents(prepared) else updateSearchResult()
+                    val stillAllowed = context.hasPermission(PERMISSION_READ_CALL_LOG)
+                    providerUnavailable = unavailable || !stillAllowed
+                    allRecentCalls = if (stillAllowed) prepared else emptyList()
+                    if (searchQuery == null) gotRecents(allRecentCalls) else updateSearchResult()
                     onShown?.invoke()
                     callback?.invoke()
                 }

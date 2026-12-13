@@ -31,11 +31,11 @@ class RecentsHelper(private val context: Context) {
     )
 
     private val resolver get() = context.contentResolver
-    private val region = runCatching {
+    private val region by lazy { runCatching {
         val phone = context.getSystemService(TelephonyManager::class.java)
         listOf(phone?.simCountryIso, phone?.networkCountryIso, Locale.getDefault().country)
             .firstOrNull { !it.isNullOrBlank() }.orEmpty().uppercase(Locale.ROOT)
-    }.getOrDefault(Locale.getDefault().country)
+    }.getOrDefault(Locale.getDefault().country) }
 
     fun exactNumber(number: String) =
         CallHistoryPolicy.exactNumber(number) { PhoneNumberUtils.formatNumberToE164(it, region) }
@@ -278,7 +278,9 @@ class RecentsHelper(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun removeAllRecentCalls(activity: SimpleActivity, callback: (MutationResult) -> Unit) {
         activity.handlePermission(PERMISSION_WRITE_CALL_LOG) { granted ->
-            if (!granted) return@handlePermission callback(MutationResult(permissionDenied = true))
+            if (!granted || !context.hasPermission(PERMISSION_READ_CALL_LOG)) {
+                return@handlePermission callback(MutationResult(permissionDenied = true))
+            }
             ensureBackgroundThread {
                 val result = synchronized(CallArchive.providerAndArchiveLock) {
                     var deleted = 0
