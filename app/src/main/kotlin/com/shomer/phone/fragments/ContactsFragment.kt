@@ -217,7 +217,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
 
     private fun runSearch() {
         val owner = activity ?: return
-        val fixed = searchQuery.orEmpty().trim().replace("\s+".toRegex(), " ")
+        val fixed = searchQuery.orEmpty().trim().replace("\\s+".toRegex(), " ")
         val contacts = allContacts.toList()
         val token = ++searchGeneration
         val hidden = context.baseConfig.ignoredContactSources.toSet()
