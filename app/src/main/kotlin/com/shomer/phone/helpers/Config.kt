@@ -23,6 +23,7 @@ class Config(context: Context) : BaseConfig(context) {
 
     companion object {
         fun newInstance(context: Context) = Config(context)
+        private val speedDialLock = Any()
     }
 
     private val regionHint: String by lazy {
@@ -37,22 +38,16 @@ class Config(context: Context) : BaseConfig(context) {
             .orEmpty()
     }
 
-    fun getSpeedDialValues(): ArrayList<SpeedDial> {
-        val speedDialType = object : TypeToken<List<SpeedDial>>() {}.type
-        val speedDialValues = Gson().fromJson<ArrayList<SpeedDial>>(speedDial, speedDialType) ?: ArrayList(1)
-        // 1 is always the voicemail: an old speed dial saved on it is left out
-        speedDialValues.removeAll { it.id < MIN_SPEED_DIAL_CODE || it.id > MAX_SPEED_DIAL_CODE }
+    internal fun speedDialState() = SpeedDialCodec.decode(speedDial)
+    fun getSpeedDialValues(): ArrayList<SpeedDial> = speedDialState().values
 
-        // quick dial codes 2–99: hold the last digit of the code
-        for (i in MIN_SPEED_DIAL_CODE..MAX_SPEED_DIAL_CODE) {
-            val speedDial = SpeedDial(i, "", "")
-            if (speedDialValues.firstOrNull { it.id == i } == null) {
-                speedDialValues.add(speedDial)
-            }
-        }
-
-        speedDialValues.sortBy { it.id }
-        return speedDialValues
+    /** A checked private commit, updating only the selected slot(s). Call off main. */
+    internal fun updateSpeedDialSlots(changes: List<SpeedDial>): Boolean = synchronized(speedDialLock) {
+        val original = speedDial
+        val updated = SpeedDialCodec.update(original, changes) ?: return@synchronized false
+        if (prefs.edit().putString(SPEED_DIAL, updated).commit()) return@synchronized true
+        prefs.edit().putString(SPEED_DIAL, original).commit()
+        false
     }
 
     fun saveCustomSIM(number: String, handle: PhoneAccountHandle) {

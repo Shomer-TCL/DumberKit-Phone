@@ -27,7 +27,6 @@ import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.checkAppSideloading
-import org.fossify.commons.extensions.getPhoneNumberTypeText
 import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
@@ -42,13 +41,13 @@ import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.REQUEST_CODE_SET_DEFAULT_DIALER
 import org.fossify.commons.helpers.isOreoPlus
-import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.phone.R
 import com.shomer.phone.extensions.isOwnDefaultDialer
 import com.shomer.phone.adapters.ContactsAdapter
 import com.shomer.phone.databinding.ActivityDialpadBinding
-import com.shomer.phone.dialogs.DpadRadioGroupDialog
+import com.shomer.phone.dialogs.chooseContactNumber
+import com.shomer.phone.helpers.OutgoingDialPolicy
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.startAddContactIntent
@@ -59,8 +58,6 @@ import com.shomer.phone.helpers.MIN_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.DialpadOpeningHandoff
-import com.shomer.phone.helpers.DialpadNumberMatch
-import com.shomer.phone.helpers.OutgoingDialPolicy
 import com.shomer.phone.extensions.parseTelPrefill
 import com.shomer.phone.helpers.DialpadNameKeys
 import com.shomer.phone.helpers.DialpadOpeningHold
@@ -450,28 +447,16 @@ class DialpadActivity : SimpleActivity() {
         val contact = focusedContact()
         val typedNumber = number
         val targetName = contact?.getNameToDisplay() ?: typedNumber
-        val choices = contact?.phoneNumbers.orEmpty().mapNotNull { phone ->
-            val destination = phone.normalizedNumber.ifBlank { phone.value }.trim()
-            if (destination.isEmpty()) return@mapNotNull null
-            val shownNumber = phone.value.ifBlank { destination }
-            val type = getPhoneNumberTypeText(phone.type, phone.label)
-            val label = if (type.isBlank()) shownNumber else getString(R.string.port_dialpad_number_with_label, shownNumber, type)
-            destination to label
-        }
-        val hasNumber = if (contact == null) typedNumber.isNotBlank() else choices.isNotEmpty()
+        val hasNumber = if (contact == null) typedNumber.isNotBlank() else contact.phoneNumbers.isNotEmpty()
 
-        fun chooseNumber(action: (String) -> Unit) {
-            when {
-                contact == null -> if (typedNumber.isNotBlank()) action(typedNumber)
-                choices.size == 1 -> action(choices.single().first)
-                choices.size > 1 -> DpadRadioGroupDialog(
-                    this@DialpadActivity,
-                    ArrayList(choices.mapIndexed { id, (destination, label) -> RadioItem(id, label, destination) }),
-                    DialpadNumberMatch.preferredIndex(typedNumber, choices.map { it.first }),
-                    R.string.port_dialpad_choose_number
-                ) { selection ->
-                    if (!isFinishing && !isDestroyed) action(selection as String)
+        fun chooseNumber(smsOnly: Boolean = false, action: (String) -> Unit) {
+            if (contact != null) {
+                chooseContactNumber(contact, typed = typedNumber, smsOnly = smsOnly, action = action)
+            } else {
+                val allowed = OutgoingDialPolicy.parse(typedNumber)?.takeUnless {
+                    smsOnly && (it.postDial.isNotEmpty() || it.network.any { digit -> digit == '*' || digit == '#' })
                 }
+                if (allowed == null) toast(R.string.port_phone_no_action_number) else action(allowed.dial)
             }
         }
 
@@ -511,7 +496,7 @@ class DialpadActivity : SimpleActivity() {
                         .setMessage(typedNumber)
                         .setPositiveButton(android.R.string.ok, null).show()
                     R.id.add_number_to_contact -> startAddContactIntent(typedNumber)
-                    R.id.dpad_send_sms -> chooseNumber { destination -> launchSendSMSIntent(destination) }
+                    R.id.dpad_send_sms -> chooseNumber(smsOnly = true) { destination -> launchSendSMSIntent(destination) }
                     R.id.dpad_add_pause -> type(',')
                     R.id.dpad_add_wait -> type(';')
                     R.id.dpad_speed_dial -> startActivity(Intent(this@DialpadActivity, ManageSpeedDialActivity::class.java))

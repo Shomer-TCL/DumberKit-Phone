@@ -7,9 +7,7 @@
     android:background="?attr/selectableItemBackground"
     android:ellipsize="end"
     android:foreground="@drawable/selector"
-    android:lines="1"
-    android:maxLines="1"
+    android:maxLines="2"
     android:padding="@dimen/activity_margin"
-    android:singleLine="true"
     android:textDirection="firstStrongLtr"
     android:textSize="@dimen/bigger_text_size" />
