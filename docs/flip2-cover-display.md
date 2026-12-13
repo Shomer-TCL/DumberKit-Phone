@@ -13,7 +13,22 @@ second display are not evidence that a display is the built-in cover.
 | [4058G firmware inventory](https://github.com/jameswagar/TCL-Flip-2-Advanced-Settings/blob/main/FIRMWARE_VISIBILITY.md) | Its author recorded an unbranded 4058G Android 11 on `TCL/4058G/Gflip6_NA_OM:11/RP1A.200720.011/UPEJ:user/release-keys`. This identifies the reported build, not the physical cover panel or its app-visible identity. |
 | [Owner archive for 4058G UPCI](https://github.com/Shomer-TCL/shomer-images/tree/6d009565bc8ad6cd0bbc07110198ae623c9bdf10/stock/UPCI) | The archive inventory contains recovery and verification metadata, not the UPCI system/vendor display stack or a runtime display capture. Its recorded boot-verification state is not a pristine boot attestation. |
 | [Image archive's KEKA provenance](https://github.com/Shomer-TCL/shomer-images/blob/838033a64f72a84dc363ce9221521813fccdc502/README.md) and [JoySystemUI inventory](https://github.com/Shomer-TCL/modded-tcl-apps/blob/3563f55d854efc14b17c62fdc6957234d691c620/joysystemui/README.md) | The JoySystemUI decompile is sourced from KEKA. The source image archive identifies that image as **T408DL**, despite the decompile repository's top-level family label mentioning 4058G. Its small-screen implementation is not proof for UPCI/UPEJ 4058G, and neither 4058W nor 4058L is a substitute. |
+| [Shomer ROM variant plan](https://github.com/Shomer-TCL/shomer-rom/blob/main/variants/v3-strip/flash-plan.json#L1-L14) | The UPCI/4058G and KEKA/T408DL installation routes have separate recovery/verification files, but the plan uses the same modified system image for both. That plan and its build variants contain no stock 4058G physical-display mapping. Running the shared Shomer system image on 4058G would not verify the original stock display stack. |
 | [AARE CarDisplay implementation](https://github.com/Shomer-TCL/AARE/blob/ecd81d8b5efeeff1321364600dd27d972d46ff36/app/src/main/java/net/prototux/aare/video/CarDisplay.kt#L58-L97) | AARE owns a separate virtual display named `AARE car` and retains the ID returned by its creation call. It can have presentation and trusted flags and launches its car UI on that session display. It is not the phone's cover panel; private AARE source was read only. |
+
+## How the archived KEKA SystemUI draws the cover
+
+In the decompile, [`StatusBar.makeStatusBarView()`](https://github.com/Shomer-TCL/modded-tcl-apps/blob/3563f55d854efc14b17c62fdc6957234d691c620/joysystemui/sources/com/android/systemui/statusbar/phone/StatusBar.java#L1093-L1106)
+calls `setSmallScreen(context)`. [`setSmallScreen()` and `SubDisplay`](https://github.com/Shomer-TCL/modded-tcl-apps/blob/3563f55d854efc14b17c62fdc6957234d691c620/joysystemui/sources/com/android/systemui/statusbar/phone/StatusBar.java#L4225-L4269)
+inflate the stock small-screen view and open a `Presentation` on the **last display returned by
+`DisplayManager.getDisplays()`** when the list has more than one entry. There is no check of hardware
+type, address, name or ID. [The lid handler](https://github.com/Shomer-TCL/modded-tcl-apps/blob/3563f55d854efc14b17c62fdc6957234d691c620/joysystemui/sources/com/android/systemui/statusbar/phone/StatusBar.java#L4210-L4223)
+re-shows that stored presentation on closure; [its UI handler](https://github.com/Shomer-TCL/modded-tcl-apps/blob/3563f55d854efc14b17c62fdc6957234d691c620/joysystemui/sources/com/android/systemui/statusbar/phone/StatusBar.java#L2043-L2059)
+updates the small-screen view's visibility/state. The generic [`KeyguardDisplayManager`](https://github.com/Shomer-TCL/modded-tcl-apps/blob/3563f55d854efc14b17c62fdc6957234d691c620/joysystemui/sources/com/android/keyguard/KeyguardDisplayManager.java#L99-L138)
+is a separate path; it excludes the default/private displays for a general lockscreen presentation.
+
+This is evidence of how the archived **KEKA** APK routes its UI, not proof that its chosen display is always a cover
+panel, or evidence for the UPCI/UPEJ 4058G. Do not reproduce the stock enumeration heuristic.
 
 AARE should keep using the display object from its own session, never discover its car surface by choosing an
 arbitrary secondary logical display. Phone must not reuse AARE's ID or identify its hardware cover by ruling out
