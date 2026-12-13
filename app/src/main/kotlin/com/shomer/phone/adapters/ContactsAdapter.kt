@@ -31,6 +31,7 @@ import org.fossify.commons.views.MyRecyclerView
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
+import com.shomer.phone.extensions.hasVerifiedSimPair
 import com.shomer.phone.extensions.callContactWithSim
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.startContactDetailsIntent
@@ -89,14 +90,19 @@ class ContactsAdapter(
 
     override fun getActionMenuId() = R.menu.cab_contacts
 
+    private var cabVerifiedSlots = false
+
     override fun prepareActionMode(menu: Menu) {
         val hasMultipleSIMs = activity.areMultipleSIMsAvailable()
+        val slotsVerified = hasMultipleSIMs && activity.hasVerifiedSimPair()
+        cabVerifiedSlots = slotsVerified
         val isOneItemSelected = isOneItemSelected()
         val selectedNumber = getSelectedPhoneNumber().orEmpty()
 
         menu.apply {
             findItem(R.id.cab_call_sim_1).isVisible = hasMultipleSIMs && isOneItemSelected
-            findItem(R.id.cab_call_sim_2).isVisible = hasMultipleSIMs && isOneItemSelected
+            findItem(R.id.cab_call_sim_1).setTitle(if (slotsVerified) R.string.call_from_sim_1 else R.string.phone_choose_calling_line)
+            findItem(R.id.cab_call_sim_2).isVisible = slotsVerified && isOneItemSelected
             findItem(R.id.cab_remove_default_sim).isVisible = isOneItemSelected && (activity.config.getCustomSIM(selectedNumber) ?: "") != ""
 
             findItem(R.id.cab_delete).isVisible = showDeleteButton
@@ -117,7 +123,7 @@ class ContactsAdapter(
 
         when (id) {
             R.id.cab_block_unblock_contact -> tryBlockingUnblocking()
-            R.id.cab_call_sim_1 -> callContact(true)
+            R.id.cab_call_sim_1 -> callContact(if (cabVerifiedSlots) true else null)
             R.id.cab_call_sim_2 -> callContact(false)
             R.id.cab_remove_default_sim -> removeDefaultSIM()
             R.id.cab_delete -> askConfirmDelete()
@@ -176,6 +182,7 @@ class ContactsAdapter(
     private fun showContactActions(anchor: View, contact: Contact) {
         val hasNumber = contact.phoneNumbers.isNotEmpty()
         val multipleSIMs = activity.areMultipleSIMsAvailable()
+        val slotsVerified = multipleSIMs && activity.hasVerifiedSimPair()
         activity.isContactBlocked(contact) { blocked ->
             activity.runOnUiThread {
                 val row = recyclerView.findContainingItemView(anchor)
@@ -185,8 +192,8 @@ class ContactsAdapter(
                 activity.dpadPopupMenu(anchor).apply {
                     menu.apply {
                         if (hasNumber && multipleSIMs) {
-                            add(0, R.id.cab_call_sim_1, 0, R.string.call_from_sim_1)
-                            add(0, R.id.cab_call_sim_2, 1, R.string.call_from_sim_2)
+                            add(0, R.id.cab_call_sim_1, 0, if (slotsVerified) R.string.call_from_sim_1 else R.string.phone_choose_calling_line)
+                            if (slotsVerified) add(0, R.id.cab_call_sim_2, 1, R.string.call_from_sim_2)
                         } else if (hasNumber) {
                             add(0, R.id.dpad_call, 0, R.string.call)
                         }
@@ -209,7 +216,7 @@ class ContactsAdapter(
                             contacts.none { sameContact(it, contact) }) return@setOnMenuItemClickListener false
                         when (item.itemId) {
                             R.id.dpad_call -> (activity as SimpleActivity).startCallWithConfirmationCheck(contact)
-                            R.id.cab_call_sim_1 -> runForContact(contact) { callContact(true) }
+                            R.id.cab_call_sim_1 -> runForContact(contact) { callContact(if (slotsVerified) true else null) }
                             R.id.cab_call_sim_2 -> runForContact(contact) { callContact(false) }
                             R.id.cab_send_sms -> runForContact(contact) { sendSMS() }
                             R.id.dpad_toggle_favorite -> toggleFavorite(contact)
@@ -345,11 +352,13 @@ class ContactsAdapter(
     }
 
     @SuppressLint("MissingPermission")
-    private fun callContact(useSimOne: Boolean) {
+    private fun callContact(useSimOne: Boolean?) {
         val contact = getSelectedItems().singleOrNull() ?: return
         val owner = activity as SimpleActivity
         owner.chooseContactNumber(contact) { number ->
-            if (contacts.any { sameContact(it, contact) }) owner.callContactWithSim(number, useSimOne)
+            if (!contacts.any { sameContact(it, contact) }) return@chooseContactNumber
+            if (useSimOne == null) owner.startCallWithConfirmationCheck(number, contact.getNameToDisplay(), forceSimSelector = true)
+            else owner.callContactWithSim(number, useSimOne)
         }
     }
 

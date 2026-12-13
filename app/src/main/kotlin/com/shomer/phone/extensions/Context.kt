@@ -55,6 +55,11 @@ fun Context.getAvailableSIMCardLabels(): List<SIMAccount> {
     }.mapIndexed { index, sim -> if (sim.slotIndex == null) sim.copy(id = index + 1) else sim }
 }
 
+internal fun Context.hasVerifiedSimPair(): Boolean {
+    val accounts = getAvailableSIMCardLabels()
+    return accounts.size == 2 && accounts.map { it.slotIndex }.toSet() == setOf(0, 1)
+}
+
 fun Context.areMultipleSIMsAvailable(): Boolean = getAvailableSIMCardLabels().size > 1
 
 fun Context.clearMissedCalls() {

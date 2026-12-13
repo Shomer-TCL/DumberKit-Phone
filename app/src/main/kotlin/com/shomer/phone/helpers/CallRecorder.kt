@@ -12,6 +12,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.telecom.Call
+import com.shomer.phone.extensions.getStateCompat
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.annotation.RequiresApi
 import org.fossify.commons.extensions.toast
 import com.shomer.phone.R
@@ -56,6 +61,13 @@ object CallRecorder {
     private var entry: Uri? = null
     private var entryFd: ParcelFileDescriptor? = null
     private var number = ""
+    private val startGate = RecordingStartGate<Call> { UUID.randomUUID().toString() }
+    private var recordingCall: Call? = null
+    private val movingLegacy = AtomicBoolean()
+    private val migrationWorker = Executors.newSingleThreadExecutor()
+    private fun legacyRecordings(context: Context): List<File> =
+        context.getExternalFilesDir("recordings")?.listFiles { f -> f.isFile && f.name.endsWith(".m4a") }
+            ?.toList().orEmpty()
     var isRecording = false
         private set
 
@@ -85,7 +97,12 @@ object CallRecorder {
                 ?.sortedByDescending { it.lastModified() }
                 ?.map { Recording(Uri.fromFile(it), it.name, it) } ?: emptyList()
         }
-        moveOldOnes(context)
+        if (legacyRecordings(context).isNotEmpty() && movingLegacy.compareAndSet(false, true)) {
+            val app = context.applicationContext
+            migrationWorker.execute {
+                try { moveOldOnes(app) } finally { movingLegacy.set(false) }
+            }
+        }
         val found = ArrayList<Recording>()
         try {
             context.contentResolver.query(
@@ -103,6 +120,8 @@ object CallRecorder {
             }
         } catch (e: Exception) {
         }
+        // An original that couldn't yet be verified/moved remains accessible.
+        found += legacyRecordings(context).map { Recording(Uri.fromFile(it), it.name, it) }
         return found.sortedByDescending { startOf(it) }
     }
 
@@ -169,43 +188,49 @@ object CallRecorder {
      */
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun moveOldOnes(context: Context) {
-        val old = context.getExternalFilesDir("recordings")?.listFiles { f -> f.isFile && f.name.endsWith(".m4a") }
-        if (old.isNullOrEmpty()) {
-            return
-        }
         val resolver = context.contentResolver
-        for (file in old) {
-            val hasCopy = try {
-                resolver.query(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+        for (file in legacyRecordings(context)) {
+            runCatching {
+                val size = file.length()
+                val modified = file.lastModified()
+                val original = file.inputStream().use(RecordingSafety::fingerprint)
+                if (size <= 0L || original.bytes != size) return@runCatching
+                fun matches(uri: Uri): Boolean =
+                    runCatching { resolver.openInputStream(uri)?.use(RecordingSafety::fingerprint) == original }.getOrDefault(false)
+                val existing = resolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.MediaColumns._ID),
-                    MediaStore.MediaColumns.DISPLAY_NAME + " = ? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
-                    arrayOf(file.name, "$MUSIC_FOLDER%"),
-                    null
-                )?.use { it.moveToFirst() } == true
-            } catch (e: Exception) {
-                false
-            }
-            if (hasCopy || copyToMusic(context, file)) {
-                file.delete()
+                    MediaStore.MediaColumns.DISPLAY_NAME + " = ? AND " + MediaStore.MediaColumns.RELATIVE_PATH +
+                        " = ? AND " + MediaStore.MediaColumns.IS_PENDING + " = 0",
+                    arrayOf(file.name, "$MUSIC_FOLDER/"), null)?.use { cursor ->
+                    var match = false
+                    while (!match && cursor.moveToNext()) {
+                        match = matches(ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cursor.getLong(0)))
+                    }
+                    match
+                } == true
+                if ((existing || copyToMusic(context, file, ::matches)) && file.length() == size &&
+                    file.lastModified() == modified && file.inputStream().use(RecordingSafety::fingerprint) == original) {
+                    file.delete()
+                }
             }
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun copyToMusic(context: Context, file: File): Boolean {
+    private fun copyToMusic(context: Context, file: File, matches: (Uri) -> Boolean): Boolean {
         val resolver = context.contentResolver
         val uri = newEntry(context, file.name) ?: return false
+        var published = false
         return try {
-            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            true
-        } catch (e: Exception) {
-            try {
-                resolver.delete(uri, null, null)
-            } catch (ignored: Exception) {
-            }
+            checkNotNull(resolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
+            if (!matches(uri)) return false
+            published = resolver.update(uri,
+                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1
+            published
+        } catch (_: Exception) {
             false
+        } finally {
+            if (!published) runCatching { resolver.delete(uri, null, null) }
         }
     }
 
@@ -238,43 +263,54 @@ object CallRecorder {
         }
     )
 
-    /** Called from the call screen; the recording itself runs in [RecorderService] so it goes on with the screen off. */
-    fun toggle(context: Context, callNumber: String) {
-        if (isRecording) stop(context) else start(context, callNumber)
-    }
-
     // Permission is actually granted only on supported builds. Being declared
     // in the manifest, or being the default dialer, is not enough.
     fun canRecordCalls(context: Context) = CallPrivileges.canCaptureCallAudio(context)
 
-    fun start(context: Context, callNumber: String) {
-        if (isRecording || !canRecordCalls(context)) {
-            return
-        }
-        number = callNumber
-        try {
-            context.startForegroundService(Intent(context, RecorderService::class.java))
-        } catch (e: Exception) {
+    internal fun start(context: Context, call: Call, callNumber: String): Boolean {
+        if (isRecording || !canRecordCalls(context) || !canStartFor(call)) return false
+        val token = startGate.issue(call, callNumber) ?: return false
+        return try {
+            context.startForegroundService(Intent(context, RecorderService::class.java)
+                .putExtra(RecorderService.EXTRA_REQUEST, token))
+            true
+        } catch (_: Exception) {
+            startGate.cancel(token)
             context.toast(R.string.port_record_failed)
+            false
         }
+    }
+
+    private fun canStartFor(call: Call) =
+        CallManager.isPrimaryLive(call) && call.getStateCompat() == Call.STATE_ACTIVE
+
+    private fun ended(call: Call) = !CallManager.isLiveAttached(call) ||
+        call.getStateCompat() in setOf(Call.STATE_DISCONNECTING, Call.STATE_DISCONNECTED)
+
+    internal fun onCallTopologyChanged(context: Context) {
+        startGate.invalidateIf { !canStartFor(it) }
+        if (recordingCall?.let(::ended) == true) stop(context)
     }
 
     fun stop(context: Context) {
-        if (isRecording) {
-            try {
-                context.startService(Intent(context, RecorderService::class.java).setAction(RecorderService.ACTION_STOP))
-            } catch (e: Exception) {
-                stopNow(context)
-            }
-        }
+        startGate.clear()
+        if (!isRecording) return
+        stopNow(context)
+        context.stopService(Intent(context, RecorderService::class.java))
     }
 
+    internal fun canStopUnusedService(): Boolean = !isRecording && !startGate.hasPending()
+    internal fun abandonStart(token: String?) { if (token != null) startGate.cancel(token) }
+
     /** Runs inside [RecorderService]. */
-    internal fun startNow(context: Context): Boolean {
-        if (!canRecordCalls(context)) return false
+    internal fun startNow(context: Context, token: String?): Boolean {
+        val (call, requestedNumber) = startGate.take(token, ::canStartFor) ?: return false
+        if (isRecording || !canRecordCalls(context)) return false
+        number = requestedNumber
+        recordingCall = call
         val remembered = context.config.recordingSource
         val order = if (remembered in SOURCES) listOf(remembered) + (SOURCES - remembered) else SOURCES
-        return tryFrom(context, order)
+        return tryFrom(context, order).also { if (!it) recordingCall = null }
     }
 
     private fun tryFrom(context: Context, order: List<Int>): Boolean {
@@ -295,6 +331,10 @@ object CallRecorder {
 
     private fun checkSilence(context: Context, source: Int, rest: List<Int>) {
         val current = recorder ?: return
+        if (recordingCall?.let(::ended) != false) {
+            stop(context)
+            return
+        }
         val level = try {
             current.maxAmplitude
         } catch (e: Exception) {
@@ -309,11 +349,7 @@ object CallRecorder {
         }
         // nothing heard: this source is blocked on this phone, try the next one in the same file name
         release(context, deleteFile = true)
-        if (!tryFrom(context, rest)) {
-            isRecording = false
-            startedAt = 0L
-            onChange?.invoke(false)
-        }
+        if (!tryFrom(context, rest)) stop(context)
     }
 
     private fun begin(context: Context, source: Int): Boolean {
@@ -369,6 +405,7 @@ object CallRecorder {
     /** Runs inside [RecorderService]. */
     internal fun stopNow(context: Context) {
         handler.removeCallbacksAndMessages(null)
+        recordingCall = null
         val wasRecording = isRecording
         release(context, deleteFile = false)
         isRecording = false

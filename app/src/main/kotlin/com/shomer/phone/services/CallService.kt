@@ -1,6 +1,7 @@
 package com.shomer.phone.services
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.telecom.Call
 import android.telecom.CallAudioState
@@ -18,11 +19,13 @@ import com.shomer.phone.helpers.CallRecorder
 import com.shomer.phone.helpers.FlipWatcher
 import com.shomer.phone.helpers.LidCallPolicy
 import com.shomer.phone.helpers.OuterCallScreen
+import com.shomer.phone.helpers.OUTER_SCREEN_CALLER
 import com.shomer.phone.helpers.PowerKeyHangup
 import com.shomer.phone.helpers.getCallContact
 import com.shomer.phone.models.AudioRoute
 import com.shomer.phone.models.Events
 import org.greenrobot.eventbus.EventBus
+import org.fossify.commons.extensions.getSharedPrefs
 
 class CallService : InCallService() {
     private val callNotificationManager by lazy { CallNotificationManager(this) }
@@ -35,6 +38,15 @@ class CallService : InCallService() {
     private var outerGeneration = 0L
     private val outerMain = android.os.Handler(android.os.Looper.getMainLooper())
 
+    private val coverPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == OUTER_SCREEN_CALLER) refreshCallSurfaces()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        getSharedPrefs().registerOnSharedPreferenceChangeListener(coverPreferenceListener)
+    }
+
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         CallManager.onCallAdded(this, call, ::refreshCallSurfaces)
@@ -44,6 +56,7 @@ class CallService : InCallService() {
 
     private fun refreshCallSurfaces() {
         if (CallManager.inCallService !== this) return
+        CallRecorder.onCallTopologyChanged(this)
         val primary = CallManager.getPrimaryCall()
         val state = primary.getStateCompat()
         val ringing = state == Call.STATE_RINGING
@@ -118,6 +131,7 @@ class CallService : InCallService() {
     }
 
     override fun onDestroy() {
+        getSharedPrefs().unregisterOnSharedPreferenceChangeListener(coverPreferenceListener)
         releaseCallBinding()
         super.onDestroy()
     }
@@ -125,6 +139,7 @@ class CallService : InCallService() {
     private fun releaseCallBinding() {
         ++outerGeneration
         if (CallManager.detach(this)) {
+            CallRecorder.onCallTopologyChanged(this)
             callNotificationManager.cancelNotification()
             OuterCallScreen.end()
         }
@@ -195,7 +210,7 @@ class CallService : InCallService() {
             call != null && state != Call.STATE_DISCONNECTING && state != Call.STATE_DISCONNECTED,
             config.flipOpenAnswer, config.flipCloseEnd, CallManager.getCallAudioRoute() == AudioRoute.SPEAKER
         )) {
-            LidCallPolicy.Action.ANSWER -> CallManager.accept()
+            LidCallPolicy.Action.ANSWER -> call?.let(CallManager::acceptRinging)
             LidCallPolicy.Action.END -> CallManager.reject()
             LidCallPolicy.Action.NONE -> Unit
         }

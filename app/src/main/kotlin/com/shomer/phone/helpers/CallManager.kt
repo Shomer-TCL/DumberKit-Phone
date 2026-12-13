@@ -209,10 +209,8 @@ class CallManager {
         fun getConferenceCalls(): List<Call> = rankedCalls().firstOrNull { it.isConference() }
             ?.children?.filter(::isLiveAttached).orEmpty()
 
-        fun accept() { call?.let(::acceptRinging) }
-
         internal fun acceptRinging(target: Call): Boolean =
-            isPrimaryLive(target) && target.getStateCompat() == Call.STATE_RINGING &&
+            canAnswerWithoutEnding(target) &&
                 requestCallControl { target.answer(VideoProfile.STATE_AUDIO_ONLY) }
 
         fun canAnswerWithoutEnding(target: Call): Boolean {

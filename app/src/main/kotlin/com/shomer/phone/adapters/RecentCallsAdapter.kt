@@ -67,6 +67,7 @@ import com.shomer.phone.dialogs.NumberHistoryDialog
 import com.shomer.phone.dialogs.ShowGroupedCallsDialog
 import com.shomer.phone.dialogs.RecordingsDialog
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
+import com.shomer.phone.extensions.hasVerifiedSimPair
 import com.shomer.phone.extensions.callContactWithSimWithConfirmationCheck
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.isEmergencyNumberHere
@@ -127,15 +128,21 @@ class RecentCallsAdapter(
 
     override fun getActionMenuId() = R.menu.cab_recent_calls
 
+    private var cabVerifiedSlots = false
+
     override fun prepareActionMode(menu: Menu) {
         val hasMultipleSIMs = activity.areMultipleSIMsAvailable()
+        val slotsVerified = hasMultipleSIMs && activity.hasVerifiedSimPair()
+        cabVerifiedSlots = slotsVerified
         val selectedItems = getSelectedItems()
         val isOneItemSelected = selectedItems.size == 1
+        val canChooseLine = selectedItems.singleOrNull()?.isUnknownNumber == false
         val selectedNumber = "tel:${getSelectedPhoneNumber()}"
 
         menu.apply {
-            findItem(R.id.cab_call_sim_1).isVisible = hasMultipleSIMs && isOneItemSelected
-            findItem(R.id.cab_call_sim_2).isVisible = hasMultipleSIMs && isOneItemSelected
+            findItem(R.id.cab_call_sim_1).isVisible = hasMultipleSIMs && canChooseLine
+            findItem(R.id.cab_call_sim_1).setTitle(if (slotsVerified) R.string.call_from_sim_1 else R.string.phone_choose_calling_line)
+            findItem(R.id.cab_call_sim_2).isVisible = slotsVerified && canChooseLine
             findItem(R.id.cab_remove_default_sim).isVisible = isOneItemSelected && (activity.config.getCustomSIM(selectedNumber) ?: "") != ""
 
             findItem(R.id.cab_block_number).title = activity.getString(R.string.block_number)
@@ -153,7 +160,7 @@ class RecentCallsAdapter(
         }
 
         when (id) {
-            R.id.cab_call_sim_1 -> callContact(true)
+            R.id.cab_call_sim_1 -> callContact(if (cabVerifiedSlots) true else null)
             R.id.cab_call_sim_2 -> callContact(false)
             R.id.cab_remove_default_sim -> removeDefaultSIM()
             R.id.cab_block_number -> tryBlocking()
@@ -257,11 +264,12 @@ class RecentCallsAdapter(
         incomingMissedCallIcon = resources.getColoredDrawableWithColor(R.drawable.ic_call_missed_vector, missedCallColor)
     }
 
-    private fun callContact(useSimOne: Boolean) {
+    private fun callContact(useSimOne: Boolean?) {
         val phoneNumber = getSelectedPhoneNumber() ?: return
         val name = getSelectedName() ?: return
 
-        activity.callContactWithSimWithConfirmationCheck(phoneNumber, name, useSimOne)
+        if (useSimOne == null) (activity as SimpleActivity).startCallWithConfirmationCheck(phoneNumber, name, forceSimSelector = true)
+        else activity.callContactWithSimWithConfirmationCheck(phoneNumber, name, useSimOne)
     }
 
     private fun callContact() {
@@ -428,7 +436,7 @@ class RecentCallsAdapter(
     }
 
     @SuppressLint("NotifyDataSetChanged")
-    fun updateItems(newItems: List<CallLogItem>, highlightText: String = "") {
+    fun updateItems(newItems: List<CallLogItem>, highlightText: String = "", committed: () -> Unit = {}) {
         if (refreshItemsListener != null) {
             callBackNumbers = CallBackLater(activity).getEntries().map { it.number }
         }
@@ -439,10 +447,11 @@ class RecentCallsAdapter(
                 recyclerView.post {
                     notifyDataSetChanged()
                 }
+                committed()
             }
             finishActMode()
         } else {
-            submitList(newItems)
+            submitList(newItems) { committed() }
         }
     }
 
@@ -460,11 +469,13 @@ class RecentCallsAdapter(
 
         activity.dpadPopupMenu(view).apply {
             inflate(R.menu.menu_recent_item_options)
+            val areMultipleSIMsAvailable = activity.areMultipleSIMsAvailable()
+            val slotsVerified = areMultipleSIMsAvailable && activity.hasVerifiedSimPair()
             menu.apply {
-                val areMultipleSIMsAvailable = activity.areMultipleSIMsAvailable()
                 findItem(R.id.cab_call).isVisible = !areMultipleSIMsAvailable && !call.isUnknownNumber
                 findItem(R.id.cab_call_sim_1).isVisible = areMultipleSIMsAvailable && !call.isUnknownNumber
-                findItem(R.id.cab_call_sim_2).isVisible = areMultipleSIMsAvailable && !call.isUnknownNumber
+                findItem(R.id.cab_call_sim_1).setTitle(if (slotsVerified) R.string.call_from_sim_1 else R.string.phone_choose_calling_line)
+                findItem(R.id.cab_call_sim_2).isVisible = slotsVerified && !call.isUnknownNumber
                 findItem(R.id.cab_send_sms).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_view_details).isVisible = contact != null && !call.isUnknownNumber
                 findItem(R.id.cab_add_number).isVisible = !call.isUnknownNumber
@@ -489,7 +500,7 @@ class RecentCallsAdapter(
 
                     R.id.cab_call_sim_1 -> {
                         executeItemMenuOperation(callId) {
-                            callContact(true)
+                            callContact(if (slotsVerified) true else null)
                         }
                     }
 

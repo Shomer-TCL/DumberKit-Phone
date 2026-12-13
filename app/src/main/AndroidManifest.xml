@@ -249,7 +249,8 @@
 
         <receiver
             android:name=".receivers.MissedCallReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.MODIFY_PHONE_STATE">
             <intent-filter>
                 <action android:name="android.telecom.action.SHOW_MISSED_CALLS_NOTIFICATION" />
             </intent-filter>

@@ -56,6 +56,9 @@ def check(build_tools, apk, debug):
         attr(node("activity", namespace + "activities." + name), "exported", false)
     for name in ("CallBackLaterReceiver", "CallBackBootReceiver", "CallActionReceiver"):
         attr(node("receiver", namespace + "receivers." + name), "exported", false)
+    attr(node("receiver", namespace + "receivers.MissedCallReceiver"),
+         "permission", "android.permission.MODIFY_PHONE_STATE")
+    attr(node("service", namespace + "services.RecorderService"), "exported", false)
     attr(node("application"), "allowBackup", false)
     attr(node("activity", namespace + "activities.DialpadActivity"), "exported", true)
     provider = node("provider", namespace + "providers.CallSettingsProvider")

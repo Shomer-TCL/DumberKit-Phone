@@ -3,6 +3,7 @@ package com.shomer.phone.fragments
 import android.content.Context
 import android.provider.CallLog.Calls
 import android.util.AttributeSet
+import androidx.core.view.doOnPreDraw
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import org.fossify.commons.extensions.baseConfig
@@ -93,14 +94,23 @@ class RecentsFragment(
         updateFilterStrip()
         binding.recentsList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
-                if (dy <= 0 || searchQuery != null || historyLoading || !hasMoreHistory ||
-                    historyLimit >= RecentsHelper.MAX_HISTORY_READ) return
-                val manager = view.layoutManager as? LinearLayoutManager ?: return
-                if (manager.findLastVisibleItemPosition() < manager.itemCount - 5) return
-                historyLimit = (historyLimit + RecentsHelper.QUERY_LIMIT).coerceAtMost(RecentsHelper.MAX_HISTORY_READ)
-                refreshCallLog()
+                if (dy > 0) maybeLoadOlder()
+
             }
         })
+    }
+
+    private fun maybeLoadOlder(shortList: Boolean = false) {
+        if (!isAttachedToWindow || !isShown || searchQuery != null || callFilter != CALL_FILTER_ALL ||
+            historyLoading || !hasMoreHistory || historyLimit >= RecentsHelper.MAX_HISTORY_READ) return
+        val list = binding.recentsList
+        val manager = list.layoutManager as? LinearLayoutManager ?: return
+        if (manager.itemCount == 0 ||
+            (shortList && (list.canScrollVertically(-1) || list.canScrollVertically(1))) ||
+            manager.findLastVisibleItemPosition() < manager.itemCount - 5) return
+        val increment = if (shortList) historyLimit else RecentsHelper.QUERY_LIMIT
+        historyLimit = (historyLimit + increment).coerceAtMost(RecentsHelper.MAX_HISTORY_READ)
+        refreshCallLog()
     }
 
     private fun updateFilterStrip() {
@@ -293,6 +303,12 @@ class RecentsFragment(
                 recentsList.beVisible()
             }
 
+            val generation = refreshGeneration
+            val committed: () -> Unit = {
+                binding.recentsList.doOnPreDraw {
+                    if (generation == refreshGeneration) maybeLoadOlder(shortList = true)
+                }
+            }
             if (binding.recentsList.adapter == null) {
                 recentsAdapter = RecentCallsAdapter(
                     activity = activity as SimpleActivity,
@@ -323,9 +339,9 @@ class RecentsFragment(
                 )
 
                 binding.recentsList.adapter = recentsAdapter
-                recentsAdapter?.updateItems(recents, highlightText)
+                recentsAdapter?.updateItems(recents, highlightText, committed)
             } else {
-                recentsAdapter?.updateItems(recents, highlightText)
+                recentsAdapter?.updateItems(recents, highlightText, committed)
             }
         }
     }

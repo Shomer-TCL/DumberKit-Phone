@@ -52,3 +52,7 @@ identities. **No AARE code or ROM setting was changed.**
    removal and reconnect, with an unrelated presentation/virtual display present in either enumeration order.
    Confirm there is no caller detail when proof is unavailable, stale, or ambiguous. Use synthetic caller text;
    no emergency calls are needed.
+
+### Phone-side setting and device acceptance
+
+The Phone option **Allow caller ID on a supported cover screen** controls only the private ringing signal. Changing it refreshes an active ringing notification and does not grant overlay permission or enable a direct secondary-display renderer. A ROM consumer and a verified physical cover display are still required. On hardware, test both settings while ringing, locked-screen privacy, notification retirement on answer/cancel, and no caller details on AARE or other secondary displays.

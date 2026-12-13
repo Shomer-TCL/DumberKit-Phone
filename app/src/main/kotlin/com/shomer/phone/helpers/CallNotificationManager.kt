@@ -23,6 +23,7 @@ import org.fossify.commons.extensions.setVisibleIf
 import com.shomer.phone.R
 import com.shomer.phone.activities.CallActivity
 import com.shomer.phone.extensions.getStateCompat
+import com.shomer.phone.extensions.config
 import com.shomer.phone.models.CallContact
 import com.shomer.phone.receivers.CallActionReceiver
 
@@ -41,7 +42,8 @@ class CallNotificationManager(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val policy = CallNotificationPolicy()
     private data class Surface(
-        val call: Call, val state: Int, val channel: String, val identity: CallCallerFingerprint, val showAnswer: Boolean
+        val call: Call, val state: Int, val channel: String, val identity: CallCallerFingerprint, val showAnswer: Boolean,
+        val allowCover: Boolean
     )
     private var visible: Surface? = null
     private var visibleTag: String? = null
@@ -77,7 +79,7 @@ class CallNotificationManager(private val context: Context) {
             }
         }
         val surface = Surface(call, state, channel, CallCallerFingerprint.capture(call),
-            ringing && CallManager.canAnswerWithoutEnding(call))
+            ringing && CallManager.canAnswerWithoutEnding(call), ringing && context.config.outerScreenCaller)
         val previous = visible
         if (surface == previous) return
         val request = policy.beginRefresh()
@@ -87,7 +89,8 @@ class CallNotificationManager(private val context: Context) {
         // Publish the new call under a new Android key before retiring the
         // earlier one. Waiting is a new incoming alert, not an ongoing update.
         if (!publishNotification(null, null, surface, tag, fullscreen = fsi, alert = freshRinging)) {
-            retireStaleRingingCard(call, state, identityUnchanged = previous?.identity == surface.identity)
+            retireStaleRingingCard(call, state, identityUnchanged =
+                previous?.identity == surface.identity && previous?.allowCover == surface.allowCover)
             return
         }
         if (tag != visibleTag) {
@@ -208,7 +211,7 @@ class CallNotificationManager(private val context: Context) {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setCustomContentView(view(privateName, avatar))
-        CoverCallNotification.stateFor(state)?.let { coverState ->
+        CoverCallNotification.stateFor(state)?.takeIf { surface.allowCover && context.config.outerScreenCaller }?.let { coverState ->
             // Keep the identity in Android's private title; protocol extras carry no caller data.
             // This is the same Telecom-owned card, never a second alert or a display window.
             notice.setContentTitle(privateName).addExtras(Bundle().apply {

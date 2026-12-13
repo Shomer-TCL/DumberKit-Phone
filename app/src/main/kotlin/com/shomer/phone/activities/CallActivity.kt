@@ -13,7 +13,6 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
-import android.telecom.VideoProfile
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -343,9 +342,11 @@ class CallActivity : SimpleActivity() {
             return
         }
         if (!canToggleRecording()) return
+        val recordingTarget = sessionCall ?: return
         handlePermission(PERMISSION_RECORD_AUDIO) { granted ->
+            if (isDestroyed || isFinishing || sessionCall !== recordingTarget) return@handlePermission
             if (granted && canToggleRecording()) {
-                CallRecorder.start(this, callNumberForFile())
+                CallRecorder.start(this, recordingTarget, callNumberForFile())
             } else {
                 toast(R.string.port_record_no_permission)
             }
@@ -356,8 +357,8 @@ class CallActivity : SimpleActivity() {
     private fun startAutoRecording() {
         if (CallRecorder.canRecordCalls(this) && config.recordEveryCall && !CallRecorder.isRecording &&
             !autoRecordStarted && hasPermission(PERMISSION_RECORD_AUDIO)) {
-            autoRecordStarted = true
-            CallRecorder.start(this, callNumberForFile())
+            val recordingTarget = sessionCall ?: return
+            autoRecordStarted = CallRecorder.start(this, recordingTarget, callNumberForFile())
         }
     }
 
@@ -869,9 +870,8 @@ class CallActivity : SimpleActivity() {
         showOwnedRadio(choices, -1, R.string.port_call_waiting) {
             if (!isStillRinging(ringing)) return@showOwnedRadio
             when (it as Int) {
-                0 -> if (waitingPair(ringing, other) &&
-                    CallManager.canAnswerWithoutEnding(ringing))
-                    requestTelecomAction { ringing.answer(VideoProfile.STATE_AUDIO_ONLY) }
+                0 -> if (waitingPair(ringing, other) && !CallManager.acceptRinging(ringing))
+                    toast(R.string.port_call_action_not_available)
                 1 -> if (waitingPair(ringing, other)) confirmEndOther(ringing, other)
                 2 -> declineWithMessage(ringing)
                 3 -> requestTelecomAction { ringing.reject(false, null) }
@@ -902,7 +902,7 @@ class CallActivity : SimpleActivity() {
             CallManager.canAnswerWithoutEnding(ringing)) {
             pendingWaitingEnd = null
             callDurationHandler.removeCallbacks(waitEndTimeout)
-            requestTelecomAction { ringing.answer(VideoProfile.STATE_AUDIO_ONLY) }
+            if (!CallManager.acceptRinging(ringing)) toast(R.string.port_call_action_not_available)
         }
     }
 
@@ -1373,9 +1373,8 @@ class CallActivity : SimpleActivity() {
     private fun acceptCall() {
         val call = sessionCall ?: return
         if (!isStillRinging(call)) return
-        if (CallManager.canAnswerWithoutEnding(call))
-            requestTelecomAction { call.answer(VideoProfile.STATE_AUDIO_ONLY) }
-        else if (CallManager.hasWaitingCall()) toast(R.string.port_waiting_choose_options)
+        if (CallManager.acceptRinging(call)) return
+        if (CallManager.hasWaitingCall()) toast(R.string.port_waiting_choose_options)
         else toast(R.string.port_call_action_not_available)
     }
 

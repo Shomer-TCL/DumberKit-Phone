@@ -5,6 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.ContentValues
+import android.provider.CallLog.Calls
+import com.shomer.phone.extensions.isOwnDefaultDialer
+import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
+import org.fossify.commons.helpers.PERMISSION_WRITE_CALL_LOG
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -28,25 +34,108 @@ class MissedCallNotifier(private val context: Context) {
         private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
             ArrayBlockingQueue(1), ThreadPoolExecutor.DiscardOldestPolicy())
 
-        internal fun takeDestination(key: String?): String? = policy.takeDestination(key)
+        internal fun takeDestination(key: String?): String? {
+            if (acknowledgment?.takeIf { it.event.key == key }?.destinationVerified != true) return null
+            return policy.takeDestination(key)
+        }
+
+        private data class Row(val id: Long, val date: Long, val number: String?, val presentation: Int?)
+        private data class Acknowledgment(val event: MissedNoticePolicy.Event, val at: Long, val sourceNumber: String?,
+            var rows: List<Row>? = null, var opened: Boolean = false, var destinationVerified: Boolean = false)
+        private var acknowledgment: Acknowledgment? = null // main only
+        private const val MAX_ACK_ROWS = 200
+        private val ackWorker = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
+            ArrayBlockingQueue(4), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
+        private const val UNREAD_MISSED = "type = ? AND new = 1 AND (is_read IS NULL OR is_read = 0)"
 
         internal fun dismissExact(context: Context, key: String?) {
-            if (policy.dismiss(key)) context.notificationManager.cancel(NOTIFICATION_ID)
+            if (!policy.dismiss(key)) return
+            context.notificationManager.cancel(NOTIFICATION_ID)
+            acknowledgment?.takeIf { it.event.key == key }?.let {
+                it.opened = true
+                finishAcknowledgment(context.applicationContext, it)
+            }
+        }
+
+        private fun finishAcknowledgment(context: Context, ack: Acknowledgment) {
+            val rows = ack.rows ?: return
+            if (!ack.opened || acknowledgment !== ack) return
+            acknowledgment = null
+            if (rows.isEmpty()) return
+            ackWorker.execute {
+                if (!context.hasPermission(PERMISSION_WRITE_CALL_LOG) ||
+                    !runCatching { context.isOwnDefaultDialer() }.getOrDefault(false)) return@execute
+                val values = ContentValues().apply { put(Calls.IS_READ, 1); put(Calls.NEW, 0) }
+                rows.forEach { row ->
+                    val (exact, args) = CallHistoryPolicy.exactSelector(listOf(Calls._ID to row.id.toString(),
+                        Calls.DATE to row.date.toString(), Calls.NUMBER to row.number,
+                        Calls.NUMBER_PRESENTATION to row.presentation?.toString()))
+                    runCatching { context.contentResolver.update(Calls.CONTENT_URI, values, "$UNREAD_MISSED AND ($exact)",
+                        arrayOf(Calls.MISSED_TYPE.toString(), *args)) }
+                }
+            }
+        }
+
+        private fun captureRows(context: Context, ack: Acknowledgment): List<Row> {
+            if (!context.hasPermission(PERMISSION_READ_CALL_LOG) || ack.event.count !in 1..MAX_ACK_ROWS) return emptyList()
+            val uri = Calls.CONTENT_URI.buildUpon().appendQueryParameter(Calls.LIMIT_PARAM_KEY,
+                (ack.event.count + 1).toString()).build()
+            val columns = arrayOf(Calls._ID, Calls.DATE, Calls.NUMBER, Calls.NUMBER_PRESENTATION)
+            return runCatching {
+                context.contentResolver.query(uri, columns, "$UNREAD_MISSED AND date <= ?",
+                    arrayOf(Calls.MISSED_TYPE.toString(), ack.at.toString()), "${Calls.DATE} DESC, ${Calls._ID} DESC")?.use { c ->
+                    val rows = ArrayList<Row>()
+                    while (rows.size <= ack.event.count && c.moveToNext()) {
+                        rows += Row(c.getLong(0), c.getLong(1), c.getString(2), if (c.isNull(3)) null else c.getInt(3))
+                    }
+                    val newest = rows.firstOrNull()
+                    if (!canAcknowledgeMissedSnapshot(ack.event.count, rows.size, ack.sourceNumber != null,
+                            newest?.presentation == Calls.PRESENTATION_ALLOWED &&
+                                missedDestination(newest.number) == ack.sourceNumber)) return@use emptyList()
+                    rows
+                }.orEmpty()
+            }.getOrDefault(emptyList())
         }
     }
 
     /** Called on the main thread in broadcast order. Details are optional. */
     fun show(count: Int, number: String?) {
-        val event = policy.receive(count, destination(number))
+        val receivedAt = System.currentTimeMillis()
+        val source = missedDestination(number)
+        val event = policy.receive(count, source)
+        acknowledgment = null
         if (event == null) {
             context.notificationManager.cancel(NOTIFICATION_ID)
             return
         }
-        publish(event, name = null, alert = true)
-        if (event.number != null) worker.execute {
-            val name = lookupName(event.number)
+        // Show the alert immediately, but don't disclose or route a number before the provider confirms its presentation.
+        publish(event.copy(number = null), name = null, alert = true)
+        val ack = Acknowledgment(event, receivedAt, source)
+        acknowledgment = ack
+        val app = context.applicationContext
+        ackWorker.execute {
+            val rows = captureRows(app, ack)
             main.post {
-                if (name != null && policy.isCurrent(event)) publish(event, name, alert = false)
+                if (acknowledgment === ack) {
+                    ack.rows = rows
+                    if (!ack.opened && policy.isCurrent(event) && rows.isNotEmpty()) {
+                        val verified = event.number?.takeIf {
+                            rows.singleOrNull()?.let { row -> row.presentation == Calls.PRESENTATION_ALLOWED &&
+                                missedDestination(row.number) == it } == true
+                        }
+                        ack.destinationVerified = verified != null
+                        val updated = event.copy(count = rows.size, number = verified)
+                        // Telecom's cached total can be stale after exact provider updates. Refresh quietly.
+                        if (updated.count != event.count || verified != null) publish(updated, name = null, alert = false)
+                        if (verified != null) worker.execute {
+                            val name = lookupName(verified)
+                            main.post {
+                                if (name != null && policy.isCurrent(event)) publish(updated, name, alert = false)
+                            }
+                        }
+                    }
+                    finishAcknowledgment(app, ack)
+                }
             }
         }
     }
@@ -93,14 +182,6 @@ class MissedCallNotifier(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-    }
-
-    /** No unexpected service codes, post-dial tokens or unintended address schemes in actions. */
-    private fun destination(number: String?): String? {
-        val source = number?.takeIf { it.length in 1..64 } ?: return null
-        if (source.any { it !in "0123456789+-(). " }) return null
-        val compact = source.filter { it == '+' || it in '0'..'9' }
-        return compact.takeIf { it.matches(Regex("\\+?[0-9]{1,32}")) }
     }
 
     private fun lookupName(number: String): String? = runCatching {

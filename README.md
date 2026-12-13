@@ -200,3 +200,7 @@ changes and the libraries the app uses.
 - [DumberKit: Phone](https://github.com/lbockaj/DumberKit-Phone) by Lukas (lbockaj) (GPL-3.0): the rework for keypad
   phones.
 - Modified for the Shomer ROM by Shomer in 2026.
+
+#### Portable call-history and contact backups
+
+Call history uses the existing plaintext JSON format (at most 10,000 records and 8 MiB per file). Phone rejects an oversized backup instead of silently writing a partial one. Archive records from the old format that lacked a caller-presentation flag are kept anonymous; names and numbers can only come from a verified, still-available provider row. Restore preserves repeated occurrences without restoring old SIM handles. Contacts still use plaintext vCard. Reimport skips fields already present and only adds missing fields to one unambiguous local contact; it does not write to a synced contact or guess across multiple matches.

@@ -109,7 +109,7 @@ class RecentsHelper(private val context: Context) {
                                else cursor.getString(2)?.takeUnless { it.isBlank() || it == "-1" } ?: number,
                         photoUri = if (number == null || !contactsAllowed) "" else cursor.getString(3).orEmpty(),
                         startTS = origin.timestamp, duration = cursor.getInt(5), type = origin.type,
-                        simID = sim?.id ?: -1, simColor = sim?.color ?: -1,
+                        simID = sim?.slotIndex?.plus(1) ?: -1, simColor = sim?.color ?: -1,
                         specificNumber = "", specificType = "", isUnknownNumber = number == null, historyIdentity = origin
                     )
                     if (predicate(entry)) results.add(entry)
@@ -235,7 +235,11 @@ class RecentsHelper(private val context: Context) {
             val exported = runCatching {
                 check(context.hasPermission(PERMISSION_READ_CALL_LOG)) { "Call History permission is required" }
                 val snapshot = synchronized(CallArchive.providerAndArchiveLock) {
-                    mergedHistory(providerRows(MAX_IMPORT_CALLS), limit = MAX_IMPORT_CALLS)
+                    val live = providerRows(MAX_HISTORY_READ + 1)
+                    if (live.size > MAX_HISTORY_READ) throw PortFiles.FileTooLarge()
+                    mergedHistory(live, limit = MAX_IMPORT_CALLS + 1).also {
+                        if (it.size > MAX_IMPORT_CALLS) throw PortFiles.FileTooLarge()
+                    }
                 }
                 check(context.hasPermission(PERMISSION_READ_CALL_LOG)) { "Call History permission was lost" }
                 snapshot.map { it.copy(photoUri = "", groupedCalls = null, historyIdentity = null) }
@@ -337,7 +341,7 @@ class RecentsHelper(private val context: Context) {
             return RestoreResult(failed = objects.size)
         }
         if (existing.size > MAX_HISTORY_READ) return RestoreResult(failed = objects.size)
-        val known = existing.mapTo(hashSetOf(), ::key)
+        val existingOccurrences = RestoreOccurrences(existing.map(::key))
         val supported = setOf(Calls.INCOMING_TYPE, Calls.OUTGOING_TYPE, Calls.MISSED_TYPE,
             Calls.REJECTED_TYPE, Calls.BLOCKED_TYPE, Calls.VOICEMAIL_TYPE)
         var inserted = 0
@@ -353,7 +357,7 @@ class RecentsHelper(private val context: Context) {
                 continue
             }
             val identity = key(call)
-            if (identity in known) {
+            if (existingOccurrences.consume(identity)) {
                 duplicates++
                 continue
             }
@@ -381,11 +385,9 @@ class RecentsHelper(private val context: Context) {
             }.getOrDefault(false)
             if (accepted) {
                 inserted++
-                known.add(identity)
             } else {
                 // The write may have committed; check fresh live rows on any later retry.
                 failed++
-                known.add(identity)
             }
         }
         return RestoreResult(inserted, duplicates, skipped, failed)

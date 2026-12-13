@@ -360,25 +360,11 @@ class SettingsActivity : SimpleActivity() {
             toast(FlipWatcher.describe(this@SettingsActivity))
         }
 
-        val coverVerified = OuterCallScreen.hasOuterDisplay(this@SettingsActivity)
-        settingsOuterScreenCaller.isChecked = coverVerified && config.outerScreenCaller
-        settingsOuterScreenCaller.setText(if (coverVerified) R.string.port_outer_screen_caller else R.string.port_outer_screen_unverified)
+        settingsOuterScreenCaller.isChecked = config.outerScreenCaller
+        settingsOuterScreenCaller.setText(R.string.phone_cover_caller_signal)
         settingsOuterScreenCallerHolder.setOnClickListener {
-            if (!OuterCallScreen.hasOuterDisplay(this@SettingsActivity)) {
-                toast(R.string.port_outer_screen_none)
-                return@setOnClickListener
-            }
             settingsOuterScreenCaller.toggle()
             config.outerScreenCaller = settingsOuterScreenCaller.isChecked
-            if (config.outerScreenCaller && !android.provider.Settings.canDrawOverlays(this@SettingsActivity)) {
-                // drawing on the outside screen before the call screen opens needs "display over other apps"
-                try {
-                    startActivity(
-                        Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
-                    )
-                } catch (ignored: Exception) {
-                }
-            }
         }
     }
 
@@ -703,7 +689,10 @@ class SettingsActivity : SimpleActivity() {
                     toast(R.string.exporting)
                     RecentsHelper(this).getHistoryForExport { result ->
                         result.onSuccess { recents -> exportCallHistory(recents, location, PortFiles.fileName(filename, "json")) }
-                        result.onFailure { runOnUiThread { toast(R.string.phone_history_export_unavailable) } }
+                        result.onFailure { error -> runOnUiThread {
+                            if (error is PortFiles.FileTooLarge) toast(R.string.phone_history_export_too_many)
+                            else toast(R.string.phone_history_export_unavailable)
+                        } }
                     }
                 }
             }
@@ -753,27 +742,34 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupContactsImport() {
         binding.settingsImportContactsHolder.setOnClickListener {
-            handlePermission(PERMISSION_WRITE_CONTACTS) { granted ->
-                if (!granted) return@handlePermission
-                chooseFile("vcf") { file ->
-                    toast(R.string.importing)
-                    ensureBackgroundThread {
-                        val result = runCatching {
-                            val input = checkNotNull(PortFiles.openForRead(this, file))
-                            PortVcf.import(this, PortVcf.parse(input))
-                        }
-                        runOnUiThread {
-                            result.onSuccess { imported ->
-                                if (imported.added + imported.duplicates + imported.failed == 0) {
-                                    toast(R.string.no_entries_for_importing)
-                                } else {
-                                    toast(getString(R.string.phone_contacts_import_result,
-                                        imported.added, imported.duplicates, imported.failed))
-                                }
-                            }.onFailure { error ->
-                                toast(if (error is PortFiles.FileTooLarge) R.string.phone_backup_too_large
-                                    else R.string.invalid_file_format)
+            handlePermission(PERMISSION_READ_CONTACTS) { readAllowed ->
+                if (!readAllowed || isFinishing || isDestroyed) return@handlePermission
+                importContactsWithWritePermission()
+            }
+        }
+    }
+
+    private fun importContactsWithWritePermission() {
+        handlePermission(PERMISSION_WRITE_CONTACTS) { granted ->
+            if (!granted || isFinishing || isDestroyed) return@handlePermission
+            chooseFile("vcf") { file ->
+                toast(R.string.importing)
+                ensureBackgroundThread {
+                    val result = runCatching {
+                        val input = checkNotNull(PortFiles.openForRead(this, file))
+                        PortVcf.import(this, PortVcf.parse(input))
+                    }
+                    runOnUiThread {
+                        result.onSuccess { imported ->
+                            if (imported.added + imported.duplicates + imported.failed == 0) {
+                                toast(R.string.no_entries_for_importing)
+                            } else {
+                                toast(getString(R.string.phone_contacts_review_import_result,
+                                    imported.added, imported.duplicates, imported.failed))
                             }
+                        }.onFailure { error ->
+                            toast(if (error is PortFiles.FileTooLarge) R.string.phone_backup_too_large
+                                else R.string.invalid_file_format)
                         }
                     }
                 }

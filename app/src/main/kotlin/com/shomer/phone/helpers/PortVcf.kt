@@ -1,6 +1,7 @@
 package com.shomer.phone.helpers
 
 import android.content.ContentProviderOperation
+import android.content.ContentUris
 import android.content.Context
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
@@ -138,82 +139,160 @@ object PortVcf {
         return cards
     }
 
-    /**
-     * Adds the cards as phone contacts (no account). A card is skipped when one of its numbers is already saved.
-     * Returns how many were added and how many were skipped.
-     */
+    /** Only a unique local raw contact can receive new details from a matching vCard. */
     data class ImportResult(val added: Int, val duplicates: Int, val failed: Int)
+    private data class Existing(
+        var name: String = "",
+        val localRaw: MutableSet<Long> = mutableSetOf(),
+        val phones: MutableSet<String> = mutableSetOf(),
+        val emails: MutableSet<String> = mutableSetOf()
+    ) {
+        fun fields() = VcfIdentity.Fields(name, phones, emails)
+    }
 
     fun import(context: Context, cards: List<Card>): ImportResult {
         require(cards.size <= MAX_CARDS)
-        val known = HashSet<String>()
-        context.contentResolver.query(Phone.CONTENT_URI, arrayOf(Phone.NUMBER), null, null, null)?.use { c ->
+        val localAccount = if (android.os.Build.VERSION.SDK_INT >= 36) {
+            ContactsContract.RawContacts.getLocalAccountName(context) to ContactsContract.RawContacts.getLocalAccountType(context)
+        } else null to null
+        val (localWhere, localArgs) = CallHistoryPolicy.exactSelector(listOf(
+            ContactsContract.RawContacts.ACCOUNT_NAME to localAccount.first,
+            ContactsContract.RawContacts.ACCOUNT_TYPE to localAccount.second))
+        val notDeletedAndLocal = "${ContactsContract.RawContacts.DELETED} = 0 AND ($localWhere)"
+        val existing = LinkedHashMap<Long, Existing>()
+        val byPhone = HashMap<String, MutableSet<Long>>()
+        val byEmail = HashMap<String, MutableSet<Long>>()
+        val byNameOnly = HashMap<String, MutableSet<Long>>()
+        fun index(map: MutableMap<String, MutableSet<Long>>, key: String, id: Long) {
+            map.getOrPut(key) { mutableSetOf() }.add(id)
+        }
+        val columns = arrayOf(ContactsContract.Data.CONTACT_ID, ContactsContract.Data.RAW_CONTACT_ID,
+            ContactsContract.RawContacts.ACCOUNT_TYPE, ContactsContract.RawContacts.ACCOUNT_NAME,
+            ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1)
+        val selection = "${ContactsContract.Data.MIMETYPE} IN (?,?,?)"
+        val kinds = arrayOf(StructuredName.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE)
+        checkNotNull(context.contentResolver.query(ContactsContract.Data.CONTENT_URI, columns, selection, kinds, null)).use { c ->
+            var rows = 0
             while (c.moveToNext()) {
-                key(c.getString(0) ?: "")?.let { known += it }
+                if (++rows > 150_000) throw PortFiles.FileTooLarge()
+                val id = c.getLong(0)
+                val entry = existing.getOrPut(id) { Existing() }
+                if (c.getString(2) == localAccount.second && c.getString(3) == localAccount.first) entry.localRaw.add(c.getLong(1))
+                val value = c.getString(5).orEmpty()
+                when (c.getString(4)) {
+                    StructuredName.CONTENT_ITEM_TYPE -> if (entry.name.isBlank()) entry.name = value.trim()
+                    Phone.CONTENT_ITEM_TYPE -> phoneKey(value)?.let { entry.phones.add(it); index(byPhone, it, id) }
+                    Email.CONTENT_ITEM_TYPE -> emailKey(value)?.let { entry.emails.add(it); index(byEmail, it, id) }
+                }
             }
         }
-
+        existing.forEach { (id, entry) ->
+            if (entry.phones.isEmpty() && entry.emails.isEmpty() && entry.name.isNotBlank()) index(byNameOnly, entry.name, id)
+        }
         var added = 0
         var duplicates = 0
         var failures = 0
+        var nextSyntheticContactId = -1L
         for (card in cards) {
-            val newNumbers = card.phones.distinctBy { key(it.second) ?: it.second }.filter {
-                key(it.second)?.let { item -> item !in known } ?: true
-            }
-            if (card.phones.isNotEmpty() && newNumbers.isEmpty() && card.emails.isEmpty()) {
+            val display = card.formatted.ifBlank { listOf(card.given, card.family).filter { it.isNotBlank() }.joinToString(" ") }.trim()
+            val numbers = card.phones.mapNotNull { item -> phoneKey(item.second)?.let { it to item } }.toMap()
+            val emails = card.emails.mapNotNull { value -> emailKey(value)?.let { it to value } }.toMap()
+            val fields = VcfIdentity.Fields(display, numbers.keys, emails.keys)
+            val candidates = buildSet {
+                numbers.keys.forEach { addAll(byPhone[it].orEmpty()) }
+                emails.keys.forEach { addAll(byEmail[it].orEmpty()) }
+                if (numbers.isEmpty() && emails.isEmpty()) addAll(byNameOnly[display].orEmpty())
+            }.filter { existing.getValue(it).fields().overlaps(fields) }
+            if (candidates.any { existing.getValue(it).fields().covers(fields) }) {
                 duplicates++
                 continue
             }
-
+            val matchedId = candidates.singleOrNull()
+            val known = matchedId?.let(existing::getValue)
+            val rawId = known?.localRaw?.singleOrNull()
+            // Do not merge fields across ambiguous contacts, across incompatible names, or into a synced account.
+            if (candidates.isNotEmpty() && (rawId == null ||
+                    (known?.name?.isNotBlank() == true && display.isNotBlank() && display != known.name))) {
+                failures++
+                continue
+            }
             val ops = ArrayList<ContentProviderOperation>()
-            ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
-                .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
-                .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
-                .build()
-
-            val display = card.formatted.ifBlank { listOf(card.given, card.family).filter { it.isNotBlank() }.joinToString(" ") }
-            ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
-                .withValue(ContactsContract.Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
-                .withValue(StructuredName.DISPLAY_NAME, display)
-                .withValue(StructuredName.GIVEN_NAME, card.given)
-                .withValue(StructuredName.FAMILY_NAME, card.family)
-                .build()
-
-            newNumbers.forEach { (type, number) ->
-                ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
-                    .withValue(ContactsContract.Data.MIMETYPE, Phone.CONTENT_ITEM_TYPE)
-                    .withValue(Phone.NUMBER, number)
-                    .withValue(Phone.TYPE, type)
+            fun data(kind: String): ContentProviderOperation.Builder =
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValue(ContactsContract.Data.MIMETYPE, kind)
+                    .apply {
+                        if (rawId == null) withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                        else withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                    }
+            if (rawId == null) {
+                ops += ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                    .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, localAccount.second)
+                    .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, localAccount.first)
+                    .build()
+                // An OEM may choose a default account for an insert without an explicit account.
+                // Ensure the result really is local in the same atomic batch, before adding data.
+                ops += ContentProviderOperation.newAssertQuery(ContactsContract.RawContacts.CONTENT_URI)
+                    .withSelection("${ContactsContract.RawContacts._ID} = ? AND ($notDeletedAndLocal)",
+                        arrayOf("", *localArgs))
+                    .withSelectionBackReference(0, 0)
+                    .withExpectedCount(1)
+                    .build()
+                ops += data(StructuredName.CONTENT_ITEM_TYPE)
+                    .withValue(StructuredName.DISPLAY_NAME, display)
+                    .withValue(StructuredName.GIVEN_NAME, card.given)
+                    .withValue(StructuredName.FAMILY_NAME, card.family)
+                    .build()
+            } else {
+                ops += ContentProviderOperation.newAssertQuery(ContentUris.withAppendedId(ContactsContract.RawContacts.CONTENT_URI, rawId))
+                    .withSelection(notDeletedAndLocal, localArgs)
+                    .withExpectedCount(1)
                     .build()
             }
-
-            card.emails.forEach { email ->
-                ops += ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
-                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
-                    .withValue(ContactsContract.Data.MIMETYPE, Email.CONTENT_ITEM_TYPE)
-                    .withValue(Email.ADDRESS, email)
-                    .withValue(Email.TYPE, Email.TYPE_OTHER)
-                    .build()
+            numbers.filterKeys { known?.phones?.contains(it) != true }.values.forEach { (type, number) ->
+                ops += data(Phone.CONTENT_ITEM_TYPE).withValue(Phone.NUMBER, number).withValue(Phone.TYPE, type).build()
             }
-
+            emails.filterKeys { known?.emails?.contains(it) != true }.values.forEach { email ->
+                ops += data(Email.CONTENT_ITEM_TYPE).withValue(Email.ADDRESS, email).withValue(Email.TYPE, Email.TYPE_OTHER).build()
+            }
+            if (ops.isEmpty()) {
+                duplicates++
+                continue
+            }
             try {
                 val rows = context.contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
-                check(rows.firstOrNull()?.uri != null)
+                check(rows.size == ops.size && rows.withIndex().all { (position, result) ->
+                    if (position == (if (rawId != null) 0 else 1)) result.count == 1 else result.uri != null
+                })
+                val id = matchedId ?: nextSyntheticContactId--
+                val entry = known ?: Existing(display).also {
+                    it.localRaw.add(ContentUris.parseId(rows.first().uri!!))
+                    existing[id] = it
+                    if (numbers.isEmpty() && emails.isEmpty() && display.isNotBlank()) index(byNameOnly, display, id)
+                }
                 added++
-                known += newNumbers.mapNotNull { key(it.second) }
-            } catch (e: Exception) {
+                entry.phones += numbers.keys
+                entry.emails += emails.keys
+                numbers.keys.forEach { index(byPhone, it, id) }
+                emails.keys.forEach { index(byEmail, it, id) }
+            } catch (_: Exception) {
                 failures++
             }
         }
         return ImportResult(added, duplicates, failures)
     }
 
-    /** Match full reviewed numbers, not suffixes that may belong to someone else. */
-    private fun key(number: String): String? {
-        val normalized = number.trim().filter { it == '+' || it.isDigit() || it in ",;*#" }
-        return normalized.takeIf { it.count(Char::isDigit) >= 3 }
+    /** Match full numbers, not country/area-code suffixes that may belong to someone else. */
+    private fun phoneKey(number: String): String? {
+        val value = number.trim()
+        return value.filter { it == '+' || it.isDigit() || it in ",;*#" }
+            .takeIf { it.count(Char::isDigit) >= 3 } ?: value.takeIf(String::isNotBlank)
+    }
+
+    private fun emailKey(email: String): String? {
+        val value = email.trim()
+        val at = value.lastIndexOf('@')
+        if (at <= 0 || at == value.lastIndex) return value.takeIf(String::isNotBlank)
+        return value.substring(0, at + 1) + value.substring(at + 1).lowercase(java.util.Locale.ROOT)
     }
 
     private fun typeName(type: Int): String = when (type) {

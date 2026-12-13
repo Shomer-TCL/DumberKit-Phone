@@ -15,7 +15,7 @@ import com.shomer.phone.helpers.CallRecorder
 /** Keeps a call recording going while the screen is off or the call screen is left, with a small notification. */
 class RecorderService : Service() {
     companion object {
-        const val ACTION_STOP = "com.shomer.phone.RECORDER_STOP"
+        internal const val EXTRA_REQUEST = "com.shomer.phone.RECORDER_REQUEST"
         private const val CHANNEL_ID = "port_call_recording"
         private const val NOTIFICATION_ID = 7741
     }
@@ -23,11 +23,7 @@ class RecorderService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            CallRecorder.stopNow(this)
-            finish()
-            return START_NOT_STICKY
-        }
+        val token = intent?.getStringExtra(EXTRA_REQUEST)
 
         try {
             notificationManager.createNotificationChannel(
@@ -44,13 +40,13 @@ class RecorderService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            CallRecorder.stopNow(this)
-            stopSelf()
+            CallRecorder.abandonStart(token)
+            if (CallRecorder.canStopUnusedService()) stopSelfResult(startId)
             return START_NOT_STICKY
         }
 
-        if (!CallRecorder.isRecording && !CallRecorder.startNow(this)) {
-            finish()
+        if (!CallRecorder.startNow(this, token) && CallRecorder.canStopUnusedService()) {
+            finish(startId)
         }
         return START_NOT_STICKY
     }
@@ -60,8 +56,7 @@ class RecorderService : Service() {
         super.onDestroy()
     }
 
-    private fun finish() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+    private fun finish(startId: Int) {
+        if (stopSelfResult(startId)) stopForeground(STOP_FOREGROUND_REMOVE)
     }
 }
