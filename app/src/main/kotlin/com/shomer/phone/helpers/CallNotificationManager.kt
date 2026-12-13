@@ -13,6 +13,9 @@ import android.os.Handler
 import android.os.Looper
 import android.telecom.Call
 import android.widget.RemoteViews
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.fossify.commons.extensions.notificationManager
 import org.fossify.commons.extensions.setText
 import org.fossify.commons.extensions.setVisibleIf
@@ -28,6 +31,8 @@ class CallNotificationManager(private val context: Context) {
         private const val CALL_TAG_PREFIX = "shomer-call-"
         const val ONGOING_CHANNEL = "simple_dialer_call"
         const val INCOMING_CHANNEL = "simple_dialer_call_high_priority"
+        private val thumbnailWorker = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
+            ArrayBlockingQueue(1), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
     }
 
     private val notificationManager = context.notificationManager
@@ -81,13 +86,26 @@ class CallNotificationManager(private val context: Context) {
         visible = surface
         runCatching {
             getCallContact(context.applicationContext, call) { contact ->
-                val avatar = callContactAvatarHelper.getCallContactAvatar(contact)
-                main.post {
+                fun isStillCurrent(): Boolean {
                     val current = CallManager.getPrimaryCall()
-                    if (policy.shouldPublish(request, call, state, current, current.getStateCompat())) {
+                    return policy.shouldPublish(request, call, state, current, current.getStateCompat())
+                }
+                main.post {
+                    if (isStillCurrent()) {
                         // Keep the same key and FSI token: a fast enrichment
                         // cannot remove a still-pending original FSI request.
-                        publishNotification(contact, avatar, surface, tag, fullscreen = fsi, alert = false)
+                        publishNotification(contact, null, surface, tag, fullscreen = fsi, alert = false)
+                        // The caller lookup reports on main. A photo provider must
+                        // not block call keys and older Android lacks bounded thumbnails.
+                        if (Build.VERSION.SDK_INT >= 29 && contact.photoUri.isNotEmpty()) {
+                            thumbnailWorker.execute {
+                                val avatar = callContactAvatarHelper.getCallContactAvatar(contact) ?: return@execute
+                                main.post {
+                                    if (isStillCurrent()) publishNotification(contact, avatar, surface, tag,
+                                        fullscreen = fsi, alert = false)
+                                }
+                            }
+                        }
                     }
                 }
             }
