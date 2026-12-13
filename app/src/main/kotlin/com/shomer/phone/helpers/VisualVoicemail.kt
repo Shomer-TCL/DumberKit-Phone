@@ -1,9 +1,11 @@
 package com.shomer.phone.helpers
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.VoicemailContract
@@ -128,6 +130,7 @@ object VisualVoicemail {
 
     /** Dials the voicemail number of the SIM (the same as holding 1). */
     fun callVoicemail(context: Context): Boolean {
+        if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) return false
         return try {
             val telecomManager = context.getSystemService(TelecomManager::class.java)
             telecomManager.placeCall(Uri.fromParts(PhoneAccount.SCHEME_VOICEMAIL, "", null), Bundle())

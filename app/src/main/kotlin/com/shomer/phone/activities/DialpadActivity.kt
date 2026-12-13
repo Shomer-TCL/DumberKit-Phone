@@ -268,6 +268,8 @@ class DialpadActivity : SimpleActivity() {
         }
     }
 
+    // Physical Flip 2 Back doubles as Delete and needs matching DOWN/UP and hold tracking.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val char = dialChar(keyCode)
         if (char != null) {
@@ -360,6 +362,7 @@ class DialpadActivity : SimpleActivity() {
         return true
     }
 
+    @android.annotation.SuppressLint("GestureBackNavigation")
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (dialChar(keyCode) != null) {
             val key = OpeningDigitKey.from(event)

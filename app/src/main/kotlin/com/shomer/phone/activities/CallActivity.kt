@@ -741,6 +741,8 @@ class CallActivity : SimpleActivity() {
         else -> false
     }
 
+    // Physical Flip 2 Back is a matched-release silence/hide gesture, not platform gesture Back.
+    @SuppressLint("GestureBackNavigation")
     private fun handleRingingKey(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         val anyKey = config.answerWith == ANSWER_WITH_ANY_KEY
@@ -821,6 +823,8 @@ class CallActivity : SimpleActivity() {
         return true
     }
 
+    // Classification only: a physical Back key must never answer a ringing call.
+    @SuppressLint("GestureBackNavigation")
     private fun isAnswerKey(keyCode: Int) = when (keyCode) {
         KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ENDCALL, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_POWER,
         KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,

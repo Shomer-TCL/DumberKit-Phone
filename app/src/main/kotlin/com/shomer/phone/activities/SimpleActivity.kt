@@ -3,6 +3,7 @@ package com.shomer.phone.activities
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
@@ -14,8 +15,10 @@ import com.shomer.phone.R
 import com.shomer.phone.dpad.OkHold
 import com.shomer.phone.extensions.openSettingsSafely
 import com.shomer.phone.helpers.SoftKeys
+import com.shomer.phone.helpers.VoicemailPlayer
 
 open class SimpleActivity : BaseSimpleActivity() {
+    internal val voicemailPlayer by lazy(LazyThreadSafetyMode.NONE) { VoicemailPlayer() }
     /** False for a screen whose left softkey is not Menu (the call screen); it then handles SOFT_LEFT itself. */
     protected open val leftSoftkeyIsMenu = true
 
@@ -108,6 +111,7 @@ open class SimpleActivity : BaseSimpleActivity() {
 
     /** The same guard for the caller-ID (call blocking) role. */
     fun askToBeCallerIdApp() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         try {
             setDefaultCallerIdApp()
         } catch (e: ActivityNotFoundException) {

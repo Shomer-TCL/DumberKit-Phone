@@ -2,7 +2,9 @@ package com.shomer.phone.activities
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
@@ -177,11 +179,17 @@ class DialerActivity : SimpleActivity() {
 
     private fun showInSystemDialer(number: OutgoingDialPolicy.Number, emergency: Boolean) {
         try {
-            val system = telecomManager.systemDialerPackage?.takeIf { it.isNotBlank() && it != packageName }
-                ?: return fail(R.string.port_call_no_system_dialer)
             val data = Uri.fromParts(PhoneAccount.SCHEME_TEL, if (emergency) number.network else number.dial, null)
+            val action = Intent(Intent.ACTION_DIAL, data)
+            val system = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                telecomManager.systemDialerPackage?.takeIf { it.isNotBlank() && it != packageName }
+            } else {
+                packageManager.queryIntentActivities(action, PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY)
+                    .mapNotNull { it.activityInfo?.packageName?.takeIf { name -> name != packageName } }
+                    .distinct().singleOrNull()
+            } ?: return fail(R.string.port_call_no_system_dialer)
             // A separate system app receives only a passive prefill. A new user action is needed there.
-            startActivity(Intent(Intent.ACTION_DIAL, data).setPackage(system))
+            startActivity(action.setPackage(system))
             finish()
         } catch (_: RuntimeException) {
             fail(R.string.port_call_no_system_dialer)

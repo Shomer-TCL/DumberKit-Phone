@@ -16,12 +16,11 @@ import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.extensions.startCallIntent
 import com.shomer.phone.helpers.VisualVoicemail
 import com.shomer.phone.helpers.VisualVoicemail.Voicemail
-import com.shomer.phone.helpers.VoicemailPlayer
 import com.shomer.phone.helpers.applyOwnedKeypadWindow
 import java.util.WeakHashMap
 
 /** One keypad-owned view of the voicemail provider and its exact current message. */
-class VoicemailDialog(val activity: Activity, val focusId: Int = CALL, val onDone: () -> Unit = {}) {
+class VoicemailDialog(val activity: SimpleActivity, val focusId: Int = CALL, val onDone: () -> Unit = {}) {
     companion object {
         private const val CALL = -1
         private const val PLAY = 0
@@ -85,7 +84,7 @@ class VoicemailDialog(val activity: Activity, val focusId: Int = CALL, val onDon
 
     private fun showActions(voicemail: Voicemail, index: Int) {
         if (!valid()) return
-        val playing = VoicemailPlayer.owns(activity, voicemail.uri)
+        val playing = activity.voicemailPlayer.owns(activity, voicemail.uri)
         val items = arrayListOf(
             RadioItem(PLAY, activity.getString(if (playing) R.string.port_stop else R.string.port_play)),
             RadioItem(CALL_BACK, activity.getString(R.string.port_call_back)),
@@ -99,7 +98,7 @@ class VoicemailDialog(val activity: Activity, val focusId: Int = CALL, val onDon
             when (picked as Int) {
                 PLAY -> {
                     if (playing) {
-                        VoicemailPlayer.stop(activity)
+                        activity.voicemailPlayer.stop(activity)
                         showWhenReturned { showActions(voicemail, index) }
                     } else if (!voicemail.hasContent) {
                         ensureBackgroundThread {
@@ -111,7 +110,7 @@ class VoicemailDialog(val activity: Activity, val focusId: Int = CALL, val onDon
                             }
                         }
                     } else {
-                        val opened = VoicemailPlayer.start(activity, voicemail.uri, ::valid, started = {
+                        val opened = activity.voicemailPlayer.start(activity, voicemail.uri, ::valid, started = {
                             ensureBackgroundThread { VisualVoicemail.markRead(activity, voicemail) }
                         }, error = { activity.toast(R.string.port_play_failed) })
                         if (!opened) activity.toast(R.string.port_play_failed)
@@ -119,10 +118,9 @@ class VoicemailDialog(val activity: Activity, val focusId: Int = CALL, val onDon
                     }
                 }
                 CALL_BACK -> {
-                    val dialer = activity as? SimpleActivity
-                    if (voicemail.number.isNotEmpty() && dialer != null) {
+                    if (voicemail.number.isNotEmpty()) {
                         close()
-                        dialer.startCallIntent(voicemail.number)
+                        activity.startCallIntent(voicemail.number)
                     } else {
                         activity.toast(R.string.port_no_number)
                         showWhenReturned { showActions(voicemail, index) }
@@ -142,7 +140,7 @@ class VoicemailDialog(val activity: Activity, val focusId: Int = CALL, val onDon
                         .setOnCancelListener { reopen() }
                         .setPositiveButton(org.fossify.commons.R.string.delete) { _, _ ->
                             if (!valid()) return@setPositiveButton
-                            VoicemailPlayer.stop(activity)
+                            activity.voicemailPlayer.stop(activity)
                             ensureBackgroundThread {
                                 val deleted = VisualVoicemail.delete(activity, voicemail)
                                 showWhenReturned {
@@ -161,7 +159,7 @@ class VoicemailDialog(val activity: Activity, val focusId: Int = CALL, val onDon
 
     private fun close() {
         if (sessions[activity] === session) sessions.remove(activity)
-        VoicemailPlayer.stop(activity)
+        activity.voicemailPlayer.stop(activity)
         onDone()
     }
 }

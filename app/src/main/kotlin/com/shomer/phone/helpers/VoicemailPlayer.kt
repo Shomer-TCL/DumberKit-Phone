@@ -13,7 +13,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 
 /** Asynchronous, activity-owned playback. Recording and its legacy player are not involved. */
-internal object VoicemailPlayer {
+internal class VoicemailPlayer {
     private val main = Handler(Looper.getMainLooper())
 
     private class Session(

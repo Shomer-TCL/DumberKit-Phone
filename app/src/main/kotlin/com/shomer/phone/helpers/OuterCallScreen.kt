@@ -45,9 +45,9 @@ object OuterCallScreen {
     private val verifiedStockCover: ((Display) -> Boolean)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var overlayView: View? = null
+    private var overlayView: WeakReference<View>? = null
     private var overlayManager: WindowManager? = null
-    private var presentation: Presentation? = null
+    private var presentation: WeakReference<Presentation>? = null
 
     /** What is to be shown while the flip is closed; null when there's no call to show. */
     private class Wanted(val context: WeakReference<Context>, val name: String, val number: String, val ongoing: Boolean)
@@ -180,7 +180,7 @@ object OuterCallScreen {
                 dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 dialog.setContentView(buildView(dialog.context, what))
                 dialog.show()
-                presentation = dialog
+                presentation = WeakReference(dialog)
             }
         } catch (e: Exception) {
             hideNow()
@@ -229,10 +229,11 @@ object OuterCallScreen {
         clamshellRegistered = false
         displayListenerRegistered = false
         reportedClosed = null
+        appContext = null
     }
 
     private fun showOverlay(context: Context, display: Display, what: Wanted) {
-        val displayContext = context.createDisplayContext(display)
+        val displayContext = context.applicationContext.createDisplayContext(display)
         val manager = displayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -245,7 +246,7 @@ object OuterCallScreen {
         )
         val view = buildView(displayContext, what)
         manager.addView(view, params)
-        overlayView = view
+        overlayView = WeakReference(view)
         overlayManager = manager
     }
 
@@ -274,13 +275,13 @@ object OuterCallScreen {
 
     private fun hideNow() {
         try {
-            overlayView?.let { overlayManager?.removeViewImmediate(it) }
+            overlayView?.get()?.let { overlayManager?.removeViewImmediate(it) }
         } catch (ignored: Exception) {
         }
         overlayView = null
         overlayManager = null
         try {
-            presentation?.dismiss()
+            presentation?.get()?.dismiss()
         } catch (ignored: Exception) {
         }
         presentation = null
