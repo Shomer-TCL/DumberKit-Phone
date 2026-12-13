@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import com.shomer.phone.BuildConfig
 import com.shomer.phone.helpers.*
 import org.fossify.commons.extensions.getSharedPrefs
 
@@ -18,7 +19,7 @@ import org.fossify.commons.extensions.getSharedPrefs
 class CallSettingsProvider : ContentProvider() {
 
     companion object {
-        const val AUTHORITY = "com.shomer.phone.settings"
+        const val AUTHORITY = "${BuildConfig.APPLICATION_ID}.settings"
         val OPTIONS: Uri = Uri.parse("content://$AUTHORITY/options")
 
         /** The options another app may read and change, with their type and default. */

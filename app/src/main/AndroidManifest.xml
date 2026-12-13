@@ -47,7 +47,7 @@
 
     <!-- Lets Shomer Settings read and change the call options (CallSettingsProvider) and open speed dial -->
     <permission
-        android:name="com.shomer.phone.permission.CALL_SETTINGS"
+        android:name="${applicationId}.permission.CALL_SETTINGS"
         android:protectionLevel="signature|privileged" />
 
     <queries>
@@ -121,18 +121,18 @@
 
         <provider
             android:name=".providers.CallSettingsProvider"
-            android:authorities="com.shomer.phone.settings"
+            android:authorities="${applicationId}.settings"
             android:exported="true"
-            android:permission="com.shomer.phone.permission.CALL_SETTINGS" />
+            android:permission="${applicationId}.permission.CALL_SETTINGS" />
 
         <!-- Shomer Settings opens speed dial from its Calls page -->
         <activity-alias
             android:name=".activities.SpeedDialFromSettings"
             android:exported="true"
-            android:permission="com.shomer.phone.permission.CALL_SETTINGS"
+            android:permission="${applicationId}.permission.CALL_SETTINGS"
             android:targetActivity=".activities.ManageSpeedDialActivity">
             <intent-filter>
-                <action android:name="com.shomer.phone.action.SPEED_DIAL_SETTINGS" />
+                <action android:name="${applicationId}.action.SPEED_DIAL_SETTINGS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
