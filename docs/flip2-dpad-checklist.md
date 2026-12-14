@@ -68,3 +68,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 - On a recording-capable test build, leave the call before a pending recording starts and verify nothing is captured from the next call. Stage synthetic old files and compare a same-name, different-content Music file; failed or unverified copies must leave the original accessible.
 - With synthetic, consented test calls, include two different full numbers with the same last seven digits and two calls to the same number in quick succession. Each new recording should be linked only to its verified history row. Old or unmatched files must remain in **Call recordings**. Open one row then quickly move to another or press Back; late recording results must not change focus or attach to the wrong row.
 - On a recording-capable test build, stop after a normal recording, then exercise a failed stop or unavailable destination with synthetic audio. Only a completed, nonempty save should say “Recording saved.”
+
+- On a long History list, scroll well below the first call and press Back twice quickly
+  while a refresh is applying. First Back may jump to the first call; second Back can
+  leave even if the first row never took focus. Try the same with the inline actions
+  open: the first Back must close the actions before trying to jump the list.

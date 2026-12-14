@@ -138,9 +138,9 @@ fun RecyclerView.focusItem(
 
     val alreadyLaidOut = findViewHolderForAdapterPosition(target)
     if (!waitForLayout && alreadyLaidOut != null && canUseDpadList(visibleBounds = true)) {
-        alreadyLaidOut.itemView.requestFocusFromTouch()
+        val focused = alreadyLaidOut.itemView.requestFocusFromTouch()
         onFinished()
-        return true
+        return focused
     }
 
     val retry = DpadFocusRetry(this, originalAdapter, target, onFinished)

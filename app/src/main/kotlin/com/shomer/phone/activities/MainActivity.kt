@@ -78,6 +78,7 @@ import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
+import com.shomer.phone.helpers.BackRowRecovery
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.LetterJumpAlphabet
 import com.shomer.phone.helpers.focusedAdapterPosition
@@ -105,6 +106,7 @@ class MainActivity : SimpleActivity() {
     private var isFirstResume = true
     private var appliedListColors: Pair<Int, Int>? = null
     private var allowLeavingList = false
+    private val backRowRecovery = BackRowRecovery()
     var cachedContacts: List<Contact> = emptyList()
         private set
     private var contactsCacheGeneration = 0L
@@ -244,6 +246,7 @@ class MainActivity : SimpleActivity() {
     }
 
     override fun onPause() {
+        backRowRecovery.reset()
         CallManager.removeListener(callListener)
         super.onPause()
         storedShowTabs = config.showTabs
@@ -271,11 +274,13 @@ class MainActivity : SimpleActivity() {
 
     override fun onBackPressedCompat(): Boolean {
         if (isSearchOpen) {
+            backRowRecovery.reset()
             closeSearch()
             return true
         }
 
         if (backToHistory()) {
+            backRowRecovery.reset()
             return true
         }
 
@@ -285,16 +290,16 @@ class MainActivity : SimpleActivity() {
 
         // the actions open under a call close first
         if ((list?.adapter as? RecentCallsAdapter)?.closeShade() == true) {
+            backRowRecovery.reset()
             return true
         }
 
-        if (fragment != null && list != null && list.isShown && (list.adapter?.itemCount ?: 0) > 0 &&
-            list.focusedAdapterPosition() != fragment.firstItemPosition()
-        ) {
-            focusRowAt(list, fragment.firstItemPosition())
-            return true
+        val first = fragment?.firstItemPosition()
+        val needsFirstRow = list != null && first != null && list.isShown &&
+            first in 0 until (list.adapter?.itemCount ?: 0) && list.focusedAdapterPosition() != first
+        return backRowRecovery.handle(needsFirstRow) {
+            list != null && first != null && focusRowAt(list, first)
         }
-        return false
     }
 
     override fun onDestroy() {
@@ -629,15 +634,15 @@ class MainActivity : SimpleActivity() {
     }
 
     /** Focuses the row at [position], scrolled to the top of the list unless it's fully on screen already. */
-    private fun focusRowAt(list: RecyclerView, position: Int) {
-        if (getCurrentFragment()?.getListView() !== list || position !in 0 until (list.adapter?.itemCount ?: 0)) return
+    private fun focusRowAt(list: RecyclerView, position: Int): Boolean {
+        if (getCurrentFragment()?.getListView() !== list || position !in 0 until (list.adapter?.itemCount ?: 0)) return false
         invalidateDeferredFocus()
         val holder = list.findViewHolderForAdapterPosition(position)?.itemView
         val fullyShown = holder != null && holder.top >= 0 && holder.bottom <= list.height
         if (holder != null && (fullyShown || position <= 1)) {
-            holder.requestFocus()
-            if (position <= 1) list.scrollToPosition(0)
-            return
+            val moved = holder.requestFocus()
+            if (moved && position <= 1) list.scrollToPosition(0)
+            return moved
         }
 
         // Park focus on the list while its rows recycle; restoring it must not resurrect an older request.
@@ -646,11 +651,11 @@ class MainActivity : SimpleActivity() {
         moveFocusAllowingDeparture { list.requestFocus() }
         // Keep the date above the first call visible.
         val offset = if (position > 0 && (list.adapter as? RecentCallsAdapter)?.isDateHeader(position - 1) == true) position - 1 else position
-        if (!list.focusItem(position, waitForLayout = true, scroll = {
-                (layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(offset, 0) ?: scrollToPosition(it)
-            }, onFinished = { list.isFocusable = wasFocusable })) {
-            list.isFocusable = wasFocusable
-        }
+        val queued = list.focusItem(position, waitForLayout = true, scroll = {
+            (layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(offset, 0) ?: scrollToPosition(it)
+        }, onFinished = { list.isFocusable = wasFocusable })
+        if (!queued) list.isFocusable = wasFocusable
+        return queued
     }
 
     /**
@@ -689,8 +694,7 @@ class MainActivity : SimpleActivity() {
         }
 
         if (row == null) {
-            focusRowAt(list, target)
-            return true
+            return focusRowAt(list, target)
         }
 
         // fully into view before the focus moves, so nothing animates afterwards
@@ -852,6 +856,7 @@ class MainActivity : SimpleActivity() {
         // Fresh navigation cancels; repeats don't drop the temporary focus anchor.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             if (!isOk(event.keyCode)) cancelOkGesture()
+            if (event.keyCode != KeyEvent.KEYCODE_BACK) backRowRecovery.reset()
             invalidateDeferredFocus()
             if (focusListOnStart) startFocusDone()
         }
@@ -1279,6 +1284,7 @@ class MainActivity : SimpleActivity() {
                 mainTabsHolder.getTabAt(viewPager.currentItem)?.select()
                 viewPager.addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
                     override fun onPageSelected(position: Int) {
+                        backRowRecovery.reset()
                         val tab = visibleTabs(config.showTabs).getOrNull(position) ?: return
                         binding.mainTitle.text = getString(if (tab == TAB_CALL_HISTORY) R.string.app_launcher_name else getTabLabelId(tab))
                         invalidateDeferredFocus()
