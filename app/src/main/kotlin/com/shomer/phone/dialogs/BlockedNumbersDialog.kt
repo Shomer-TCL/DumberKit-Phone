@@ -112,12 +112,15 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
     }
 
     private fun askUnblock(blocked: BlockedNumber) {
+        val unblock = 0
+        val cancel = 1
         val items = arrayListOf(
-            RadioItem(0, activity.getString(R.string.port_unblock)),
-            RadioItem(1, activity.getString(org.fossify.commons.R.string.cancel))
+            RadioItem(unblock, activity.getString(R.string.port_unblock)),
+            RadioItem(cancel, activity.getString(org.fossify.commons.R.string.cancel))
         )
-        DpadRadioGroupDialog(activity, items, -1, R.string.manage_blocked_numbers, cancelCallback = { BlockedNumbersDialog(activity) }) {
-            if (it == 0) {
+        // A second OK must not silently remove a block; put initial focus on Cancel.
+        DpadRadioGroupDialog(activity, items, cancel, R.string.manage_blocked_numbers, cancelCallback = { BlockedNumbersDialog(activity) }) {
+            if (it == unblock) {
                 ensureBackgroundThread {
                     try {
                         activity.deleteBlockedNumber(blocked.number)
