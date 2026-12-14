@@ -5,7 +5,6 @@ import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.SMT_PRIVATE
-import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.models.contacts.ContactSource
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
@@ -18,66 +17,63 @@ class FilterContactSourcesDialog(val activity: SimpleActivity, private val callb
 
     private var dialog: AlertDialog? = null
     private var contactSources = ArrayList<ContactSource>()
-    private var contacts = ArrayList<Contact>()
+    private var countsBySourceName: Map<String, Int>? = null
     private var isContactSourcesReady = false
-    private var isContactsReady = false
 
     init {
         val contactHelper = ContactsHelper(activity)
-        contactHelper.getContactSources { contactSources ->
-            contactSources.mapTo(this@FilterContactSourcesDialog.contactSources) { it.copy() }
-            isContactSourcesReady = true
-            processDataIfReady()
+        contactHelper.getContactSources { sources ->
+            val snapshot = sources.map { it.copy() }
+            activity.runOnUiThread {
+                contactSources = ArrayList(snapshot)
+                isContactSourcesReady = true
+                processDataIfReady()
+            }
         }
 
-        contactHelper.getContacts(getAll = true, showOnlyContactsWithNumbers = true) {
-            it.mapTo(contacts) { contact -> contact.copy() }
+        contactHelper.getContacts(getAll = true, showOnlyContactsWithNumbers = true) { contacts ->
+            val counts = contacts.groupingBy { it.source }.eachCount().toMutableMap()
             val privateCursor = activity.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-            val privateContacts = MyContactsContentProvider.getContacts(activity, privateCursor)
-            this.contacts.addAll(privateContacts)
-            isContactsReady = true
-            processDataIfReady()
+            MyContactsContentProvider.getContacts(activity, privateCursor).forEach { contact ->
+                counts[contact.source] = (counts[contact.source] ?: 0) + 1
+            }
+            activity.runOnUiThread {
+                countsBySourceName = counts
+                processDataIfReady()
+            }
         }
     }
 
     private fun processDataIfReady() {
-        if (!isContactSourcesReady) {
+        if (!isContactSourcesReady || activity.isFinishing || activity.isDestroyed) return
+        val counts = countsBySourceName
+        val sourcesWithCount = contactSources.map { source ->
+            source.copy(count = if (counts != null) counts[source.name] ?: 0 else -1)
+        }
+        val existing = dialog
+        if (existing != null) {
+            if (existing.isShowing) {
+                (binding.filterContactSourcesList.adapter as? FilterContactSourcesAdapter)?.updateCounts(sourcesWithCount)
+            }
             return
         }
 
-        val contactSourcesWithCount = ArrayList<ContactSource>()
-        for (contactSource in contactSources) {
-            val count = if (isContactsReady) {
-                contacts.count { it.source == contactSource.name }
-            } else {
-                -1
+        binding.filterContactSourcesList.adapter =
+            FilterContactSourcesAdapter(activity, sourcesWithCount, activity.getVisibleContactSources())
+        activity.getAlertDialogBuilder()
+            .setPositiveButton(R.string.ok) { _, _ -> confirmContactSources() }
+            .setNegativeButton(R.string.cancel, null)
+            .apply {
+                activity.setupDialogStuff(binding.root, this) { alertDialog ->
+                    dialog = alertDialog
+                }
             }
-            contactSourcesWithCount.add(contactSource.copy(count = count))
-        }
-
-        contactSources.clear()
-        contactSources.addAll(contactSourcesWithCount)
-
-        activity.runOnUiThread {
-            val selectedSources = activity.getVisibleContactSources()
-            binding.filterContactSourcesList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, selectedSources)
-
-            if (dialog == null) {
-                activity.getAlertDialogBuilder()
-                    .setPositiveButton(R.string.ok) { _, _ -> confirmContactSources() }
-                    .setNegativeButton(R.string.cancel, null)
-                    .apply {
-                        activity.setupDialogStuff(binding.root, this) { alertDialog ->
-                            dialog = alertDialog
-                        }
-                    }
-            }
-        }
     }
 
     private fun confirmContactSources() {
         val selectedContactSources = (binding.filterContactSourcesList.adapter as FilterContactSourcesAdapter).getSelectedContactSources()
-        val ignoredContactSources = contactSources.filter { !selectedContactSources.contains(it) }.map {
+        val selectedIds = selectedContactSources.mapTo(HashSet()) { it.getFullIdentifier() }
+        val ignoredContactSources = contactSources.filter { it.getFullIdentifier() !in selectedIds }.map {
             if (it.type == SMT_PRIVATE) SMT_PRIVATE else it.getFullIdentifier()
         }.toHashSet()
 

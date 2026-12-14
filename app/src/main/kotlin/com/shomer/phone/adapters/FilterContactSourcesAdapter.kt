@@ -18,6 +18,19 @@ class FilterContactSourcesAdapter(
 ) : RecyclerView.Adapter<FilterContactSourcesAdapter.ViewHolder>() {
 
     private val selectedKeys = HashSet<Int>()
+    private val countPayload = Any()
+    private var countsBySource = contactSources.associate { (it.name to it.type) to it.count }
+
+    /** Count results change labels, not the adapter or its in-progress checkbox selections. */
+    fun updateCounts(sources: List<ContactSource>) {
+        val updated = sources.associate { (it.name to it.type) to it.count }
+        val old = countsBySource
+        countsBySource = updated
+        contactSources.forEachIndexed { position, source ->
+            val key = source.name to source.type
+            if (old[key] != updated[key]) notifyItemChanged(position, countPayload)
+        }
+    }
 
     init {
         contactSources.forEachIndexed { index, contactSource ->
@@ -53,17 +66,31 @@ class FilterContactSourcesAdapter(
         holder.bindView(contactSource)
     }
 
+    override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() && payloads.all { it === countPayload }) {
+            holder.bindCount(contactSources[position])
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
     override fun getItemCount() = contactSources.size
 
     inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        private val binding = ItemFilterContactSourceBinding.bind(itemView)
+
+        fun bindCount(contactSource: ContactSource) {
+            val count = countsBySource[contactSource.name to contactSource.type] ?: -1
+            val countText = if (count >= 0) " ($count)" else ""
+            binding.filterContactSourceCheckbox.text = "${contactSource.publicName}$countText"
+        }
+
         fun bindView(contactSource: ContactSource): View {
             val isSelected = selectedKeys.contains(contactSource.hashCode())
-            ItemFilterContactSourceBinding.bind(itemView).apply {
+            binding.apply {
                 filterContactSourceCheckbox.isChecked = isSelected
                 filterContactSourceCheckbox.setColors(activity.getProperTextColor(), activity.getProperPrimaryColor(), activity.getProperBackgroundColor())
-                val countText = if (contactSource.count >= 0) " (${contactSource.count})" else ""
-                val displayName = "${contactSource.publicName}$countText"
-                filterContactSourceCheckbox.text = displayName
+                bindCount(contactSource)
                 filterContactSourceHolder.setOnClickListener { viewClicked(!isSelected, contactSource) }
 
                 return root
