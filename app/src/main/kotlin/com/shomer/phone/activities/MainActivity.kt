@@ -80,6 +80,7 @@ import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.BackRowRecovery
 import com.shomer.phone.helpers.HomeShortcutPress
+import com.shomer.phone.helpers.FocusedRowShortcut
 import com.shomer.phone.helpers.PageFocusHandoff
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.LetterJumpAlphabet
@@ -871,7 +872,20 @@ class MainActivity : SimpleActivity() {
         return list.identityAt(list.getChildAdapterPosition(row))
     }
 
-    private fun getFocusedItem(): Any? = getCurrentFragment()?.getListView()?.let { it.itemAt(it.focusedAdapterPosition()) }
+    private fun focusedRowShortcut(): FocusedRowShortcut<Any> {
+        val focus = currentFocus ?: return FocusedRowShortcut.NoRow
+        val list = getCurrentFragment()?.getListView()
+        val row = list?.findContainingViewHolder(focus)
+        if (list == null || row == null) {
+            // During a page transition the old page can still own the focused child.
+            val inactiveRow = getAllFragments().any { it?.getListView()?.findContainingItemView(focus) != null }
+            return if (inactiveRow) FocusedRowShortcut.Unavailable else FocusedRowShortcut.NoRow
+        }
+        return FocusedRowShortcut.resolve(rowFocused = true, ready = !list.hasPendingAdapterUpdates() &&
+            row.bindingAdapter === list.adapter && row.absoluteAdapterPosition != RecyclerView.NO_POSITION) {
+            list.itemAt(row.absoluteAdapterPosition)
+        }
+    }
 
     private enum class HomeShortcut { MENU, LETTERS, DIALPAD, BACK_TO_CALL }
 
@@ -1081,12 +1095,16 @@ class MainActivity : SimpleActivity() {
                     startActivity(CallActivity.getStartIntent(this))
                     return true
                 }
-                when (val item = getFocusedItem()) {
-                    is Contact -> startCallWithConfirmationCheck(item)
-                    is RecentCall -> if (!item.isUnknownNumber) startCallWithConfirmationCheck(item.phoneNumber, item.name)
-                        else toast(R.string.port_phone_no_action_number)
+                when (val target = focusedRowShortcut()) {
+                    is FocusedRowShortcut.Ready -> when (val item = target.item) {
+                        is Contact -> startCallWithConfirmationCheck(item)
+                        is RecentCall -> if (!item.isUnknownNumber) startCallWithConfirmationCheck(item.phoneNumber, item.name)
+                            else toast(R.string.port_phone_no_action_number)
+                        else -> toast(R.string.port_phone_no_action_number)
+                    }
+                    FocusedRowShortcut.Unavailable -> toast(R.string.port_phone_no_action_number)
                     // nothing picked: the dialer, like the green key on the home screen
-                    else -> launchDialpad()
+                    FocusedRowShortcut.NoRow -> launchDialpad()
                 }
                 return true
             }
@@ -1099,11 +1117,15 @@ class MainActivity : SimpleActivity() {
                     return true
                 }
 
-                when (val item = getFocusedItem()) {
-                    is Contact -> chooseContactNumber(item, smsOnly = true) { launchSendSMSIntent(it) }
-                    is RecentCall -> if (!item.isUnknownNumber) launchSendSMSIntent(item.phoneNumber)
-                        else toast(R.string.port_phone_no_action_number)
-                    else -> launchDialpad("#")
+                when (val target = focusedRowShortcut()) {
+                    is FocusedRowShortcut.Ready -> when (val item = target.item) {
+                        is Contact -> chooseContactNumber(item, smsOnly = true) { launchSendSMSIntent(it) }
+                        is RecentCall -> if (!item.isUnknownNumber) launchSendSMSIntent(item.phoneNumber)
+                            else toast(R.string.port_phone_no_action_number)
+                        else -> toast(R.string.port_phone_no_action_number)
+                    }
+                    FocusedRowShortcut.Unavailable -> toast(R.string.port_phone_no_action_number)
+                    FocusedRowShortcut.NoRow -> launchDialpad("#")
                 }
                 return true
             }
