@@ -36,7 +36,8 @@ internal class SpeedDialInteraction {
 
     fun cancelEdit() { edit = null }
 
-    fun takeReturnPosition(slotIds: List<Int>): Int? {
+    fun takeReturnPosition(slotIds: List<Int>, ready: Boolean = true): Int? {
+        if (!ready || edit != null) return null
         val slotId = returnSlot ?: return null
         returnSlot = null
         return slotIds.indexOf(slotId).takeIf { it >= 0 }

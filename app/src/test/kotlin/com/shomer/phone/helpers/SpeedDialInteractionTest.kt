@@ -36,6 +36,27 @@ class SpeedDialInteractionTest {
         assertTrue(state.complete(next))
     }
 
+    @Test fun parentWindowFocusBetweenPickersDoesNotConsumeTheSlotOrCancelNumberChoice() {
+        val state = SpeedDialInteraction()
+        val contact = state.beginEdit(9)
+        val number = checkNotNull(state.chooseNumber(contact))
+        assertFalse(state.complete(contact)) // old picker dismisses after opening number picker
+        assertNull(state.takeReturnPosition(listOf(2, 9)))
+        assertTrue(state.complete(number))
+        assertEquals(1, state.takeReturnPosition(listOf(2, 9)))
+    }
+
+    @Test fun savingDefersRestorationUntilRebindWithoutOverridingUserNavigation() {
+        val state = SpeedDialInteraction()
+        state.rememberSlot(9)
+        assertNull(state.takeReturnPosition(listOf(9, 2), ready = false))
+        assertEquals(1, state.takeReturnPosition(listOf(2, 9)))
+        state.rememberSlot(9)
+        assertNull(state.takeReturnPosition(listOf(9), ready = false))
+        state.leaveReturnSlot()
+        assertNull(state.takeReturnPosition(listOf(9)))
+    }
+
     @Test fun returnsToSameSlotByIdAfterCancelOrAssignment() {
         val state = SpeedDialInteraction()
         state.beginEdit(42)

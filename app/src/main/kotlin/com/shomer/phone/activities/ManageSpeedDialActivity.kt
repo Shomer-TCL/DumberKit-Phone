@@ -113,14 +113,9 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
-        // Contact dialogs can open the number chooser before dismissing. Wait until the
-        // Activity itself really has focus again, including when the user presses Back.
-        binding.speedDialList.post {
-            if (hasWindowFocus() && started && !isFinishing && !isDestroyed) {
-                interaction.cancelEdit()
-                restoreSlotFocus()
-            }
-        }
+        // Window focus may briefly return between the contact and number dialogs.
+        // Only their own callbacks can complete an edit.
+        scheduleSlotFocusRestore()
     }
 
     private fun refreshContacts() {
@@ -220,10 +215,10 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
         }
 
         val edit = interaction.beginEdit(slotId)
-        SelectContactDialog(this, allContacts) { contact ->
+        SelectContactDialog(this, allContacts, onDismiss = { finishPicker(edit) }) { contact ->
             val numbers = contact.phoneNumbers.filter { SpeedDialCodec.number(it.value) != null }
             when {
-                numbers.isEmpty() -> if (interaction.complete(edit)) toast(R.string.speed_dial_contacts_empty)
+                numbers.isEmpty() -> if (finishPicker(edit)) toast(R.string.speed_dial_contacts_empty)
                 numbers.size == 1 -> assignNumber(edit, contact, numbers.single())
                 else -> {
                     val choice = interaction.chooseNumber(edit) ?: return@SelectContactDialog
@@ -233,7 +228,7 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
                     }
                     val checked = numbers.indexOfFirst { SpeedDialCodec.number(it.value) == slot.number }
                     DpadRadioGroupDialog(this, items, checkedItemId = checked,
-                        cancelCallback = { interaction.complete(choice) }) { selection ->
+                        cancelCallback = { finishPicker(choice) }) { selection ->
                         assignNumber(choice, contact, selection as PhoneNumber)
                     }
                 }
@@ -243,13 +238,30 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
 
     private fun assignNumber(edit: SpeedDialInteraction.Edit, contact: Contact, number: PhoneNumber) {
         if (!started || isFinishing || isDestroyed || !interaction.complete(edit)) return
-        val destination = SpeedDialCodec.number(number.value) ?: return
+        val destination = SpeedDialCodec.number(number.value)
+        if (destination == null) {
+            toast(R.string.speed_dial_contacts_empty)
+            scheduleSlotFocusRestore()
+            return
+        }
         writeSlots(listOf(SpeedDial(edit.slotId, destination, contact.getNameToDisplay(), number.type, number.label)))
     }
 
+    private fun finishPicker(edit: SpeedDialInteraction.Edit): Boolean {
+        if (!interaction.complete(edit)) return false
+        scheduleSlotFocusRestore()
+        return true
+    }
+
+    private fun scheduleSlotFocusRestore() {
+        binding.speedDialList.post { restoreSlotFocus() }
+    }
+
     private fun restoreSlotFocus() {
-        val position = interaction.takeReturnPosition(speedDialValues.map { it.id }) ?: return
-        binding.speedDialList.focusItem(position)
+        if (!hasWindowFocus() || !started || isFinishing || isDestroyed) return
+        val position = interaction.takeReturnPosition(speedDialValues.map { it.id }, ready = !writing) ?: return
+        val list = binding.speedDialList
+        list.focusItem(position, waitForLayout = list.isLayoutRequested || list.hasPendingAdapterUpdates())
     }
 
     override fun removeSpeedDial(ids: ArrayList<Int>) { clearSlots(ids) }
@@ -274,6 +286,7 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
             writing = false
             if (!saved) {
                 toast(R.string.speed_dial_store_failed)
+                scheduleSlotFocusRestore()
                 return@launch
             }
             val stored = config.speedDialState()
@@ -286,7 +299,7 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
                 }
             }
             showContactsState(contactsState)
-            if (hasWindowFocus()) restoreSlotFocus()
+            scheduleSlotFocusRestore()
         }
     }
 }
