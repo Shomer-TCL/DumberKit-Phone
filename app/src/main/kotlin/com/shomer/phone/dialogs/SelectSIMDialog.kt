@@ -8,6 +8,7 @@ import androidx.appcompat.app.AlertDialog
 import com.shomer.phone.R
 import com.shomer.phone.databinding.DialogSelectSimBinding
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
 import com.shomer.phone.models.SIMAccount
 import org.fossify.commons.activities.BaseSimpleActivity
 
@@ -55,6 +56,7 @@ internal class SelectSIMDialog(
             .create()
         dialog.setOnDismissListener { if (!selected) onCancel() }
         dialog.show()
+        dialog.applyOwnedKeypadWindow(activity)
         buttons.firstOrNull()?.requestFocusFromTouch()
     }
 }
