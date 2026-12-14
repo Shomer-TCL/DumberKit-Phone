@@ -76,6 +76,7 @@ import com.shomer.phone.extensions.startAddContactIntent
 import com.shomer.phone.extensions.startCallWithConfirmationCheck
 import com.shomer.phone.extensions.startContactDetailsIntent
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.RecentBlockTargets
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.listCardBackground
 import com.shomer.phone.helpers.dpadCardColor
@@ -288,37 +289,41 @@ class RecentCallsAdapter(
         finishActMode()
     }
 
-    private fun tryBlocking() {
-        // blocking is part of the phone app here, not a paid extra
-        askConfirmBlock()
-    }
+    private fun tryBlocking() = askConfirmBlock(getSelectedItems())
 
-    private fun askConfirmBlock() {
-        val numbers = TextUtils.join(", ", getSelectedItems().distinctBy { it.phoneNumber }.map { it.phoneNumber })
-        val baseString = R.string.block_confirmation
-        val question = String.format(resources.getString(baseString), numbers)
-
-        ConfirmationDialog(activity, question) {
-            blockNumbers()
-        }
-    }
-
-    private fun blockNumbers() {
-        if (selectedKeys.isEmpty()) {
+    private fun askConfirmBlock(calls: List<RecentCall>) {
+        val targets = RecentBlockTargets.capture(calls.map { call -> call.phoneNumber.takeUnless { call.isUnknownNumber } })
+        if (targets.numbers.isEmpty()) {
+            activity.toast(R.string.port_phone_no_action_number)
             return
         }
+        val question = resources.getString(R.string.block_confirmation, targets.numbers.joinToString(", "))
+        ConfirmationDialog(activity, question) {
+            if (!activity.isFinishing && !activity.isDestroyed) blockNumbers(targets)
+        }
+    }
 
-        val callsToBlock = getSelectedItems()
+    private fun blockSingleVisibleCall(call: RecentCall) {
+        if (currentList.none { it === call }) {
+            activity.toast(R.string.port_phone_no_action_number)
+            return
+        }
+        askConfirmBlock(listOf(call))
+    }
+
+    private fun blockNumbers(targets: RecentBlockTargets) {
         ensureBackgroundThread {
-            // an emergency number is never blocked, even when picked with others
-            callsToBlock.map { it.phoneNumber }.filterNot { activity.isEmergencyNumberHere(it) }.forEach { number ->
-                activity.addBlockedNumber(number)
-            }
+            // Keep the emergency check live, but never resolve targets from the current selection.
+            val eligible = targets.eligible { activity.isEmergencyNumberHere(it) }
+            eligible.forEach { number -> activity.addBlockedNumber(number) }
 
-            val recentCalls = currentList.toMutableList().also { it.removeAll(callsToBlock) }
             activity.runOnUiThread {
-                submitList(recentCalls)
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 finishActMode()
+                if (eligible.isNotEmpty()) {
+                    if (refreshItemsListener != null) refreshItemsListener.refreshItems(invalidate = true)
+                    else submitList(currentList.filterNot { it is RecentCall && it.phoneNumber in eligible })
+                }
             }
         }
     }
@@ -537,10 +542,7 @@ class RecentCallsAdapter(
                         }
                     }
 
-                    R.id.cab_block_number -> {
-                        selectedKeys.add(callId)
-                        tryBlocking()
-                    }
+                    R.id.cab_block_number -> blockSingleVisibleCall(call)
 
                     R.id.cab_remove -> {
                         selectedKeys.add(callId)
@@ -908,10 +910,7 @@ class RecentCallsAdapter(
         }
         // block straight from the list (asks first); unblocking stays in the menu's "Blocked numbers"
         if (!call.isUnknownNumber && isNougatPlus() && !activity.isEmergencyNumberHere(call.phoneNumber)) {
-            actions.add(R.string.block_number to {
-                selectedKeys.add(call.id)
-                tryBlocking()
-            })
+            actions.add(R.string.block_number to { blockSingleVisibleCall(call) })
         }
         actions.add(R.string.port_more_actions to { showPopupMenu(binding.overflowMenuAnchor, call) })
         addShadeViews(binding, call, actions)
