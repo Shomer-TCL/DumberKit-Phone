@@ -511,6 +511,7 @@ class CallActivity : SimpleActivity() {
         val initialCall = CallManager.getPrimaryCall() ?: return
         val initialSecond = (CallManager.getPhoneState() as? TwoCalls)?.onHold
         val usable = rows.filter(::isUsableCallOption)
+        val audioAtOpen = audioMenuSnapshot()
         val items = ArrayList<RadioItem>()
         usable.forEachIndexed { index, row -> items.add(RadioItem(index, rowLabel(row).toString())) }
         items.add(RadioItem(usable.size, getString(R.string.port_call_details)))
@@ -525,7 +526,10 @@ class CallActivity : SimpleActivity() {
             val picked = usable.getOrNull(it as Int)
             if (picked != null) {
                 // The calls may have changed while the list was open: skip a row that is gone or greyed out now.
-                if (isUsableCallOption(picked)) {
+                if (picked == binding.callToggleSpeaker &&
+                    (!isUsableCallOption(picked) || audioAtOpen != audioMenuSnapshot())) {
+                    toast(R.string.port_audio_route_unavailable)
+                } else if (isUsableCallOption(picked)) {
                     picked.performClick()
                 }
             } else if (it == usable.size) showCallDetails(initialCall)
@@ -1013,6 +1017,9 @@ class CallActivity : SimpleActivity() {
 
     private fun routes() = CallManager.getSupportedAudioRoutes().map { it.route }
 
+    private fun audioMenuSnapshot() =
+        CallAudioRoutePolicy.menuSnapshot(CallManager.getCallAudioRoute()?.route, routes())
+
     private fun routeAvailable() = CallManager.getState() in listOf(Call.STATE_ACTIVE, Call.STATE_HOLDING,
         Call.STATE_DIALING, Call.STATE_CONNECTING) && routes().isNotEmpty()
 
@@ -1024,8 +1031,7 @@ class CallActivity : SimpleActivity() {
         }
         val supported = routes()
         val current = CallManager.getCallAudioRoute()?.route
-        if (CallAudioRoutePolicy.opensPicker(supported) ||
-            (current != CallAudioState.ROUTE_SPEAKER && CallAudioState.ROUTE_SPEAKER !in supported)) {
+        if (CallAudioRoutePolicy.opensPicker(supported, current)) {
             showAudioRouteChooser(call, supported)
         } else {
             val next = if (current == CallAudioState.ROUTE_SPEAKER) otherAudioRoute(supported)
@@ -1060,7 +1066,7 @@ class CallActivity : SimpleActivity() {
         isMicrophoneOff = CallManager.isMuted()
         updateMicrophoneRow()
         isSpeakerOn = route == AudioRoute.SPEAKER
-        val picker = CallAudioRoutePolicy.opensPicker(routes())
+        val picker = CallAudioRoutePolicy.opensPicker(routes(), route?.route)
         binding.apply {
             callToggleSpeaker.contentDescription =
                 getString(if (picker) R.string.choose_audio_route else R.string.dpad_speaker)
@@ -1430,7 +1436,8 @@ class CallActivity : SimpleActivity() {
                 val supported = routes()
                 val audioSoftkey = when {
                     !routeAvailable() -> 0
-                    CallAudioRoutePolicy.opensPicker(supported) -> R.string.port_softkey_audio
+                    CallAudioRoutePolicy.opensPicker(supported, CallManager.getCallAudioRoute()?.route) ->
+                        R.string.port_softkey_audio
                     isSpeakerOn -> when (otherAudioRoute(supported)) {
                         CallAudioState.ROUTE_WIRED_HEADSET -> R.string.port_softkey_headset
                         CallAudioState.ROUTE_EARPIECE -> R.string.port_softkey_earpiece

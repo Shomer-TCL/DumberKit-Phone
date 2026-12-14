@@ -2,11 +2,24 @@ package com.shomer.phone.helpers
 
 import android.telecom.CallAudioState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallAudioRoutePolicyTest {
+    @Test fun noSpeakerUsesPickerEvenWithoutBluetooth() {
+        assertTrue(CallAudioRoutePolicy.opensPicker(listOf(earpiece, wired), earpiece))
+        assertFalse(CallAudioRoutePolicy.opensPicker(listOf(earpiece, speaker), earpiece))
+    }
+
+    @Test fun displayedAudioMenuActionCannotBeReinterpretedAfterRouteChange() {
+        val atOpen = CallAudioRoutePolicy.menuSnapshot(bluetooth, listOf(earpiece, speaker, bluetooth))
+        assertEquals(atOpen, CallAudioRoutePolicy.menuSnapshot(bluetooth, listOf(bluetooth, speaker, earpiece, bluetooth)))
+        assertNotEquals(atOpen, CallAudioRoutePolicy.menuSnapshot(earpiece, listOf(earpiece, speaker, bluetooth)))
+        assertNotEquals(atOpen, CallAudioRoutePolicy.menuSnapshot(bluetooth, listOf(earpiece, speaker)))
+    }
+
     private val speaker = CallAudioState.ROUTE_SPEAKER
     private val earpiece = CallAudioState.ROUTE_EARPIECE
     private val bluetooth = CallAudioState.ROUTE_BLUETOOTH
