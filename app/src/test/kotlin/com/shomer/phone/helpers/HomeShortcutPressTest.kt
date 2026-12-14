@@ -48,6 +48,22 @@ class HomeShortcutPressTest {
         }
     }
 
+    @Test fun aReboundPickerTargetConsumesButDoesNotCommitTheOldRelease() {
+        data class Row(val position: Int, val queryRevision: Long, val origin: String)
+        val press = HomeShortcutPress<Row>()
+        val center = key.copy(keyCode = KeyEvent.KEYCODE_DPAD_CENTER)
+        val before = Row(0, 1, "search results")
+        press.arm(center, center.downTime, before, true, false)
+        assertFalse(press.owns(center.copy(deviceId = center.deviceId + 1)))
+        assertTrue(press.owns(center))
+        assertFalse(press.release(center, 2_200L, 2_200L, before.copy(queryRevision = 2), true, false))
+        assertFalse(press.owns(center))
+        press.arm(center, center.downTime, before, true, false)
+        assertFalse(press.release(center, 2_200L, 2_200L, before.copy(origin = "search input"), true, false))
+        press.arm(center, center.downTime, before, true, false)
+        assertTrue(press.release(center, 2_200L, 2_200L, before, true, false))
+    }
+
     @Test fun callEndingWhileRightSoftkeyHeldDoesNotOpenTheDialpad() {
         val right = key.copy(keyCode = KeyEvent.KEYCODE_SOFT_RIGHT)
         val press = HomeShortcutPress<String>()

@@ -1,11 +1,12 @@
 package com.shomer.phone.helpers
 
-/** Same-screen key ownership for Home shortcuts that open another window on release. */
+/** Same-screen key ownership for keypad actions that commit on release. */
 internal class HomeShortcutPress<T : Any> {
     private data class Pending<T>(val key: OpeningDigitKey, val target: T)
     private var pending: Pending<T>? = null
 
     fun reset() { pending = null }
+    fun owns(key: OpeningDigitKey): Boolean = pending?.key == key
 
     fun arm(key: OpeningDigitKey, eventTime: Long, target: T, active: Boolean, canceled: Boolean) {
         pending = if (active && !canceled && key.downTime > 0 && eventTime == key.downTime)
