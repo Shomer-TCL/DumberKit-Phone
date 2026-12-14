@@ -78,14 +78,18 @@ class CallBackListDialog(val activity: SimpleActivity) {
                     RadioItem(0, activity.getString(R.string.port_call_now)),
                     RadioItem(1, activity.getString(R.string.port_remove_from_list))
                 )
-                DpadRadioGroupDialog(activity, actions, -1, 0) { action ->
+                val returnToList: () -> Unit = {
+                    if (!activity.isFinishing && !activity.isDestroyed) CallBackListDialog(activity)
+                }
+                DpadRadioGroupDialog(activity, actions, -1, 0, cancelCallback = returnToList) { action ->
                     if (helper.getEntry(entry.id) != entry) {
                         activity.toast(R.string.phone_callback_unavailable)
+                        returnToList()
                     } else if (action == 0) {
                         activity.startCallIntent(entry.number)
                     } else {
                         if (!helper.remove(entry.id)) activity.toast(R.string.phone_callback_unavailable)
-                        CallBackListDialog(activity)
+                        returnToList()
                     }
                 }
             }
