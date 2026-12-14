@@ -15,12 +15,13 @@ import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.extensions.startCallIntent
 import com.shomer.phone.helpers.VisualVoicemail
+import com.shomer.phone.helpers.VoicemailListFocus
 import com.shomer.phone.helpers.VisualVoicemail.Voicemail
 import com.shomer.phone.helpers.applyOwnedKeypadWindow
 import java.util.WeakHashMap
 
 /** One keypad-owned view of the voicemail provider and its exact current message. */
-class VoicemailDialog(val activity: SimpleActivity, val focusId: Int = CALL, val onDone: () -> Unit = {}) {
+class VoicemailDialog(val activity: SimpleActivity, private val focusMessageId: Long? = null, val onDone: () -> Unit = {}) {
     companion object {
         private const val CALL = -1
         private const val PLAY = 0
@@ -62,13 +63,14 @@ class VoicemailDialog(val activity: SimpleActivity, val focusId: Int = CALL, val
             !serviceActive -> activity.toast(R.string.port_voicemail_not_offered)
             voicemails.isEmpty() -> activity.toast(R.string.port_voicemail_empty)
         }
+        val focusId = VoicemailListFocus.restoredIndex(voicemails, focusMessageId, Voicemail::id) ?: CALL
         DpadRadioGroupDialog(activity, items, focusId, R.string.port_visual_voicemail, cancelCallback = ::close) { picked ->
             if (!valid()) return@DpadRadioGroupDialog
             val id = picked as Int
             if (id == CALL) {
                 close()
                 if (!VisualVoicemail.callVoicemail(activity)) activity.toast(R.string.port_voicemail_failed)
-            } else voicemails.getOrNull(id)?.let { showWhenReturned { showActions(it, id) } }
+            } else voicemails.getOrNull(id)?.let { showWhenReturned { showActions(it) } }
         }
     }
 
@@ -82,7 +84,7 @@ class VoicemailDialog(val activity: SimpleActivity, val focusId: Int = CALL, val
         return if (voicemail.transcription.isNotEmpty()) "$text\n${voicemail.transcription.take(300)}" else text
     }
 
-    private fun showActions(voicemail: Voicemail, index: Int) {
+    private fun showActions(voicemail: Voicemail) {
         if (!valid()) return
         val playing = activity.voicemailPlayer.owns(activity, voicemail.uri)
         val items = arrayListOf(
@@ -92,21 +94,21 @@ class VoicemailDialog(val activity: SimpleActivity, val focusId: Int = CALL, val
             RadioItem(DELETE, activity.getString(org.fossify.commons.R.string.delete)),
             RadioItem(BACK, activity.getString(R.string.port_back_to_list))
         )
-        val reopen = { showWhenReturned { VoicemailDialog(activity, index, onDone) } }
+        val reopen = { showWhenReturned { VoicemailDialog(activity, voicemail.id, onDone) } }
         DpadRadioGroupDialog(activity, items, PLAY, R.string.port_visual_voicemail, cancelCallback = reopen) { picked ->
             if (!valid()) return@DpadRadioGroupDialog
             when (picked as Int) {
                 PLAY -> {
                     if (playing) {
                         activity.voicemailPlayer.stop(activity)
-                        showWhenReturned { showActions(voicemail, index) }
+                        showWhenReturned { showActions(voicemail) }
                     } else if (!voicemail.hasContent) {
                         ensureBackgroundThread {
                             val requested = VisualVoicemail.requestDownload(activity, voicemail)
                             showWhenReturned {
                                 activity.toast(if (requested) R.string.phone_voicemail_request_sent
                                     else R.string.phone_voicemail_unavailable)
-                                VoicemailDialog(activity, index, onDone)
+                                VoicemailDialog(activity, voicemail.id, onDone)
                             }
                         }
                     } else {
@@ -114,7 +116,7 @@ class VoicemailDialog(val activity: SimpleActivity, val focusId: Int = CALL, val
                             ensureBackgroundThread { VisualVoicemail.markRead(activity, voicemail) }
                         }, error = { activity.toast(R.string.port_play_failed) })
                         if (!opened) activity.toast(R.string.port_play_failed)
-                        showWhenReturned { showActions(voicemail, index) }
+                        showWhenReturned { showActions(voicemail) }
                     }
                 }
                 CALL_BACK -> {
@@ -123,14 +125,14 @@ class VoicemailDialog(val activity: SimpleActivity, val focusId: Int = CALL, val
                         activity.startCallIntent(voicemail.number)
                     } else {
                         activity.toast(R.string.port_no_number)
-                        showWhenReturned { showActions(voicemail, index) }
+                        showWhenReturned { showActions(voicemail) }
                     }
                 }
                 MARK_READ -> ensureBackgroundThread {
                     val ok = VisualVoicemail.markRead(activity, voicemail)
                     showWhenReturned {
                         if (!ok) activity.toast(R.string.phone_voicemail_unavailable)
-                        VoicemailDialog(activity, index, onDone)
+                        VoicemailDialog(activity, voicemail.id, onDone)
                     }
                 }
                 DELETE -> showWhenReturned {
@@ -145,7 +147,7 @@ class VoicemailDialog(val activity: SimpleActivity, val focusId: Int = CALL, val
                                 val deleted = VisualVoicemail.delete(activity, voicemail)
                                 showWhenReturned {
                                     if (!deleted) activity.toast(R.string.port_delete_failed)
-                                    VoicemailDialog(activity, CALL, onDone)
+                                    VoicemailDialog(activity, onDone = onDone)
                                 }
                             }
                         }.show()
