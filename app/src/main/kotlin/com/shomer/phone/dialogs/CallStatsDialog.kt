@@ -1,19 +1,16 @@
 package com.shomer.phone.dialogs
 
 import android.provider.CallLog.Calls
-import android.widget.TextView
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getFormattedDuration
-import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
-import org.fossify.commons.extensions.setupDialogStuff
-import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.RadioItem
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
 
 /** Call counts and talk time for a period, as plain text: no charts, nothing to scroll sideways. */
 class CallStatsDialog(val activity: SimpleActivity) {
@@ -33,17 +30,37 @@ class CallStatsDialog(val activity: SimpleActivity) {
             activity.toast(R.string.phone_history_permission_missing)
             return
         }
+        if (activity.isFinishing || activity.isDestroyed) return
+        val resultDialog = activity.getAlertDialogBuilder()
+            .setTitle(R.string.port_call_stats)
+            .setMessage(R.string.port_loading_calls)
+            .setPositiveButton(org.fossify.commons.R.string.ok, null)
+            .show()
+        resultDialog.applyOwnedKeypadWindow(activity)
+
+        fun publish(summary: CharSequence) {
+            activity.runOnUiThread {
+                // The original dialog owns this result. Back/OK cancels the view,
+                // and a late provider response must not open a second window.
+                if (!resultDialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                resultDialog.setMessage(
+                    if (activity.hasPermission(PERMISSION_READ_CALL_LOG)) summary
+                    else activity.getString(R.string.phone_history_permission_missing)
+                )
+            }
+        }
+
         val helper = RecentsHelper(activity)
         var unavailable = false
         helper.getRecentCalls(queryLimit = RecentsHelper.MAX_HISTORY_READ, onUnavailable = { unavailable = true }) { logCalls ->
             if (unavailable || !activity.hasPermission(PERMISSION_READ_CALL_LOG)) {
-                activity.runOnUiThread { activity.toast(R.string.phone_history_view_failed) }
+                publish(activity.getString(R.string.phone_history_view_failed))
                 return@getRecentCalls
             }
             val allCalls = runCatching {
                 helper.mergedHistory(logCalls, limit = RecentsHelper.MAX_HISTORY_READ)
             }.getOrElse {
-                activity.runOnUiThread { activity.toast(R.string.phone_history_view_failed) }
+                publish(activity.getString(R.string.phone_history_view_failed))
                 return@getRecentCalls
             }
             val since = if (days > 0) System.currentTimeMillis() - days * 86_400_000L else 0L
@@ -71,20 +88,7 @@ class CallStatsDialog(val activity: SimpleActivity) {
                 top.forEach { lines.add("${it.first}: ${it.second.getFormattedDuration(true)}") }
             }
 
-            activity.runOnUiThread {
-                if (activity.isFinishing || activity.isDestroyed || !activity.hasPermission(PERMISSION_READ_CALL_LOG)) {
-                    return@runOnUiThread
-                }
-                val margin = activity.resources.getDimensionPixelSize(org.fossify.commons.R.dimen.activity_margin)
-                val view = TextView(activity).apply {
-                    text = lines.joinToString("\n")
-                    setTextColor(activity.getProperTextColor())
-                    setPadding(margin, margin, margin, 0)
-                }
-                activity.getAlertDialogBuilder()
-                    .setPositiveButton(org.fossify.commons.R.string.ok, null)
-                    .apply { activity.setupDialogStuff(view, this, R.string.port_call_stats) }
-            }
+            publish(lines.joinToString("\n"))
         }
     }
 }
