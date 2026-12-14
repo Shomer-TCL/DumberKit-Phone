@@ -41,20 +41,29 @@ fun SimpleActivity.launchCreateNewContactIntent() {
 }
 
 // handle private contacts differently, only Simple Contacts Pro can open them
-fun Activity.startContactDetailsIntent(contact: Contact) {
-    val simpleContacts = "com.shomer.contacts"
-    val simpleContactsDebug = "com.shomer.contacts.debug"
-    val isPrivateContact = contact.rawId > FIRST_CONTACT_ID
+fun Activity.startContactDetailsIntent(contact: Contact) = startContactDetailsIntent(contact, null)
+
+internal fun Activity.startContactDetailsIntent(
+    contact: Contact,
+    privateProvider: Boolean?,
+    stillCurrent: () -> Boolean = { true }
+) {
+    if (!stillCurrent()) return
+    val packageName = dumberKitContacts()
+    val isPrivateContact = privateProvider ?: (contact.rawId > FIRST_CONTACT_ID
             && contact.contactId > FIRST_CONTACT_ID
             && contact.rawId == contact.contactId
-            && (isPackageInstalled(simpleContacts) || isPackageInstalled(simpleContactsDebug))
+            && packageName != null)
     if (isPrivateContact) {
+        if (packageName == null) {
+            toast(org.fossify.commons.R.string.no_app_found)
+            return
+        }
         Intent().apply {
             action = Intent.ACTION_VIEW
             putExtra(CONTACT_ID, contact.rawId)
             putExtra(IS_PRIVATE, true)
-            `package` =
-                if (isPackageInstalled(simpleContacts)) simpleContacts else simpleContactsDebug
+            `package` = packageName
             setDataAndType(
                 ContactsContract.Contacts.CONTENT_LOOKUP_URI,
                 "vnd.android.cursor.dir/person"
@@ -68,7 +77,7 @@ fun Activity.startContactDetailsIntent(contact: Contact) {
             val publicUri =
                 Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_LOOKUP_URI, lookupKey)
             runOnUiThread {
-                launchViewContactIntent(publicUri, dumberKitContacts())
+                if (stillCurrent()) launchViewContactIntent(publicUri, dumberKitContacts())
             }
         }
     }

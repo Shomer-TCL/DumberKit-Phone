@@ -339,8 +339,8 @@ class ContactsAdapter(
     }
 
     @SuppressLint("NotifyDataSetChanged")
-    fun updateItems(newItems: List<Contact>, highlightText: String = "") {
-        if (newItems.hashCode() != contacts.hashCode()) {
+    fun updateItems(newItems: List<Contact>, highlightText: String = "", forceReplace: Boolean = false) {
+        if (forceReplace || newItems.hashCode() != contacts.hashCode()) {
             contacts = ArrayList(newItems)
             textToHighlight = highlightText
             notifyDataSetChanged()

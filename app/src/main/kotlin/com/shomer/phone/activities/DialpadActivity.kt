@@ -61,7 +61,10 @@ import com.shomer.phone.helpers.DialpadOpeningHandoff
 import com.shomer.phone.extensions.parseTelPrefill
 import com.shomer.phone.helpers.DialpadNameKeys
 import com.shomer.phone.helpers.DialpadOpeningHold
+import com.shomer.phone.helpers.DialpadRecipient
 import com.shomer.phone.helpers.DialpadPress
+import com.shomer.phone.extensions.chooseContactDialNumber
+import java.util.IdentityHashMap
 import com.shomer.phone.helpers.SoftKeys
 import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.extensions.startContactDetailsIntent
@@ -92,13 +95,15 @@ class DialpadActivity : SimpleActivity() {
     private var dialToneKey: OpeningDigitKey? = null
 
     private enum class ConfirmAction { Activate, Call, Menu }
-    private data class ContactKey(val rawId: Int, val contactId: Int)
     private data class ConfirmTarget(
-        val action: ConfirmAction, val number: String, val contact: ContactKey?,
+        val action: ConfirmAction, val number: String, val recipient: DialpadRecipient?,
         val activityFocus: android.view.View?
     )
     private var confirmTarget: ConfirmTarget? = null
-    private data class IndexedContact(val contact: Contact, val nameKeys: List<String>)
+    private data class IndexedContact(val contact: Contact, val nameKeys: List<String>, val privateProvider: Boolean)
+    private data class Suggestion(val contact: Contact, val recipient: DialpadRecipient)
+    private data class FocusedTarget(val suggestion: Suggestion?)
+    private var shownContacts = IdentityHashMap<Contact, Boolean>()
     private var allContacts: List<IndexedContact> = emptyList()
     private var contactLoad: Job? = null
     private var suggestionJob: Job? = null
@@ -234,19 +239,19 @@ class DialpadActivity : SimpleActivity() {
             else -> null
         }
         if (action != null) {
-            val contact = focusedContact()?.let { ContactKey(it.rawId, it.contactId) }
-            val target = ConfirmTarget(action, number, contact, currentFocus)
-            if (fresh && active && !event.isCanceled) {
+            val focused = focusedTarget()
+            val target = focused?.let { ConfirmTarget(action, number, it.suggestion?.recipient, currentFocus) }
+            if (fresh && active && !event.isCanceled && target != null) {
                 confirmTarget = target
                 confirmPress.begin(key, event.eventTime, number, physicalOnly = false)
             } else if (event.action == KeyEvent.ACTION_UP && confirmPress.owns(key)) {
-                val commit = confirmTarget == target && confirmPress.release(
+                val commit = target != null && confirmTarget == target && confirmPress.release(
                     key, event.eventTime, now, number, active, event.isCanceled, minimumAge = 0L
                 )
                 cancelConfirmationKey()
                 if (commit) when (action) {
-                    ConfirmAction.Activate -> focusedContact()?.let { startContactDetailsIntent(it) } ?: initCall()
-                    ConfirmAction.Call -> callOrReturn()
+                    ConfirmAction.Activate -> focused?.suggestion?.let(::openSuggestion) ?: initCall()
+                    ConfirmAction.Call -> callOrReturn(focused?.suggestion)
                     ConfirmAction.Menu -> showMenu()
                 }
             }
@@ -260,11 +265,13 @@ class DialpadActivity : SimpleActivity() {
         confirmPress.cancel()
     }
 
-    private fun callOrReturn() {
-        if (number.isEmpty() && focusedContact() == null && CallManager.hasActiveCall()) {
+    private fun callOrReturn(suggestion: Suggestion?) {
+        if (suggestion != null) {
+            callSuggestion(suggestion)
+        } else if (number.isEmpty() && CallManager.hasActiveCall()) {
             startActivity(CallActivity.getStartIntent(this))
         } else {
-            callFocusedOrTyped()
+            initCall()
         }
     }
 
@@ -436,25 +443,67 @@ class DialpadActivity : SimpleActivity() {
 
     // ---- menu ----
 
-    /** The suggested contact the focus is on, or null when the focus is on the number. */
-    private fun focusedContact(): Contact? {
-        if (shownSuggestions != number) return null
+    /** Distinguish typed-number focus from a suggestion that cannot safely be resolved. */
+    private fun focusedTarget(): FocusedTarget? {
         val list = binding.dialpadList
-        val row = currentFocus?.let { list.findContainingItemView(it) } ?: return null
-        val position = list.getChildAdapterPosition(row)
-        return (list.adapter as? ContactsAdapter)?.contacts?.getOrNull(position)
+        val row = currentFocus?.let(list::findContainingItemView) ?: return FocusedTarget(null)
+        // Adapter indices can already refer to new data before the old row is rebound.
+        if (shownSuggestions != number || list.hasPendingAdapterUpdates()) return null
+        val contact = (list.adapter as? ContactsAdapter)?.contacts
+            ?.getOrNull(list.getChildAdapterPosition(row)) ?: return null
+        return suggestionFor(contact)?.let { FocusedTarget(it) }
+    }
+
+    private fun suggestionFor(contact: Contact): Suggestion? {
+        val privateProvider = shownContacts[contact] ?: return null
+        val recipient = DialpadRecipient(
+            privateProvider, contact.source, contact.rawId, contact.contactId, contact.getNameToDisplay(),
+            contact.phoneNumbers.map { DialpadRecipient.Number(it.value, it.normalizedNumber, it.type, it.label) }
+        )
+        return Suggestion(contact, recipient)
+    }
+
+    private fun isCurrent(suggestion: Suggestion, typed: String): Boolean {
+        if (isFinishing || isDestroyed || number != typed || shownSuggestions != typed) return false
+        return (binding.dialpadList.adapter as? ContactsAdapter)?.contacts?.any {
+            suggestionFor(it)?.recipient == suggestion.recipient
+        } == true
+    }
+
+    private fun openSuggestion(suggestion: Suggestion) {
+        val typed = number
+        if (!isCurrent(suggestion, typed)) return
+        startContactDetailsIntent(suggestion.contact, privateProvider = suggestion.recipient.privateProvider) {
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && isCurrent(suggestion, typed)
+        }
+    }
+
+    private fun callSuggestion(suggestion: Suggestion) {
+        val typed = number
+        if (!isCurrent(suggestion, typed)) return
+        chooseContactDialNumber(suggestion.contact) { destination ->
+            if (isCurrent(suggestion, typed)) {
+                startCallWithConfirmationCheck(destination, suggestion.recipient.name) { callStarted = true }
+            }
+        }
     }
 
     /** The menu works on the focused suggestion when there is one, else on the typed number. */
     private fun showMenu() {
-        val contact = focusedContact()
+        val suggestion = (focusedTarget() ?: return).suggestion
+        val contact = suggestion?.contact
         val typedNumber = number
+
+        fun targetIsCurrent() = number == typedNumber && !isFinishing && !isDestroyed &&
+            (suggestion == null || isCurrent(suggestion, typedNumber))
         val targetName = contact?.getNameToDisplay() ?: typedNumber
         val hasNumber = if (contact == null) typedNumber.isNotBlank() else contact.phoneNumbers.isNotEmpty()
 
         fun chooseNumber(smsOnly: Boolean = false, action: (String) -> Unit) {
             if (contact != null) {
-                chooseContactNumber(contact, typed = typedNumber, smsOnly = smsOnly, action = action)
+                chooseContactNumber(contact, typed = typedNumber, smsOnly = smsOnly) { destination ->
+                    if (targetIsCurrent()) action(destination)
+                }
             } else {
                 val allowed = OutgoingDialPolicy.parse(typedNumber)?.takeUnless {
                     smsOnly && (it.postDial.isNotEmpty() || it.network.any { digit -> digit == '*' || digit == '#' })
@@ -486,8 +535,9 @@ class DialpadActivity : SimpleActivity() {
             }
 
             setOnMenuItemClickListener { item ->
+                if (!targetIsCurrent()) return@setOnMenuItemClickListener false
                 when (item.itemId) {
-                    R.id.dpad_open_contact -> contact?.let { startContactDetailsIntent(it) }
+                    R.id.dpad_open_contact -> suggestion?.let(::openSuggestion)
                     R.id.dpad_call_with_sim -> chooseNumber { destination ->
                         startCallWithConfirmationCheck(recipient = destination, name = targetName, forceSimSelector = true) {
                             callStarted = true
@@ -527,10 +577,11 @@ class DialpadActivity : SimpleActivity() {
                                 MyContactsContentProvider.getContacts(this@DialpadActivity, cursor)
                             }.getOrDefault(arrayListOf())
                         } else emptyList()
-                        (contacts + privateContacts).sorted().map { contact ->
+                        val byProvider = contacts.map { it to false } + privateContacts.map { it to true }
+                        byProvider.sortedBy { it.first }.map { (contact, privateProvider) ->
                             ensureActive()
                             IndexedContact(contact, listOf(contact.getNameToDisplay(), contact.name, contact.nickname)
-                                .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct())
+                                .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct(), privateProvider)
                         }
                     }
                     if (request == contactLoadGeneration) {
@@ -626,11 +677,11 @@ class DialpadActivity : SimpleActivity() {
         }
         suggestionJob = lifecycleScope.launch {
             val (matches, exact) = withContext(Dispatchers.Default) {
-                val found = ArrayList<Pair<Contact, Boolean>>()
+                val found = ArrayList<Pair<IndexedContact, Boolean>>()
                 for (entry in rows) {
                     ensureActive()
                     val numberMatches = entry.contact.doesContainPhoneNumber(text)
-                    if (numberMatches || entry.nameKeys.any { text in it }) found.add(entry.contact to numberMatches)
+                    if (numberMatches || entry.nameKeys.any { text in it }) found.add(entry to numberMatches)
                 }
                 val exactDigits = text.filter { it.isDigit() || it == '+' }
                 val same = if (exactDigits.length < 3) null else rows.firstOrNull { entry ->
@@ -647,26 +698,34 @@ class DialpadActivity : SimpleActivity() {
         }
     }
 
-    private fun applySuggestions(text: String, filtered: List<Contact>, exact: Contact?) {
+    private fun applySuggestions(text: String, filtered: List<IndexedContact>, exact: Contact?) {
+        cancelConfirmationKey()
         shownSuggestions = text
+        val contacts = filtered.map { it.contact }
+        shownContacts = IdentityHashMap<Contact, Boolean>().apply {
+            filtered.forEach { put(it.contact, it.privateProvider) }
+        }
         binding.dialpadName.text = exact?.getNameToDisplay().orEmpty()
         binding.dialpadName.beVisibleIf(exact != null)
         val adapter = binding.dialpadList.adapter as? ContactsAdapter
         if (adapter == null) {
             ContactsAdapter(
                 activity = this,
-                contacts = ArrayList(filtered),
+                contacts = ArrayList(contacts),
                 recyclerView = binding.dialpadList,
                 highlightText = text,
                 allowLongClick = false,
                 itemClick = {
-                    startCallWithConfirmationCheck(it as Contact) { callStarted = true }
+                    if (!binding.dialpadList.hasPendingAdapterUpdates()) {
+                        suggestionFor(it as Contact)?.let(::callSuggestion)
+                    }
                 }
             ).apply {
                 binding.dialpadList.adapter = this
             }
         } else {
-            adapter.updateItems(filtered, text)
+            // Contact hash codes need not include a phone-number edit or the provider.
+            adapter.updateItems(contacts, text, forceReplace = true)
         }
 
         binding.dialpadList.beVisibleIf(filtered.isNotEmpty())
@@ -681,16 +740,6 @@ class DialpadActivity : SimpleActivity() {
     }
 
     // ---- calling ----
-
-    private fun callFocusedOrTyped() {
-        val list = binding.dialpadList
-        val row = currentFocus?.let { list.findContainingItemView(it) }
-        if (row != null && shownSuggestions == number) {
-            row.performClick()
-        } else if (row == null) {
-            initCall()
-        }
-    }
 
     private fun initCall(number: String = this.number, name: String? = null) {
         if (number.isNotEmpty()) {
