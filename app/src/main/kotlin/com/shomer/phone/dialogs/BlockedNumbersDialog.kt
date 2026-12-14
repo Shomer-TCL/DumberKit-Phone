@@ -34,11 +34,30 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
             ensureBackgroundThread {
                 val numbers = try {
                     activity.getBlockedNumbers()
-                } catch (e: Exception) {
-                    ArrayList()
+                } catch (_: Exception) {
+                    null
                 }
-                activity.runOnUiThread { show(numbers) }
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    when {
+                        !activity.isDefaultDialer() -> activity.toast(R.string.port_blocking_needs_default)
+                        numbers == null -> showLoadFailure()
+                        else -> show(numbers)
+                    }
+                }
             }
+        }
+    }
+
+    private fun showLoadFailure() {
+        val retry = 0
+        val cancel = 1
+        val options = arrayListOf(
+            RadioItem(retry, activity.getString(R.string.phone_blocked_list_retry)),
+            RadioItem(cancel, activity.getString(org.fossify.commons.R.string.cancel))
+        )
+        DpadRadioGroupDialog(activity, options, retry, R.string.phone_blocked_list_unavailable) {
+            if (it == retry) BlockedNumbersDialog(activity, focusId)
         }
     }
 
