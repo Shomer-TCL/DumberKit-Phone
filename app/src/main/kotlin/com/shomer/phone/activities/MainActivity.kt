@@ -75,6 +75,7 @@ import com.shomer.phone.helpers.SoftKeys
 import com.shomer.phone.helpers.EXTRA_SHOW_MISSED_CALLS
 import com.shomer.phone.helpers.FlipWatcher
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.ClearHistoryFeedback
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
@@ -1191,8 +1192,15 @@ class MainActivity : SimpleActivity() {
     private fun clearCallHistory() {
         val confirmationText = "${getString(R.string.clear_history_confirmation)}\n\n${getString(R.string.cannot_be_undone)}"
         ConfirmationDialog(this, confirmationText) {
-            RecentsHelper(this).removeAllRecentCalls(this) {
+            RecentsHelper(this).removeAllRecentCalls(this) { result ->
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    when (ClearHistoryFeedback.from(result.permissionDenied, result.failed, result.deleted)) {
+                        ClearHistoryFeedback.ACCESS_REQUIRED -> toast(R.string.phone_history_delete_denied)
+                        ClearHistoryFeedback.UNVERIFIED -> toast(R.string.phone_history_clear_unverified)
+                        ClearHistoryFeedback.PARTIAL -> toast(R.string.phone_history_clear_partial)
+                        ClearHistoryFeedback.VERIFIED -> Unit
+                    }
                     getRecentsFragment()?.refreshItems(invalidate = true)
                 }
             }

@@ -12,4 +12,6 @@
     <string name="phone_history_no_matches">No matches.</string>
     <string name="phone_history_page">Calls %1$d–%2$d</string>
     <string name="phone_history_load_more">Show more calls</string>
+    <string name="phone_history_clear_unverified">Could not verify that Call History was cleared.</string>
+    <string name="phone_history_clear_partial">Removed some calls, but could not verify that all Call History was cleared.</string>
 </resources>
