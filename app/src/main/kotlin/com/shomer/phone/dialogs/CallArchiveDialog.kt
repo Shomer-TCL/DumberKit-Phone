@@ -14,6 +14,7 @@ import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.adapters.RecentCallsAdapter
 import com.shomer.phone.databinding.DialogNumberHistoryBinding
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.ArchivePageAction
 import com.shomer.phone.models.RecentCall
 import com.shomer.phone.models.HistoryIdentity
 
@@ -22,7 +23,7 @@ class CallArchiveDialog(val activity: SimpleActivity) {
     private val binding by activity.viewBinding(DialogNumberHistoryBinding::inflate)
     private var dialog: AlertDialog? = null
     private val helper = RecentsHelper(activity)
-    private var offset = 0
+    private var pageAction: ArchivePageAction? = null
     private var busy = false
     private companion object { const val PAGE = 200 }
 
@@ -35,7 +36,9 @@ class CallArchiveDialog(val activity: SimpleActivity) {
             .apply {
                 activity.setupDialogStuff(binding.root, this, R.string.port_call_archive) { created ->
                     dialog = created
-                    created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { load(offset + PAGE) }
+                    created.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        pageAction?.let { load(it.offset) }
+                    }
                     load(0)
                 }
             }
@@ -46,10 +49,12 @@ class CallArchiveDialog(val activity: SimpleActivity) {
         if (!activity.hasPermission(PERMISSION_READ_CALL_LOG)) {
             binding.numberHistorySummary.setText(R.string.phone_history_permission_missing)
             binding.numberHistoryList.adapter = null
+            binding.numberHistoryNote.beGone()
+            showPageAction(null)
             return
         }
         busy = true
-        dialog?.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = false
+        showPageAction(null)
         var unavailable = false
         helper.getRecentCalls(queryLimit = RecentsHelper.QUERY_LIMIT, onUnavailable = { unavailable = true }) { live ->
             ensureBackgroundThread {
@@ -61,6 +66,15 @@ class CallArchiveDialog(val activity: SimpleActivity) {
                     showCalls(result, target)
                 }
             }
+        }
+    }
+
+    private fun showPageAction(action: ArchivePageAction?) {
+        pageAction = action
+        dialog?.getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
+            isEnabled = action != null
+            setText(if (action is ArchivePageAction.Retry) R.string.phone_history_retry
+                else R.string.phone_history_load_more)
         }
     }
 
@@ -77,8 +91,7 @@ class CallArchiveDialog(val activity: SimpleActivity) {
             setText(R.string.phone_history_old_calls_redacted)
             beVisibleIf(rows.any { (it.historyIdentity as? HistoryIdentity.Archived)?.presentation == 0 })
         }
-        dialog?.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = readable && (calls?.size ?: 0) > PAGE
-        if (calls != null) offset = target
+        showPageAction(ArchivePageAction.afterLoad(target, calls?.size, readable, PAGE))
         RecentCallsAdapter(activity, recyclerView = binding.numberHistoryList, refreshItemsListener = null,
             showOverflowMenu = false, itemClick = {}).apply {
             binding.numberHistoryList.adapter = this
