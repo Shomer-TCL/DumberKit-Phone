@@ -80,6 +80,7 @@ import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.BackRowRecovery
 import com.shomer.phone.helpers.HomeShortcutPress
+import com.shomer.phone.helpers.PageFocusHandoff
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.LetterJumpAlphabet
 import com.shomer.phone.helpers.focusedAdapterPosition
@@ -248,6 +249,7 @@ class MainActivity : SimpleActivity() {
     }
 
     override fun onPause() {
+        pageFocusHandoff.cancel()
         backRowRecovery.reset()
         homeShortcutPress.reset()
         CallManager.removeListener(callListener)
@@ -261,6 +263,7 @@ class MainActivity : SimpleActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) homeShortcutPress.reset()
+        else pageFocusHandoff.current?.let { request -> binding.root.post { finishPageFocus(request) } }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
@@ -532,12 +535,20 @@ class MainActivity : SimpleActivity() {
         }
 
         binding.viewPager.setCurrentItem(contactsTab, false)
-        val navigation = focusNavigation
-        val request = searchUiGeneration
-        binding.root.post {
-            if (navigation == focusNavigation && request == searchUiGeneration && isSearchOpen &&
-                binding.viewPager.currentItem == contactsTab && hasWindowFocus()) then()
-        }
+        queuePageFocus(then)
+    }
+
+    private fun pageFocusState() = PageFocusHandoff.State(binding.viewPager.currentItem,
+        focusNavigation, searchUiGeneration, isSearchOpen)
+
+    private fun queuePageFocus(then: () -> Unit) {
+        val request = pageFocusHandoff.schedule(pageFocusState(), then)
+        binding.root.post { finishPageFocus(request) }
+    }
+
+    private fun finishPageFocus(request: PageFocusHandoff.Request) {
+        if (isFinishing || isDestroyed) return
+        pageFocusHandoff.take(request, pageFocusState(), hasWindowFocus())?.invoke()
     }
 
     // ---- jump to letter ----
@@ -571,7 +582,8 @@ class MainActivity : SimpleActivity() {
                 val position = lettersAtPositions().firstOrNull { it.second == letter }?.first ?: return
                 focusRowAt(list, position)
             }
-            if (fromHistory) switchToContacts(::jumpToCurrentPosition) else jumpToCurrentPosition()
+            if (fromHistory) switchToContacts(::jumpToCurrentPosition)
+            else queuePageFocus(::jumpToCurrentPosition)
         }
     }
 
@@ -587,9 +599,11 @@ class MainActivity : SimpleActivity() {
     /** While a tab switch puts the focus on the first row nothing else moves it (keepFocusInList stays out). */
     private var switchingTabs = false
     private var focusNavigation = 0L
+    private val pageFocusHandoff = PageFocusHandoff()
 
     private fun invalidateDeferredFocus() {
         focusNavigation++
+        pageFocusHandoff.cancel()
         binding.root.cancelDpadFocusRetry()
     }
 
