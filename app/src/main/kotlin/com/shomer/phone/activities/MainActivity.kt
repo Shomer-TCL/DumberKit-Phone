@@ -79,6 +79,7 @@ import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.BackRowRecovery
+import com.shomer.phone.helpers.HomeShortcutPress
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.LetterJumpAlphabet
 import com.shomer.phone.helpers.focusedAdapterPosition
@@ -107,6 +108,7 @@ class MainActivity : SimpleActivity() {
     private var appliedListColors: Pair<Int, Int>? = null
     private var allowLeavingList = false
     private val backRowRecovery = BackRowRecovery()
+    private val homeShortcutPress = HomeShortcutPress<HomeShortcutTarget>()
     var cachedContacts: List<Contact> = emptyList()
         private set
     private var contactsCacheGeneration = 0L
@@ -247,12 +249,18 @@ class MainActivity : SimpleActivity() {
 
     override fun onPause() {
         backRowRecovery.reset()
+        homeShortcutPress.reset()
         CallManager.removeListener(callListener)
         super.onPause()
         storedShowTabs = config.showTabs
         storedStartNameWithSurname = config.startNameWithSurname
         storedFontSize = config.fontSize
         config.lastUsedViewPagerPage = binding.viewPager.currentItem
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) homeShortcutPress.reset()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
@@ -851,44 +859,55 @@ class MainActivity : SimpleActivity() {
 
     private fun getFocusedItem(): Any? = getCurrentFragment()?.getListView()?.let { it.itemAt(it.focusedAdapterPosition()) }
 
+    private enum class HomeShortcut { MENU, LETTERS, DIALPAD, BACK_TO_CALL }
+
+    private data class HomeShortcutTarget(
+        val action: HomeShortcut, val page: Int, val searchSession: Long, val call: Call?
+    )
+
+    private fun dispatchHomeShortcut(event: KeyEvent, inEditText: Boolean): Boolean {
+        val action = when {
+            event.keyCode == KeyEvent.KEYCODE_MENU -> HomeShortcut.MENU
+            SoftKeys.isRight(event.keyCode) ->
+                if (CallManager.hasActiveCall()) HomeShortcut.BACK_TO_CALL else HomeShortcut.DIALPAD
+            event.keyCode == KeyEvent.KEYCODE_STAR && !inEditText -> HomeShortcut.LETTERS
+            else -> return false
+        }
+        val target = HomeShortcutTarget(action, binding.viewPager.currentItem, searchUiGeneration,
+            if (action == HomeShortcut.BACK_TO_CALL) CallManager.getPrimaryCall() else null)
+        val key = OpeningDigitKey.from(event)
+        val active = hasWindowFocus() && !isFinishing && !isDestroyed &&
+            (action != HomeShortcut.BACK_TO_CALL || target.call != null)
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            homeShortcutPress.arm(key, event.eventTime, target, active, event.isCanceled)
+        } else if (event.action == KeyEvent.ACTION_UP &&
+            homeShortcutPress.release(key, event.eventTime, android.os.SystemClock.uptimeMillis(),
+                target, active, event.isCanceled)
+        ) {
+            // Open on release so the new window never receives the tail of this key press.
+            when (action) {
+                HomeShortcut.MENU -> showMoreMenu()
+                HomeShortcut.LETTERS -> showLetterDialog()
+                HomeShortcut.DIALPAD -> launchDialpad()
+                HomeShortcut.BACK_TO_CALL -> startActivity(CallActivity.getStartIntent(this))
+            }
+        }
+        return true
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // A held arrow may repeat while the list is just waiting for its next row to lay out.
         // Fresh navigation cancels; repeats don't drop the temporary focus anchor.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             if (!isOk(event.keyCode)) cancelOkGesture()
+            homeShortcutPress.reset()
             if (event.keyCode != KeyEvent.KEYCODE_BACK) backRowRecovery.reset()
             invalidateDeferredFocus()
             if (focusListOnStart) startFocusDone()
         }
         val inEditText = currentFocus is EditText
 
-        // open the popup and the letter grid on key up, otherwise the new window receives the key up and stops
-        // reacting to keys
-        if (event.keyCode == KeyEvent.KEYCODE_MENU) {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                showMoreMenu()
-            }
-            return true
-        }
-
-        // the right softkey: the dialer, or back to the call during one (the left one arrives above as MENU)
-        if (SoftKeys.isRight(event.keyCode)) {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                if (CallManager.hasActiveCall()) {
-                    startActivity(CallActivity.getStartIntent(this))
-                } else {
-                    launchDialpad()
-                }
-            }
-            return true
-        }
-
-        if (event.keyCode == KeyEvent.KEYCODE_STAR && !inEditText) {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                showLetterDialog()
-            }
-            return true
-        }
+        if (dispatchHomeShortcut(event, inEditText)) return true
 
         // a digit anywhere starts dialing with it; the dialer gets the next keys
         if (!inEditText && event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
@@ -1285,6 +1304,7 @@ class MainActivity : SimpleActivity() {
                 viewPager.addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
                     override fun onPageSelected(position: Int) {
                         backRowRecovery.reset()
+                        homeShortcutPress.reset()
                         val tab = visibleTabs(config.showTabs).getOrNull(position) ?: return
                         binding.mainTitle.text = getString(if (tab == TAB_CALL_HISTORY) R.string.app_launcher_name else getTabLabelId(tab))
                         invalidateDeferredFocus()

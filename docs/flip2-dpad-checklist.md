@@ -73,3 +73,9 @@ non-emergency phone menu. Do not place test calls to emergency services.
   while a refresh is applying. First Back may jump to the first call; second Back can
   leave even if the first row never took focus. Try the same with the inline actions
   open: the first Back must close the actions before trying to jump the list.
+
+- Hold Menu, Right, or * while another window takes focus, then release after returning
+  to Home. No popup, dialpad, or letter picker should open from the orphan release.
+  A new press in Home still opens the intended action once, on release. While holding
+  Right labeled **Back to call**, end the call from the other side: releasing must not
+  open the newly labeled **Dial** action. In the search field * still goes to the keyboard.

@@ -1,0 +1,60 @@
+package com.shomer.phone.helpers
+
+import android.view.KeyEvent
+import org.junit.Assert.*
+import org.junit.Test
+
+class HomeShortcutPressTest {
+    private val key = OpeningDigitKey(KeyEvent.KEYCODE_MENU, 4, 81, 1, 2_000L)
+
+    private fun HomeShortcutPress<String>.up(identity: OpeningDigitKey = key,
+        action: String = "menu", focused: Boolean = true, canceled: Boolean = false,
+        eventTime: Long = 2_200L, now: Long = eventTime
+    ) = release(identity, eventTime, now, action, focused, canceled)
+
+    @Test fun orphanReleaseCannotOpenMenuLettersOrDialpad() {
+        val press = HomeShortcutPress<String>()
+        for ((code, action) in listOf(KeyEvent.KEYCODE_MENU to "menu",
+            KeyEvent.KEYCODE_STAR to "letters", KeyEvent.KEYCODE_SOFT_RIGHT to "dial")) {
+            assertFalse(press.up(key.copy(keyCode = code), action))
+        }
+    }
+
+    @Test fun exactHardwarePairCommitsOnceAndDoesNotAcceptAnotherDeviceOrScanCode() {
+        val press = HomeShortcutPress<String>()
+        press.arm(key, key.downTime, "menu", true, false)
+        assertFalse(press.up(key.copy(deviceId = 5)))
+        assertFalse(press.up(key.copy(scanCode = 80)))
+        assertFalse(press.up(key.copy(source = 7)))
+        assertFalse(press.up(key.copy(downTime = key.downTime + 1)))
+        assertTrue(press.up())
+        assertFalse(press.up())
+    }
+
+    @Test fun modalPauseNavigationAndCanceledOrStaleReleasesCannotOpenAShortcut() {
+        for (scenario in 0..5) {
+            val press = HomeShortcutPress<String>()
+            press.arm(key, key.downTime, "menu", true, false)
+            val allowed = when (scenario) {
+                0 -> { press.reset(); press.up() }
+                1 -> press.up(focused = false)
+                2 -> press.up(canceled = true)
+                3 -> press.up(action = "other-tab-menu")
+                4 -> press.up(now = 3_451L)
+                else -> press.up(eventTime = key.downTime - 1)
+            }
+            assertFalse(allowed)
+            assertFalse(press.up())
+        }
+    }
+
+    @Test fun callEndingWhileRightSoftkeyHeldDoesNotOpenTheDialpad() {
+        val right = key.copy(keyCode = KeyEvent.KEYCODE_SOFT_RIGHT)
+        val press = HomeShortcutPress<String>()
+        press.arm(right, right.downTime, "return-to-call", true, false)
+        assertFalse(press.up(right, "dial"))
+        assertFalse(press.up(right, "return-to-call"))
+        press.arm(right, right.downTime, "dial", true, false)
+        assertTrue(press.up(right, "dial"))
+    }
+}
