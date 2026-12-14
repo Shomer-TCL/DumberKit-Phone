@@ -41,6 +41,7 @@ import com.shomer.phone.extensions.startCallWithConfirmationCheck
 import com.shomer.phone.activities.MainActivity
 import com.shomer.phone.dialogs.chooseContactNumber
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.helpers.ContactPopupRecipient
 import com.shomer.phone.helpers.dpadPopupMenu
 import android.provider.ContactsContract
 import com.shomer.phone.interfaces.RefreshItemsListener
@@ -216,9 +217,11 @@ class ContactsAdapter(
                             contacts.none { sameContact(it, contact) }) return@setOnMenuItemClickListener false
                         when (item.itemId) {
                             R.id.dpad_call -> (activity as SimpleActivity).startCallWithConfirmationCheck(contact)
-                            R.id.cab_call_sim_1 -> runForContact(contact) { callContact(if (slotsVerified) true else null) }
-                            R.id.cab_call_sim_2 -> runForContact(contact) { callContact(false) }
-                            R.id.cab_send_sms -> runForContact(contact) { sendSMS() }
+                            R.id.cab_call_sim_1 -> callContactFromPopup(contact, if (slotsVerified) true else null)
+                            R.id.cab_call_sim_2 -> callContactFromPopup(contact, false)
+                            R.id.cab_send_sms -> choosePopupNumber(contact, smsOnly = true) { number ->
+                                activity.launchSendSMSIntent(number)
+                            }
                             R.id.dpad_toggle_favorite -> toggleFavorite(contact)
                             R.id.dpad_edit -> editContact(contact)
                             R.id.cab_block_unblock_contact -> runForContact(contact) { tryBlockingUnblocking() }
@@ -348,6 +351,31 @@ class ContactsAdapter(
         } else if (textToHighlight != highlightText) {
             textToHighlight = highlightText
             notifyDataSetChanged()
+        }
+    }
+
+    /** The popup owns one bound row, not every contact with the same numeric raw ID. */
+    private fun choosePopupNumber(contact: Contact, smsOnly: Boolean = false, action: (String) -> Unit) {
+        val target = ContactPopupRecipient(contact)
+        val owner = activity as SimpleActivity
+        if (!target.isCurrent(contacts)) {
+            owner.toast(R.string.port_phone_no_action_number)
+            return
+        }
+        owner.chooseContactNumber(contact, smsOnly = smsOnly) { number ->
+            if (!owner.isFinishing && !owner.isDestroyed) {
+                if (target.isCurrent(contacts)) action(number)
+                else owner.toast(R.string.port_phone_no_action_number)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun callContactFromPopup(contact: Contact, useSimOne: Boolean?) {
+        val owner = activity as SimpleActivity
+        choosePopupNumber(contact) { number ->
+            if (useSimOne == null) owner.startCallWithConfirmationCheck(number, contact.getNameToDisplay(), forceSimSelector = true)
+            else owner.callContactWithSim(number, useSimOne)
         }
     }
 
