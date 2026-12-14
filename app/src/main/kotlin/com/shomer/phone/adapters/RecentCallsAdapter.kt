@@ -422,7 +422,9 @@ class RecentCallsAdapter(
             NumberHistoryDialog.loadCallsForNumber(activity as SimpleActivity, call.phoneNumber,
                 limit = RecentsHelper.MAX_HISTORY_READ) { matching ->
                 activity.runOnUiThread {
-                    if (!activity.isFinishing && !activity.isDestroyed) requestDelete(matching)
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (matching == null) activity.toast(R.string.port_redial_history_unavailable)
+                    else requestDelete(matching)
                 }
             }
         }

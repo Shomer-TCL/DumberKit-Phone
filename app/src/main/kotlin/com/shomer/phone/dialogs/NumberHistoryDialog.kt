@@ -42,7 +42,11 @@ class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val 
                     binding.numberHistorySummary.setText(R.string.phone_history_permission_missing)
                     return@runOnUiThread
                 }
-                showCalls(calls)
+                if (calls == null) {
+                    binding.numberHistorySummary.setText(R.string.port_redial_history_unavailable)
+                } else {
+                    showCalls(calls)
+                }
             }
         }
     }
@@ -79,15 +83,15 @@ class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val 
 
     companion object {
         fun loadCallsForNumber(activity: SimpleActivity, number: String, limit: Int = 1_000,
-            callback: (List<RecentCall>) -> Unit) {
-            if (!activity.hasPermission(PERMISSION_READ_CALL_LOG)) { callback(emptyList()); return }
+            callback: (List<RecentCall>?) -> Unit) {
+            if (!activity.hasPermission(PERMISSION_READ_CALL_LOG)) { callback(null); return }
             val helper = RecentsHelper(activity)
             var unavailable = false
             helper.getRecentCalls(queryLimit = RecentsHelper.MAX_HISTORY_READ, onUnavailable = { unavailable = true }) { calls ->
                 ensureBackgroundThread {
-                    callback(if (unavailable) emptyList() else runCatching {
+                    callback(if (unavailable) null else runCatching {
                         helper.mergedHistory(calls, number, limit = limit)
-                    }.getOrDefault(emptyList()))
+                    }.getOrNull())
                 }
             }
         }
