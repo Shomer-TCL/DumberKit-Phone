@@ -20,6 +20,7 @@ import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.adapters.ContactsAdapter
 import com.shomer.phone.databinding.DialogSelectContactBinding
 import com.shomer.phone.extensions.setupWithContacts
+import com.shomer.phone.helpers.ContactPickerQuery
 import com.shomer.phone.helpers.HomeShortcutPress
 import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.helpers.applyDpadFocusHighlight
@@ -252,9 +253,9 @@ class SelectContactDialog(
     private fun filterContactListBySearchQuery(query: String) {
         invalidateFocus()
         val adapter = binding.selectContactList.adapter as? ContactsAdapter
-        var contactsToShow = contacts
-        if (query.isNotEmpty()) {
-            contactsToShow = contacts.filter { it.name.contains(query, true) }
+        val search = ContactPickerQuery(query)
+        val contactsToShow = if (query.isBlank()) contacts else contacts.filter { contact ->
+            search.matches(contact.getNameToDisplay(), contact.nickname, contact.phoneNumbers.asSequence().map { it.value })
         }
         checkPlaceholderVisibility(contactsToShow)
 
@@ -269,9 +270,9 @@ class SelectContactDialog(
     private fun checkPlaceholderVisibility(contacts: List<Contact>) = with(binding) {
         contactsEmptyPlaceholder.beVisibleIf(contacts.isEmpty())
 
-        if (contactSearchView.isSearchOpen) {
-            contactsEmptyPlaceholder.text = activity.getString(R.string.no_items_found)
-        }
+        contactsEmptyPlaceholder.setText(
+            if (contactSearchView.isSearchOpen) R.string.no_items_found else R.string.no_contacts_found
+        )
 
         letterFastscroller.beVisibleIf(contactsEmptyPlaceholder.isGone())
         letterFastscrollerThumb.beVisibleIf(contactsEmptyPlaceholder.isGone())
