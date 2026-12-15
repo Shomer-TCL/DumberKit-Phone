@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- In a synthetic visual voicemail fixture with several rows, confirm deletion on a middle or last message: focus should return to a nearby message, not the **Call voicemail** action. Simulate a failed delete and verify focus returns to the original message if it remains. Cancel must not delete anything. Do not use a real carrier inbox or place a call.
+
 - With a synthetic blocked-list fixture, open **Unblock** confirmation on a middle row. Cancel and Back should both return focus to that same row, even if the fixture list reorders. If the fixture row is removed after confirmation, focus should stay near its former position. Keep the confirmation's initial focus on Cancel; do not change the actual device block list for this check.
 
 - In a synthetic **Number history** fixture, open a saved number and verify the first read-only call row gets focus when loading finishes. Repeat with a delayed result: open **Note** or press an arrow while waiting, and verify the result does not steal focus. Left/Back should dismiss Number History normally. Use no real notes or call data.
