@@ -103,15 +103,16 @@ class DpadLetterDialog(
     }
 
     private fun handleDigit(keyCode: Int, event: KeyEvent): Boolean {
-        val group = KEY_LETTERS[keyCode] ?: return false
+        val digitKey = LetterPickerKey.handsetDigitKey(keyCode) ?: return false
+        val group = KEY_LETTERS[digitKey] ?: return false
         if (LetterPickerKey.shouldAdvance(event.action, event.repeatCount, event.isCanceled)) {
             val targets = cells.filterKeys { it in group.chunked(1) || it == group }.values.filter { it.isFocusable }
             if (targets.isNotEmpty()) {
                 // the first press starts at the key's first letter, pressing it again moves on
-                val focused = if (keyCode == lastDigit) targets.indexOfFirst { it.isFocused } else -1
+                val focused = if (digitKey == lastDigit) targets.indexOfFirst { it.isFocused } else -1
                 targets[(focused + 1) % targets.size].requestFocus()
             }
-            lastDigit = keyCode
+            lastDigit = digitKey
         }
         return true
     }
