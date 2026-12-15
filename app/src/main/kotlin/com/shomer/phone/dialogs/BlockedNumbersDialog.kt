@@ -14,13 +14,18 @@ import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.BlockedNumber
 import org.fossify.commons.models.RadioItem
 import com.shomer.phone.R
+import com.shomer.phone.helpers.BlockedListFocus
 
 /**
  * The blocked numbers, worked with keys only: add a number, block everyone who isn't in the contacts or hides their
  * number, and pick a blocked number to unblock it. Android keeps the list (the same one other phone apps see), so
  * only the default phone app may change it.
  */
-class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
+internal class BlockedNumbersDialog(
+    val activity: Activity,
+    private val focusId: Int = ADD,
+    private val rowFocus: BlockedListFocus? = null,
+) {
     companion object {
         private const val ADD = -1
         private const val UNKNOWN = -2
@@ -57,7 +62,7 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
             RadioItem(cancel, activity.getString(org.fossify.commons.R.string.cancel))
         )
         DpadRadioGroupDialog(activity, options, retry, R.string.phone_blocked_list_unavailable) {
-            if (it == retry) BlockedNumbersDialog(activity, focusId)
+            if (it == retry) BlockedNumbersDialog(activity, focusId, rowFocus)
         }
     }
 
@@ -78,7 +83,8 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
             items.add(RadioItem(index, if (name.isNullOrEmpty()) blocked.number else "${blocked.number} ($name)"))
         }
 
-        DpadRadioGroupDialog(activity, items, focusId, R.string.manage_blocked_numbers) { picked ->
+        val focusedItem = rowFocus?.restore(numbers) { it.id } ?: focusId
+        DpadRadioGroupDialog(activity, items, focusedItem, R.string.manage_blocked_numbers) { picked ->
             when (val id = picked as Int) {
                 ADD -> addNumber()
                 UNKNOWN -> {
@@ -102,7 +108,7 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
                     BlockedNumbersDialog(activity, HIDDEN)
                 }
 
-                else -> numbers.getOrNull(id)?.let { askUnblock(it) }
+                else -> numbers.getOrNull(id)?.let { askUnblock(it, BlockedListFocus(it.id, id)) }
             }
         }
     }
@@ -130,7 +136,11 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
         }
     }
 
-    private fun askUnblock(blocked: BlockedNumber) {
+    private fun askUnblock(blocked: BlockedNumber, focus: BlockedListFocus) {
+        val reopen: () -> Unit = {
+            if (!activity.isFinishing && !activity.isDestroyed) BlockedNumbersDialog(activity, rowFocus = focus)
+        }
+
         val unblock = 0
         val cancel = 1
         val items = arrayListOf(
@@ -138,17 +148,17 @@ class BlockedNumbersDialog(val activity: Activity, val focusId: Int = ADD) {
             RadioItem(cancel, activity.getString(org.fossify.commons.R.string.cancel))
         )
         // A second OK must not silently remove a block; put initial focus on Cancel.
-        DpadRadioGroupDialog(activity, items, cancel, R.string.manage_blocked_numbers, cancelCallback = { BlockedNumbersDialog(activity) }) {
+        DpadRadioGroupDialog(activity, items, cancel, R.string.manage_blocked_numbers, cancelCallback = reopen) {
             if (it == unblock) {
                 ensureBackgroundThread {
                     try {
                         activity.deleteBlockedNumber(blocked.number)
                     } catch (ignored: Exception) {
                     }
-                    activity.runOnUiThread { BlockedNumbersDialog(activity) }
+                    activity.runOnUiThread { reopen() }
                 }
             } else {
-                BlockedNumbersDialog(activity)
+                reopen()
             }
         }
     }
