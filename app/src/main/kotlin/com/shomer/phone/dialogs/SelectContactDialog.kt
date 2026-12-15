@@ -23,7 +23,9 @@ import com.shomer.phone.extensions.setupWithContacts
 import com.shomer.phone.helpers.ContactPickerQuery
 import com.shomer.phone.helpers.HomeShortcutPress
 import com.shomer.phone.helpers.OpeningDigitKey
+import com.shomer.phone.helpers.SoftKeys
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.focusedAdapterPosition
@@ -37,7 +39,7 @@ class SelectContactDialog(
     private val binding by activity.viewBinding(DialogSelectContactBinding::inflate)
 
     private var dialog: AlertDialog? = null
-    private enum class KeyAction { ENTER_RESULTS, ENTER_SEARCH, CHOOSE_CONTACT }
+    private enum class KeyAction { ENTER_RESULTS, ENTER_SEARCH, CHOOSE_CONTACT, BACK }
     private data class KeyTarget(val action: KeyAction, val origin: View, val revision: Long, val position: Int = -1)
     private val focusKey = HomeShortcutPress<KeyTarget>()
     private var focusRevision = 0L
@@ -73,6 +75,7 @@ class SelectContactDialog(
             .apply {
                 activity.setupDialogStuff(binding.root, this, R.string.choose_contact) { alertDialog ->
                     dialog = alertDialog
+                    alertDialog.applyOwnedKeypadWindow(activity)
                     val observer = alertDialog.window?.decorView?.viewTreeObserver
                     observer?.addOnWindowFocusChangeListener(windowFocus)
                     alertDialog.setOnDismissListener {
@@ -162,7 +165,9 @@ class SelectContactDialog(
     }
 
     private fun targetFor(keyCode: Int): KeyTarget? {
-        val origin = dialog?.window?.currentFocus ?: return null
+        val window = dialog?.window ?: return null
+        if (SoftKeys.isLeft(keyCode)) return KeyTarget(KeyAction.BACK, window.decorView, focusRevision)
+        val origin = window.currentFocus ?: return null
         val list = binding.selectContactList
         val position = list.focusedAdapterPosition()
         val confirm = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER ||
@@ -195,6 +200,7 @@ class SelectContactDialog(
                     } else focusClosedSearch()
                     KeyAction.CHOOSE_CONTACT -> (binding.selectContactList.adapter as? ContactsAdapter)
                         ?.contacts?.getOrNull(target.position)?.let(::chooseContact)
+                    KeyAction.BACK -> dialog?.onBackPressedDispatcher?.onBackPressed()
                 }
             } else focusKey.reset()
             return true
@@ -209,6 +215,9 @@ class SelectContactDialog(
         } else if (focusKey.owns(key)) {
             return true
         }
+
+        // Left is owned by this picker so an orphan release cannot reach the generic softkey handler.
+        if (SoftKeys.isLeft(event.keyCode)) return true
 
         // A rebind can temporarily remove the adapter position while the old row still has focus.
         // Do not let framework fall back to that row's recycled click listener.

@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- Open the Speed Dial contact picker with a synthetic fixture. While search is open, the first Left should close search and keep the picker; the next Left should dismiss it without saving a slot. Repeat with Back. An orphan Left release after the window changes must not close the newly opened picker or select a contact.
+
 - Open **Jump to letter** on a synthetic list with Latin and Hebrew initials. Press a digit or arrow quickly after opening; the initial letter must not take focus back from your move. Verify Left or Back dismisses without jumping the list, and pressing OK on an available cell still jumps normally.
 
 - In a synthetic visual voicemail fixture with several rows, confirm deletion on a middle or last message: focus should return to a nearby message, not the **Call voicemail** action. Simulate a failed delete and verify focus returns to the original message if it remains. Cancel must not delete anything. Do not use a real carrier inbox or place a call.

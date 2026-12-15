@@ -73,4 +73,15 @@ class HomeShortcutPressTest {
         press.arm(right, right.downTime, "dial", true, false)
         assertTrue(press.up(right, "dial"))
     }
+
+    @Test fun pickerLeftUsesOneActivePairAndCannotActAfterItsSearchRevisionChanges() {
+        val left = key.copy(keyCode = KeyEvent.KEYCODE_SOFT_LEFT)
+        val press = HomeShortcutPress<String>()
+        assertFalse(press.up(left, "picker-back:search:7"))
+        press.arm(left, left.downTime, "picker-back:search:7", true, false)
+        assertFalse(press.up(left, "picker-back:list:8"))
+        press.arm(left, left.downTime, "picker-back:list:8", true, false)
+        assertTrue(press.up(left, "picker-back:list:8"))
+        assertFalse(press.up(left, "picker-back:list:8"))
+    }
 }
