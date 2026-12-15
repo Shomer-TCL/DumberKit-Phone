@@ -1,37 +1,39 @@
 package com.shomer.phone.dialogs
 
-import androidx.appcompat.app.AlertDialog
-import org.fossify.commons.activities.BaseSimpleActivity
-import org.fossify.commons.extensions.getAlertDialogBuilder
-import org.fossify.commons.extensions.setupDialogStuff
-import org.fossify.commons.extensions.viewBinding
+import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.adapters.RecentCallsAdapter
 import com.shomer.phone.databinding.DialogShowGroupedCallsBinding
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
+import com.shomer.phone.helpers.cancelDpadFocusRetry
+import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.models.RecentCall
+import org.fossify.commons.extensions.getAlertDialogBuilder
+import org.fossify.commons.extensions.setupDialogStuff
 
-class ShowGroupedCallsDialog(val activity: BaseSimpleActivity, recentCalls: List<RecentCall>) {
-    private var dialog: AlertDialog? = null
-    private val binding by activity.viewBinding(DialogShowGroupedCallsBinding::inflate)
-
+/** Read-only Details for the selected call or group. */
+internal class ShowGroupedCallsDialog(activity: SimpleActivity, recentCalls: List<RecentCall>) {
     init {
-        activity.runOnUiThread {
-            RecentCallsAdapter(
-                activity = activity as SimpleActivity,
-                recyclerView = binding.selectGroupedCallsList,
-                refreshItemsListener = null,
-                showOverflowMenu = false,
-                itemClick = {}
-            ).apply {
-                binding.selectGroupedCallsList.adapter = this
-                updateItems(recentCalls)
-            }
-        }
+        val binding = DialogShowGroupedCallsBinding.inflate(activity.layoutInflater)
+        val list = binding.selectGroupedCallsList
+        val adapter = RecentCallsAdapter(activity, recyclerView = list,
+            refreshItemsListener = null, showOverflowMenu = false, itemClick = {})
+        list.adapter = adapter
 
         activity.getAlertDialogBuilder()
+            .setPositiveButton(android.R.string.ok, null)
             .apply {
-                activity.setupDialogStuff(binding.root, this) { alertDialog ->
-                    dialog = alertDialog
+                activity.setupDialogStuff(binding.root, this, R.string.show_call_details) { dialog ->
+                    dialog.applyOwnedKeypadWindow(activity)
+                    dialog.setOnDismissListener { list.cancelDpadFocusRetry() }
+                    adapter.updateItems(recentCalls) {
+                        if (recentCalls.isNotEmpty() && dialog.isShowing && !activity.isFinishing &&
+                            !activity.isDestroyed) {
+                            // Keep a focus anchor while the first row is being laid out.
+                            list.requestFocusFromTouch()
+                            list.focusItem(0, waitForLayout = true)
+                        }
+                    }
                 }
             }
     }

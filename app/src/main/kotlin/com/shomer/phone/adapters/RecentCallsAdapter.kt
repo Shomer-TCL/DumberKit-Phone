@@ -11,6 +11,7 @@ import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
 import com.shomer.phone.helpers.CallBackLater
 import com.shomer.phone.helpers.CallRecorder
+import com.shomer.phone.helpers.HistoryRowState
 import android.graphics.drawable.Drawable
 import android.provider.CallLog.Calls
 import android.text.SpannableString
@@ -22,6 +23,7 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.SimpleItemAnimator
 import com.bumptech.glide.Glide
@@ -342,7 +344,7 @@ class RecentCallsAdapter(
     private fun showCallDetails() {
         val recentCall = getSelectedItems().firstOrNull() ?: return
         val recentCalls = recentCall.groupedCalls ?: listOf(recentCall)
-        ShowGroupedCallsDialog(activity, recentCalls)
+        ShowGroupedCallsDialog(activity as SimpleActivity, recentCalls)
     }
 
     private fun copyNumber() {
@@ -712,6 +714,15 @@ class RecentCallsAdapter(
                 }
 
                 itemRecentsType.setImageDrawable(drawable)
+                val stateLabel = when (HistoryRowState.fromCallType(call.type)) {
+                    HistoryRowState.INCOMING -> R.string.phone_history_state_incoming
+                    HistoryRowState.OUTGOING -> R.string.phone_history_state_outgoing
+                    HistoryRowState.MISSED -> R.string.phone_history_state_missed
+                    HistoryRowState.REJECTED -> R.string.phone_history_state_rejected
+                    null -> null
+                }
+                ViewCompat.setStateDescription(root, stateLabel?.let { resources.getString(it) })
+
 
                 overflowMenuIcon.beVisibleIf(showOverflowMenu)
                 overflowMenuIcon.drawable.apply {

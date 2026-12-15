@@ -33,6 +33,9 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- With synthetic consecutive calls grouped, open **Show call details** from History. The first read-only row should visibly take focus; move down through the rows and close with Left or Back. Repeat for a single row and exit with OK on the dialog button. Rapidly reopen and dismiss before rows lay out; focus must stay with the still-open dialog or return to History after closing. No row should place a call.
+- With a screen reader, read synthetic incoming, outgoing, missed and declined History rows. The existing caller and date text should still be spoken, with the direction/state announced once and no extra stop on the arrow icon. Switch to Slovak and repeat. Scroll through a mix of types to check that recycled rows do not retain another call’s label.
+
 - Give a contact two numbers. Type the suffix of its second number, focus its suggestion, and
   open **Send SMS** or **Select SIM**. The matching number should be highlighted, but the app
   must wait for OK. If both numbers match or neither does, check that each label and number

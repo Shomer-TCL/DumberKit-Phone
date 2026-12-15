@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_history_state_incoming">Prichádzajúci hovor</string>
+    <string name="phone_history_state_outgoing">Odchádzajúci hovor</string>
+    <string name="phone_history_state_missed">Zmeškaný hovor</string>
+    <string name="phone_history_state_rejected">Odmietnutý hovor</string>
+</resources>

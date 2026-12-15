@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_history_state_incoming">Incoming call</string>
+    <string name="phone_history_state_outgoing">Outgoing call</string>
+    <string name="phone_history_state_missed">Missed call</string>
+    <string name="phone_history_state_rejected">Declined call</string>
+</resources>
