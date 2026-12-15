@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- With a synthetic Call Archive fixture, load two pages and verify the first row of each successful page takes keypad focus. A failed page should focus Retry; an empty archive should focus OK. Press an arrow or close while a slow page is loading and verify the result never steals focus or reopens the dialog. Use Left or Back to dismiss.
+
 - Populate a synthetic Call-back List fixture. Open actions on a middle reminder and press Back without choosing an action; focus should return to that same reminder even if a row appeared above it. Remove the middle or last reminder and check focus stays nearby on the shortened list. Do not place a call or schedule a live reminder in this check.
 
 - In **Settings → Quick replies**, clear a synthetic reply, press OK while blank, and check the editor stays open with a visible error and returns focus for typing. Type a test reply and save once; Back should still cancel. Repeat the blank check in **Blocked numbers → Add** without entering a real number. An optional call-history note can still be saved blank to remove it.
