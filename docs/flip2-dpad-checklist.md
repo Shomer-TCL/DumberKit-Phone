@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- Open **Jump to letter** on a synthetic list with Latin and Hebrew initials. Press a digit or arrow quickly after opening; the initial letter must not take focus back from your move. Verify Left or Back dismisses without jumping the list, and pressing OK on an available cell still jumps normally.
+
 - In a synthetic visual voicemail fixture with several rows, confirm deletion on a middle or last message: focus should return to a nearby message, not the **Call voicemail** action. Simulate a failed delete and verify focus returns to the original message if it remains. Cancel must not delete anything. Do not use a real carrier inbox or place a call.
 
 - With a synthetic blocked-list fixture, open **Unblock** confirmation on a middle row. Cancel and Back should both return focus to that same row, even if the fixture list reorders. If the fixture row is removed after confirmation, focus should stay near its former position. Keep the confirmation's initial focus on Cancel; do not change the actual device block list for this check.

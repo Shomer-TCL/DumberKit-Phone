@@ -13,8 +13,10 @@ import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.views.MyTextView
 import com.shomer.phone.R
 import com.shomer.phone.helpers.LetterJumpAlphabet
+import com.shomer.phone.helpers.LetterPickerInitialFocus
 import com.shomer.phone.helpers.LetterPickerKey
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
 
 private const val COLUMNS = 7
 
@@ -38,6 +40,7 @@ class DpadLetterDialog(
     private var dialog: AlertDialog? = null
     private val cells = LinkedHashMap<String, MyTextView>()
     private var lastDigit = -1
+    private val initialFocus = LetterPickerInitialFocus()
 
     init {
         val letters = LetterJumpAlphabet.cells(availableLetters)
@@ -73,9 +76,12 @@ class DpadLetterDialog(
             cells[letter] = cell
         }
 
-        // no buttons: Back closes the dialog
+        // No buttons: Back or the owned dialog's Left softkey closes the grid.
         val builder = activity.getAlertDialogBuilder()
-            .setOnKeyListener { _, keyCode, event -> handleDigit(keyCode, event) }
+            .setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN && !event.isCanceled) initialFocus.cancel()
+                handleDigit(keyCode, event)
+            }
 
         // On a 240×320 display both alphabets can be taller than the dialog; focus scrolls the grid.
         val scroll = ScrollView(activity).apply {
@@ -84,8 +90,15 @@ class DpadLetterDialog(
         }
         activity.setupDialogStuff(scroll, builder, R.string.dpad_jump_to_letter) { alertDialog ->
             dialog = alertDialog
+            alertDialog.applyOwnedKeypadWindow(activity)
+            alertDialog.setOnDismissListener {
+                initialFocus.cancel()
+                if (dialog === alertDialog) dialog = null
+            }
             val start = cells[currentLetter]?.takeIf { it.isFocusable } ?: cells.values.firstOrNull { it.isFocusable }
-            grid.post { start?.requestFocus() }
+            grid.post {
+                if (initialFocus.take(dialog === alertDialog && alertDialog.isShowing)) start?.requestFocus()
+            }
         }
     }
 
