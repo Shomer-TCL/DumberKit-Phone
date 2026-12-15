@@ -158,12 +158,19 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
 
 ### Shomer Settings
 
-The Calls page of Shomer Settings shows the same options as this app (opening and closing the flip, recording
-every call, the record button, which keys answer, dial pad sounds) and changes them here, through a provider
-that only Shomer Settings may use (`com.shomer.phone.permission.CALL_SETTINGS`, signature or privileged).
-It also opens speed dial (`com.shomer.phone.action.SPEED_DIAL_SETTINGS`). These identifiers apply to the release package `com.shomer.phone`. The side-by-side debug build uses `com.shomer.phone.debug` and does not replace the ROM companion integration.
+The correctly signed release package (`com.shomer.phone`) provides the intended integration for the Calls
+page in Shomer Settings: flip behavior, call recording options, answer keys, and dialpad sounds.
+The settings provider requires the signature-or-privileged permission
+`com.shomer.phone.permission.CALL_SETTINGS`. The release package also exposes the speed-dial settings action
+`com.shomer.phone.action.SPEED_DIAL_SETTINGS` behind that permission. The side-by-side debug build
+(`com.shomer.phone.debug`) is not a substitute for the ROM integration.
+Confirm the Calls page and speed-dial action on a spare supported Flip 2 before relying on them.
 
-Android automatic backup is disabled. Use the app’s own export/import to move supported call-history and contact data; this does not restore every setting. External `tel:` links can open the public dialpad without placing a call automatically.
+Android automatic backup is disabled. Use the app’s own export/import to move supported call-history and contact data; this does not restore every setting.
+
+With Shomer Phone selected as the default dialer, an external `tel:` link is expected to fill the public
+dialpad without starting a call until the user confirms. Verify this on a Flip 2 using the
+[device checklist](docs/flip2-dpad-checklist.md).
 
 ## Build
 
