@@ -4,11 +4,13 @@ import android.app.Activity
 import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.models.RadioItem
 import com.shomer.phone.R
 import com.shomer.phone.extensions.config
+import com.shomer.phone.helpers.textDialogSubmitValue
 
 /** A text box in a dialog, for writing a message with the keypad; OK gives the text back. */
 class DpadTextInputDialog(
@@ -33,15 +35,22 @@ class DpadTextInputDialog(
         }
 
         activity.getAlertDialogBuilder()
-            .setPositiveButton(org.fossify.commons.R.string.ok) { _, _ ->
-                val result = input.text.toString().trim()
-                if (result.isNotEmpty() || allowEmpty) {
-                    callback(result)
-                }
-            }
+            .setPositiveButton(org.fossify.commons.R.string.ok, null)
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(holder, this, titleId) { dialog ->
+                    // AlertDialog's default positive action also closes when validation returns early.
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@setOnClickListener
+                        val result = textDialogSubmitValue(input.text.toString(), allowEmpty)
+                        if (result == null) {
+                            input.error = activity.getString(org.fossify.commons.R.string.value_cannot_be_empty)
+                            input.requestFocusFromTouch()
+                        } else {
+                            dialog.dismiss()
+                            callback(result)
+                        }
+                    }
                     input.requestFocus()
                     dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
                 }

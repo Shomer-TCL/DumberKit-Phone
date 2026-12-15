@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- In **Settings → Quick replies**, clear a synthetic reply, press OK while blank, and check the editor stays open with a visible error and returns focus for typing. Type a test reply and save once; Back should still cancel. Repeat the blank check in **Blocked numbers → Add** without entering a real number. An optional call-history note can still be saved blank to remove it.
+
 - From Favorites, set **Surname → Descending**, then select **Custom** and close. Reopen sorting, move off Custom with the arrows, and confirm Descending is still checked. Cancel with Left/Back and confirm Custom is unchanged; repeat and save Surname to restore the prior direction. Changing Contacts sorting must not turn off the separate manual Favorites order.
 
 - With two synthetic contact sources that share an account name but use different provider types, hide only one source. Reopen the source filter: the two selections should differ and an ambiguous count should be omitted. Press arrows/OK on one row, Back to cancel, and confirm the prior settings remain. Apply an intentional change to one source while another hidden source is unavailable; the unavailable source must stay hidden when it returns. Repeat with Contacts permission denied; the dialog must not save edits without permission.
