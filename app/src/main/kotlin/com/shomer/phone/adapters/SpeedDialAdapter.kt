@@ -71,7 +71,7 @@ class SpeedDialAdapter(
         binding.apply {
             var displayName = "${speedDial.id}. "
             displayName += if (speedDial.isValid()) {
-                speedDial.getName(activity).ifBlank { speedDial.number } + "\n" + speedDial.number
+                speedDial.managementSummary(activity)
             } else activity.getString(R.string.speed_dial_unassigned)
 
             speedDialLabel.apply {

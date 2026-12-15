@@ -123,3 +123,5 @@ non-emergency phone menu. Do not place test calls to emergency services.
 - Settings page synthetic focus: if an adjacent view declines Up/Down focus, the page still moves one step if possible; at a clamped edge, normal key dispatch remains available. A successful focus move never scrolls a second step.
 
 - Jump to letter with a keyboard accessory: with A and B both available, keypad 2 then handset-row 2 should focus A then B without committing; repeats and key-up do not advance. Numpad Enter remains OK, and accessory digits have not been enabled in the dialpad.
+
+- Manage Speed Dial fixture: a number-only slot shows the number once in its row and in the Edit/Clear prompt. A nameless slot with a localized number type has no stray dash or empty first line. Opening the prompt does not dial.

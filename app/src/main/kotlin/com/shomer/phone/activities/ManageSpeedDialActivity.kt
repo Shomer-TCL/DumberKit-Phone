@@ -178,7 +178,7 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
         interaction.rememberSlot(slotId)
         getAlertDialogBuilder()
             .setTitle(getString(R.string.speed_dial_slot_title, slotId))
-            .setMessage(slot.getName(this) + "\n" + slot.number)
+            .setMessage(slot.managementSummary(this))
             .setPositiveButton(R.string.speed_dial_edit_number) { _, _ -> pickContact(slot) }
             .setNeutralButton(R.string.speed_dial_clear_number) { _, _ -> clearSlots(listOf(slotId)) }
             .setNegativeButton(android.R.string.cancel, null)
