@@ -161,7 +161,9 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
 The Calls page of Shomer Settings shows the same options as this app (opening and closing the flip, recording
 every call, the record button, which keys answer, dial pad sounds) and changes them here, through a provider
 that only Shomer Settings may use (`com.shomer.phone.permission.CALL_SETTINGS`, signature or privileged).
-It also opens speed dial (`com.shomer.phone.action.SPEED_DIAL_SETTINGS`).
+It also opens speed dial (`com.shomer.phone.action.SPEED_DIAL_SETTINGS`). These identifiers apply to the release package `com.shomer.phone`. The side-by-side debug build uses `com.shomer.phone.debug` and does not replace the ROM companion integration.
+
+Android automatic backup is disabled. Use the app’s own export/import to move supported call-history and contact data; this does not restore every setting. External `tel:` links can open the public dialpad without placing a call automatically.
 
 ## Build
 

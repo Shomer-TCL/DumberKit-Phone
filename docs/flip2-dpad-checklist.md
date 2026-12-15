@@ -79,3 +79,9 @@ non-emergency phone menu. Do not place test calls to emergency services.
   A new press in Home still opens the intended action once, on release. While holding
   Right labeled **Back to call**, end the call from the other side: releasing must not
   open the newly labeled **Dial** action. In the search field * still goes to the keyboard.
+
+## Release compatibility checks (pending on hardware)
+
+- On a spare supported Flip 2 ROM with the correctly signed release package, open the Calls page in Shomer Settings, confirm options are populated, and open speed-dial settings. A side-by-side debug build is not the ROM integration target.
+- Open a `tel:` link from another app. Verify the number fills the dialpad without calling until the user confirms. Separately verify an ordinary Bluetooth hands-free placement flow; do not assume its route is the same as a link.
+- With Phone set as the default dialer, leave one test call unanswered. Verify the Telecom-delivered missed-call notification appears; repeat with the handset locked.
