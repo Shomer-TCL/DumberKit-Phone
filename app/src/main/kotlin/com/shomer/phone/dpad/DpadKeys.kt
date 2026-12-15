@@ -93,22 +93,20 @@ fun ViewGroup.pageStep(event: KeyEvent): Boolean {
     val direction = if (up) View.FOCUS_UP else View.FOCUS_DOWN
     val focused = findFocus()?.takeIf { it !== this }
     val next = FocusFinder.getInstance().findNextFocus(this, focused, direction)?.takeIf { it !== this }
-    if (next != null && gapTo(next, up) <= step) {
-        next.requestFocus(direction)
-        return true
-    }
-
-    val before = scrollY
-    scrollBy(0, if (up) -step else step)
-    if (scrollY == before) {
-        return false
-    }
-
-    if (focused != null && (gapTo(focused, true) >= 0 || gapTo(focused, false) >= 0)) {
-        // ScrollView and NestedScrollView only hand the focus to a child that is on screen, else keep it themselves
-        requestFocus(direction)
-    }
-    return true
+    return stepPageWithFocusFallback(
+        requestNearbyFocus = { next != null && gapTo(next, up) <= step && next.requestFocus(direction) },
+        scrollOneStep = {
+            val before = scrollY
+            scrollBy(0, if (up) -step else step)
+            scrollY != before
+        },
+        recoverOffscreenFocus = {
+            if (focused != null && (gapTo(focused, true) >= 0 || gapTo(focused, false) >= 0)) {
+                // ScrollView and NestedScrollView hand focus to an on-screen child or keep it themselves.
+                requestFocus(direction)
+            }
+        }
+    )
 }
 
 /** How far [view] lies beyond the visible part of this page, above it ([above]) or below it; <= 0 when it reaches in. */

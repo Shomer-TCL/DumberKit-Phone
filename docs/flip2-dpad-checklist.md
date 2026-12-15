@@ -116,6 +116,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 - With Phone set as the default dialer, leave one test call unanswered. Verify the Telecom-delivered missed-call notification appears; repeat with the handset locked.
 - Use a synthetic contact with two stored numbers. If a provider presents an unusable display value with a valid normalized number, open the number selector from Contacts and verify the row displays the exact normalized destination. Cancel before placing a call. Repeat from the dialpad suggestion menu and verify that SMS choices still omit numbers with pause/wait suffixes or service codes. Use a synthetic provider or test fixture; no real contacts are needed.
 
-- Settings → Manage visible tabs: change a checkbox with Center, then use Left to cancel. Reopen and confirm the saved tabs are unchanged. An unpaired or canceled Left release must not dismiss the dialog. OK with no checked tabs must keep the prompt open and focus Contacts.
+- Visible Tabs editor (component-level only: the current History-only Settings hides this row): change a checkbox with Center, then use Left to cancel. Reopen and confirm the saved tabs are unchanged. An unpaired or canceled Left release must not dismiss the dialog. OK with no checked tabs must keep the prompt open and focus Contacts.
 
 - Settings → Quick replies: edit the second or later reply, then cancel after changing the text. The list opens again with that reply focused and the original text intact. Repeat and save non-blank text, confirming the list opens once at the same row. Back from the list still exits Settings’ editor. This is only the Settings editor; declining a real call is not part of this synthetic check.
+
+- Settings page synthetic focus: if an adjacent view declines Up/Down focus, the page still moves one step if possible; at a clamped edge, normal key dispatch remains available. A successful focus move never scrolls a second step.
