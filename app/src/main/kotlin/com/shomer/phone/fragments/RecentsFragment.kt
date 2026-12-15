@@ -34,6 +34,7 @@ import com.shomer.phone.helpers.CALL_FILTER_ALL
 import com.shomer.phone.helpers.CALL_FILTER_CONTACTS
 import com.shomer.phone.helpers.CALL_FILTER_INCOMING
 import com.shomer.phone.helpers.CALL_FILTER_MISSED
+import com.shomer.phone.helpers.isMissedHistoryType
 import com.shomer.phone.helpers.CALL_FILTER_OUTGOING
 import com.shomer.phone.helpers.CallHistoryPolicy
 import com.shomer.phone.helpers.RecentsHelper
@@ -199,7 +200,7 @@ class RecentsFragment(
     }
 
     private fun matchesCallFilter(call: RecentCall, filter: Int) = when (filter) {
-        CALL_FILTER_MISSED -> call.type == Calls.MISSED_TYPE || call.type == Calls.REJECTED_TYPE
+        CALL_FILTER_MISSED -> isMissedHistoryType(call.type)
         CALL_FILTER_INCOMING -> call.type == Calls.INCOMING_TYPE
         CALL_FILTER_OUTGOING -> call.type == Calls.OUTGOING_TYPE
         CALL_FILTER_CONTACTS -> !call.isUnknownNumber && call.name.isNotEmpty() && call.name != call.phoneNumber

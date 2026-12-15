@@ -156,6 +156,19 @@ class RecentsHelper(private val context: Context) {
         }
     }
 
+    /** The private notification preview reads only; it does not update the local archive or mark calls as read. */
+    fun readMissedPreview(callback: (Result<List<RecentCall>>) -> Unit) {
+        ensureBackgroundThread {
+            callback(runCatching {
+                check(context.hasPermission(PERMISSION_READ_CALL_LOG))
+                synchronized(CallArchive.providerAndArchiveLock) {
+                    val visibility = privacy()
+                    providerRows(QUERY_LIMIT) { isMissedHistoryType(it.type) && allowed(it, visibility) }
+                }
+            })
+        }
+    }
+
     private fun enrich(calls: List<RecentCall>, contacts: List<Contact>): List<RecentCall> {
         val owners = HashMap<String, MutableList<Contact>>()
         contacts.forEach { contact ->

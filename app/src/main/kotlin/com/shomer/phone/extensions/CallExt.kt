@@ -20,6 +20,7 @@ import com.shomer.phone.BuildConfig
 import com.shomer.phone.activities.DialerActivity
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.R as PhoneR
+import com.shomer.phone.helpers.ContactNumberChoicePolicy
 import com.shomer.phone.helpers.OutgoingCallRequest
 import com.shomer.phone.helpers.OutgoingDialPolicy
 import com.shomer.phone.dialogs.DpadRadioGroupDialog
@@ -69,11 +70,10 @@ fun SimpleActivity.startCallWithConfirmationCheck(contact: Contact, onCallIntent
 
 internal fun BaseSimpleActivity.chooseContactDialNumber(contact: Contact, selected: (String) -> Unit) {
     val choices = contact.phoneNumbers.mapNotNull { phone ->
-        val value = OutgoingDialPolicy.parse(phone.value)?.dial
-            ?: OutgoingDialPolicy.parse(phone.normalizedNumber)?.dial ?: return@mapNotNull null
+        val number = ContactNumberChoicePolicy.resolve(phone.value, phone.normalizedNumber) ?: return@mapNotNull null
         val type = getPhoneNumberTypeText(phone.type, phone.label)
-        val display = phone.value.ifBlank { value }
-        (if (type.isBlank()) display else "$display ($type)") to value
+        val display = if (type.isBlank()) number else getString(PhoneR.string.port_dialpad_number_with_label, number, type)
+        display to number
     }.distinctBy { it.second }
     when (choices.size) {
         0 -> toast(PhoneR.string.port_invalid_dial_number)
