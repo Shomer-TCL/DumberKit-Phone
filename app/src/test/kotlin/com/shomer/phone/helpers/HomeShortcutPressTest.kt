@@ -84,4 +84,19 @@ class HomeShortcutPressTest {
         assertTrue(press.up(left, "picker-back:list:8"))
         assertFalse(press.up(left, "picker-back:list:8"))
     }
+    @Test fun visibleTabsCancelRequiresAFreshLeftAfterTheWindowLosesFocus() {
+        val left = key.copy(keyCode = KeyEvent.KEYCODE_SOFT_LEFT)
+        val press = HomeShortcutPress<Unit>()
+        fun cancel(active: Boolean = true, canceled: Boolean = false) =
+            press.release(left, 2_200L, 2_200L, Unit, active, canceled)
+        assertFalse(cancel())
+        press.arm(left, left.downTime, Unit, true, false)
+        press.reset() // The owned dialog lost focus, then regained it before Left was released.
+        assertFalse(cancel())
+        press.arm(left, left.downTime, Unit, true, false)
+        assertFalse(cancel(canceled = true))
+        press.arm(left, left.downTime, Unit, true, false)
+        assertTrue(cancel())
+        assertFalse(cancel())
+    }
 }
