@@ -1,5 +1,6 @@
 package com.shomer.phone.dialogs
 
+import android.view.KeyEvent
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.extensions.beGoneIf
 import org.fossify.commons.extensions.getAlertDialogBuilder
@@ -14,12 +15,17 @@ import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.adapters.RecentCallsAdapter
 import com.shomer.phone.databinding.DialogNumberHistoryBinding
 import com.shomer.phone.extensions.config
+import com.shomer.phone.helpers.NumberHistoryFocus
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
+import com.shomer.phone.helpers.cancelDpadFocusRetry
+import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.models.RecentCall
 
 /** Every call kept for one number, how long they talked in all, and a note of the user's own. */
 class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val title: String) {
     private var dialog: AlertDialog? = null
+    private val initialFocus = NumberHistoryFocus()
     private val binding by activity.viewBinding(DialogNumberHistoryBinding::inflate)
 
     init {
@@ -31,13 +37,23 @@ class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val 
             .apply {
                 activity.setupDialogStuff(binding.root, this, 0, title) { alertDialog ->
                     dialog = alertDialog
-                    alertDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { editNote() }
+                    alertDialog.applyOwnedKeypadWindow(activity)
+                    alertDialog.setOnKeyListener { _, _, key ->
+                        if (key.action == KeyEvent.ACTION_DOWN) cancelInitialFocus()
+                        false
+                    }
+                    alertDialog.setOnDismissListener { cancelInitialFocus() }
+                    alertDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        cancelInitialFocus()
+                        editNote()
+                    }
                 }
             }
 
         loadCallsForNumber(activity, number) { calls ->
             activity.runOnUiThread {
-                if (dialog?.isShowing != true || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                val owner = dialog?.takeIf { it.isShowing } ?: return@runOnUiThread
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 if (!activity.hasPermission(PERMISSION_READ_CALL_LOG)) {
                     binding.numberHistorySummary.setText(R.string.phone_history_permission_missing)
                     return@runOnUiThread
@@ -45,26 +61,38 @@ class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val 
                 if (calls == null) {
                     binding.numberHistorySummary.setText(R.string.port_redial_history_unavailable)
                 } else {
-                    showCalls(calls)
+                    showCalls(calls, owner)
                 }
             }
         }
     }
 
-    private fun showCalls(calls: List<RecentCall>) {
+    private fun cancelInitialFocus() {
+        initialFocus.cancel()
+        binding.numberHistoryList.cancelDpadFocusRetry()
+    }
+
+    private fun showCalls(calls: List<RecentCall>, owner: AlertDialog) {
         val talkSeconds = calls.sumOf { it.duration }
         binding.numberHistorySummary.text = activity.resources.getQuantityString(
             R.plurals.port_number_summary, calls.size, calls.size, talkSeconds.getFormattedDuration(true)
         )
+        val list = binding.numberHistoryList
         RecentCallsAdapter(
             activity = activity,
-            recyclerView = binding.numberHistoryList,
+            recyclerView = list,
             refreshItemsListener = null,
             showOverflowMenu = false,
             itemClick = {}
         ).apply {
-            binding.numberHistoryList.adapter = this
-            updateItems(calls)
+            list.adapter = this
+            updateItems(calls) {
+                if (dialog !== owner || !owner.isShowing || activity.isFinishing || activity.isDestroyed) return@updateItems
+                if (initialFocus.take(calls.isNotEmpty())) {
+                    list.requestFocusFromTouch()
+                    list.focusItem(0, waitForLayout = true)
+                }
+            }
         }
     }
 

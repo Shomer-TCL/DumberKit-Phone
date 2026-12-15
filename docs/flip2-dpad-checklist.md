@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- In a synthetic **Number history** fixture, open a saved number and verify the first read-only call row gets focus when loading finishes. Repeat with a delayed result: open **Note** or press an arrow while waiting, and verify the result does not steal focus. Left/Back should dismiss Number History normally. Use no real notes or call data.
+
 - In **Settings → Export call history**, try a blank and then an invalid filename in a synthetic fixture. OK (or keyboard Done) must keep the dialog open with the error beside the name and return focus for editing. Correct the name and confirm it opens the folder chooser once; cancel there without writing a backup.
 
 - With a synthetic backup-picker fixture, choose an import folder and press Back or Left while **Loading** is shown. The late file list must not open. Repeat by leaving Settings or choosing a different folder, and confirm only the current lookup can show its results. On a normal result, choose a synthetic file with the D-pad; do not import real contacts or history for this check.
