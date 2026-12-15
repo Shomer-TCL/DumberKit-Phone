@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- Populate a synthetic Call-back List fixture. Open actions on a middle reminder and press Back without choosing an action; focus should return to that same reminder even if a row appeared above it. Remove the middle or last reminder and check focus stays nearby on the shortened list. Do not place a call or schedule a live reminder in this check.
+
 - In **Settings → Quick replies**, clear a synthetic reply, press OK while blank, and check the editor stays open with a visible error and returns focus for typing. Type a test reply and save once; Back should still cancel. Repeat the blank check in **Blocked numbers → Add** without entering a real number. An optional call-history note can still be saved blank to remove it.
 
 - From Favorites, set **Surname → Descending**, then select **Custom** and close. Reopen sorting, move off Custom with the arrows, and confirm Descending is still checked. Cancel with Left/Back and confirm Custom is unchanged; repeat and save Surname to restore the prior direction. Changing Contacts sorting must not turn off the separate manual Favorites order.

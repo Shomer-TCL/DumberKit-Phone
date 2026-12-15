@@ -6,6 +6,7 @@ import org.fossify.commons.models.RadioItem
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.helpers.CallBackLater
+import com.shomer.phone.helpers.CallBackListFocus
 import com.shomer.phone.extensions.startCallIntent
 import java.util.Calendar
 import java.util.Date
@@ -57,7 +58,10 @@ class AddCallBackLaterDialog(val activity: SimpleActivity, val number: String, v
 }
 
 /** The list of calls to return: pick one to call now or take it off the list. */
-class CallBackListDialog(val activity: SimpleActivity) {
+internal class CallBackListDialog(
+    val activity: SimpleActivity,
+    private val focus: CallBackListFocus? = null
+) {
     init {
         val helper = CallBackLater(activity)
         val entries = runCatching { helper.getEntries() }.getOrNull()
@@ -72,14 +76,17 @@ class CallBackListDialog(val activity: SimpleActivity) {
                 RadioItem(index, text)
             })
 
-            DpadRadioGroupDialog(activity, items, -1, R.string.port_call_back_list) {
-                val entry = entries[it as Int]
+            val initialFocus = focus?.restoredIndex(entries) { it.id } ?: -1
+            DpadRadioGroupDialog(activity, items, initialFocus, R.string.port_call_back_list) {
+                val position = it as? Int ?: return@DpadRadioGroupDialog
+                val entry = entries.getOrNull(position) ?: return@DpadRadioGroupDialog
+                val anchor = CallBackListFocus(entry.id, position)
                 val actions = arrayListOf(
                     RadioItem(0, activity.getString(R.string.port_call_now)),
                     RadioItem(1, activity.getString(R.string.port_remove_from_list))
                 )
                 val returnToList: () -> Unit = {
-                    if (!activity.isFinishing && !activity.isDestroyed) CallBackListDialog(activity)
+                    if (!activity.isFinishing && !activity.isDestroyed) CallBackListDialog(activity, anchor)
                 }
                 DpadRadioGroupDialog(activity, actions, -1, 0, cancelCallback = returnToList) { action ->
                     if (helper.getEntry(entry.id) != entry) {
