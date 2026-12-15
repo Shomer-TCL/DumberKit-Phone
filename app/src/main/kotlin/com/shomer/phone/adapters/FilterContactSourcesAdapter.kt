@@ -6,20 +6,22 @@ import androidx.recyclerview.widget.RecyclerView
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
-import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.models.contacts.ContactSource
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.databinding.ItemFilterContactSourceBinding
+import com.shomer.phone.helpers.ContactSourceSelection
+import com.shomer.phone.helpers.applyDpadFocusHighlight
 
-class FilterContactSourcesAdapter(
+internal class FilterContactSourcesAdapter(
     val activity: SimpleActivity,
     private val contactSources: List<ContactSource>,
-    private val displayContactSources: ArrayList<String>
+    private val selection: ContactSourceSelection
 ) : RecyclerView.Adapter<FilterContactSourcesAdapter.ViewHolder>() {
 
-    private val selectedKeys = HashSet<Int>()
     private val countPayload = Any()
     private var countsBySource = contactSources.associate { (it.name to it.type) to it.count }
+    private val duplicateLabels = contactSources.groupBy { it.publicName }
+        .filterValues { rows -> rows.map(ContactSource::getFullIdentifier).distinct().size > 1 }.keys
 
     /** Count results change labels, not the adapter or its in-progress checkbox selections. */
     fun updateCounts(sources: List<ContactSource>) {
@@ -31,30 +33,6 @@ class FilterContactSourcesAdapter(
             if (old[key] != updated[key]) notifyItemChanged(position, countPayload)
         }
     }
-
-    init {
-        contactSources.forEachIndexed { index, contactSource ->
-            if (displayContactSources.contains(contactSource.name)) {
-                selectedKeys.add(contactSource.hashCode())
-            }
-
-            if (contactSource.type == SMT_PRIVATE && displayContactSources.contains(SMT_PRIVATE)) {
-                selectedKeys.add(contactSource.hashCode())
-            }
-        }
-    }
-
-    private fun toggleItemSelection(select: Boolean, contactSource: ContactSource, position: Int) {
-        if (select) {
-            selectedKeys.add(contactSource.hashCode())
-        } else {
-            selectedKeys.remove(contactSource.hashCode())
-        }
-
-        notifyItemChanged(position)
-    }
-
-    fun getSelectedContactSources() = contactSources.filter { selectedKeys.contains(it.hashCode()) }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val binding = ItemFilterContactSourceBinding.inflate(activity.layoutInflater, parent, false)
@@ -82,23 +60,33 @@ class FilterContactSourcesAdapter(
         fun bindCount(contactSource: ContactSource) {
             val count = countsBySource[contactSource.name to contactSource.type] ?: -1
             val countText = if (count >= 0) " ($count)" else ""
-            binding.filterContactSourceCheckbox.text = "${contactSource.publicName}$countText"
+            val label = if (contactSource.publicName in duplicateLabels)
+                "${contactSource.publicName} · ${contactSource.type}" else contactSource.publicName
+            binding.filterContactSourceCheckbox.text = "$label$countText"
         }
 
         fun bindView(contactSource: ContactSource): View {
-            val isSelected = selectedKeys.contains(contactSource.hashCode())
+            val sourceId = contactSource.getFullIdentifier()
             binding.apply {
-                filterContactSourceCheckbox.isChecked = isSelected
+                filterContactSourceCheckbox.isChecked = selection.isVisible(sourceId)
+                filterContactSourceCheckbox.isFocusable = false
                 filterContactSourceCheckbox.setColors(activity.getProperTextColor(), activity.getProperPrimaryColor(), activity.getProperBackgroundColor())
                 bindCount(contactSource)
-                filterContactSourceHolder.setOnClickListener { viewClicked(!isSelected, contactSource) }
+                filterContactSourceHolder.isFocusable = true
+                filterContactSourceHolder.applyDpadFocusHighlight()
+                filterContactSourceHolder.setOnClickListener {
+                    val current = contactSources.getOrNull(bindingAdapterPosition)?.getFullIdentifier()
+                    if (current == sourceId && selection.toggle(sourceId)) {
+                        // The private source may have equivalent rows with the same persisted ID.
+                        contactSources.forEachIndexed { index, source ->
+                            if (source.getFullIdentifier() == sourceId) notifyItemChanged(index)
+                        }
+                    }
+                }
 
                 return root
             }
         }
 
-        private fun viewClicked(select: Boolean, contactSource: ContactSource) {
-            toggleItemSelection(select, contactSource, adapterPosition)
-        }
     }
 }

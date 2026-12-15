@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- With two synthetic contact sources that share an account name but use different provider types, hide only one source. Reopen the source filter: the two selections should differ and an ambiguous count should be omitted. Press arrows/OK on one row, Back to cancel, and confirm the prior settings remain. Apply an intentional change to one source while another hidden source is unavailable; the unavailable source must stay hidden when it returns. Repeat with Contacts permission denied; the dialog must not save edits without permission.
+
 - In Speed Dial, edit an empty slot with two synthetic contacts whose numbers share an area code. Search by displayed name, nickname, and partial formatted number; the same contact rows should stay in list order. Use Down or OK from search to reach results, then choose a contact and separately choose the intended number. Empty results must leave the editor active for correction; Back closes search without changing the slot.
 
 - With synthetic consecutive calls grouped, open **Show call details** from History. The first read-only row should visibly take focus; move down through the rows and close with Left or Back. Repeat for a single row and exit with OK on the dialog button. Rapidly reopen and dismiss before rows lay out; focus must stay with the still-open dialog or return to History after closing. No row should place a call.
