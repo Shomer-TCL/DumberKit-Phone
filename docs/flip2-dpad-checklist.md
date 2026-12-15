@@ -33,6 +33,8 @@ non-emergency phone menu. Do not place test calls to emergency services.
 
 ## Number choice, audio, and smaller dialogs
 
+- With a synthetic backup-picker fixture, choose an import folder and press Back or Left while **Loading** is shown. The late file list must not open. Repeat by leaving Settings or choosing a different folder, and confirm only the current lookup can show its results. On a normal result, choose a synthetic file with the D-pad; do not import real contacts or history for this check.
+
 - With a synthetic Call Archive fixture, load two pages and verify the first row of each successful page takes keypad focus. A failed page should focus Retry; an empty archive should focus OK. Press an arrow or close while a slow page is loading and verify the result never steals focus or reopens the dialog. Use Left or Back to dismiss.
 
 - Populate a synthetic Call-back List fixture. Open actions on a middle reminder and press Back without choosing an action; focus should return to that same reminder even if a row appeared above it. Remove the middle or last reminder and check focus stays nearby on the shortened list. Do not place a call or schedule a live reminder in this check.

@@ -31,6 +31,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.Menu
+import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.Lifecycle
 import kotlinx.serialization.json.Json
 import org.fossify.commons.dialogs.ChangeDateTimeFormatDialog
 import com.shomer.phone.dialogs.DpadRadioGroupDialog
@@ -45,6 +47,7 @@ import org.fossify.commons.helpers.PERMISSION_WRITE_CONTACTS
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getCurrentFormattedDateTime
 import org.fossify.commons.extensions.getFontSizeText
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -89,6 +92,7 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private val binding by viewBinding(ActivitySettingsBinding::inflate)
+    private val importLookup = ImportLookupOwner<AlertDialog>()
     override val okClicksOnRelease = true
 
     // up/down: the next row if it's near, else the page scrolls a fixed step
@@ -111,6 +115,11 @@ class SettingsActivity : SimpleActivity() {
             setupEdgeToEdge(moveBottomSystem = listOf(settingsNestedScrollview))
             setupMaterialScrollListener(binding.settingsNestedScrollview, binding.settingsAppbar)
         }
+    }
+
+    override fun onPause() {
+        importLookup.cancel()?.dismiss()
+        super.onPause()
     }
 
     override fun onResume() {
@@ -666,21 +675,38 @@ class SettingsActivity : SimpleActivity() {
     /** Lists the [extension] files in a chosen place, newest first, and hands back the one picked. */
     private fun chooseFile(extension: String, callback: (PortFiles.Found) -> Unit) {
         chooseLocation { location ->
+            if (!isImportPickerActive()) return@chooseLocation
+            val loading = getAlertDialogBuilder()
+                .setTitle(R.string.port_choose_file)
+                .setMessage(org.fossify.commons.R.string.loading)
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            importLookup.replace(loading)?.dismiss()
+            loading.applyOwnedKeypadWindow(this)
+            loading.setOnDismissListener { importLookup.dismiss(loading) }
             ensureBackgroundThread {
-                val found = PortFiles.list(this, location, extension)
+                val found = runCatching { PortFiles.list(this, location, extension) }.getOrNull()
                 runOnUiThread {
-                    if (found.isEmpty()) {
+                    val canShow = importLookup.consume(loading, loading.isShowing, isImportPickerActive())
+                    if (loading.isShowing) loading.dismiss()
+                    if (!canShow) return@runOnUiThread
+                    if (found == null) {
+                        toast(org.fossify.commons.R.string.unknown_error_occurred)
+                    } else if (found.isEmpty()) {
                         toast(getString(R.string.port_no_files_found, ".$extension", getString(PortFiles.locationNameRes(location))))
                     } else {
                         val items = found.mapIndexedTo(ArrayList()) { index, file -> RadioItem(index, file.name) }
-                        DpadRadioGroupDialog(this, items, 0, R.string.port_choose_file) {
-                            callback(found[it as Int])
+                        DpadRadioGroupDialog(this, items, 0, R.string.port_choose_file) { picked ->
+                            if (isImportPickerActive()) (picked as? Int)?.let { found.getOrNull(it) }?.let(callback)
                         }
                     }
                 }
             }
         }
     }
+
+    private fun isImportPickerActive() = !isFinishing && !isDestroyed &&
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
     private fun setupCallsExport() {
         binding.settingsExportCallsHolder.setOnClickListener {
