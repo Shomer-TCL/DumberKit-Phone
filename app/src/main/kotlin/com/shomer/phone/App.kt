@@ -41,7 +41,6 @@ import com.shomer.phone.helpers.dpadCancelRed
 import com.shomer.phone.helpers.dpadSaveGreen
 import com.shomer.phone.helpers.dpadCompactTopBar
 import com.shomer.phone.helpers.ignoreTouches
-import com.shomer.phone.helpers.removeModdedAppWarning
 
 // Commons' preference key of "On contact click"
 private const val ON_CONTACT_CLICK_KEY = "on_contact_click"
@@ -90,10 +89,7 @@ class App : FossifyApp() {
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-            override fun onActivityStarted(activity: Activity) {
-                // shown by Commons in the screen's onCreate, see ModdedAppWarning.kt
-                activity.removeModdedAppWarning()
-            }
+            override fun onActivityStarted(activity: Activity) {}
             override fun onActivityPaused(activity: Activity) {}
             override fun onActivityStopped(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}

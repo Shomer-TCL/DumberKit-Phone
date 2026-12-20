@@ -95,4 +95,14 @@
         Haven't found some strings? There's more at
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
+    <string name="port_phone_no_action_number">This item has no callable or messageable number.</string>
+    <string name="port_dialpad_review_number">Review full number</string>
+    <string name="speed_dial_storage_review">Some saved shortcuts could not be read. Review the assignments before using them.</string>
+    <string name="speed_dial_slot_title">Speed dial %1$d</string>
+    <string name="speed_dial_edit_number">Change number</string>
+    <string name="speed_dial_clear_number">Clear</string>
+    <string name="speed_dial_clear_confirm">Clear these speed dial slots: %1$s?</string>
+    <string name="speed_dial_unassigned">Not assigned</string>
+    <string name="speed_dial_open_app_settings">App permissions</string>
+    <string name="speed_dial_store_failed">Couldn’t save this shortcut. The previous assignment was kept.</string>
 </resources>

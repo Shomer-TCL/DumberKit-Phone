@@ -31,6 +31,7 @@ import org.fossify.commons.views.MyRecyclerView
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
+import com.shomer.phone.extensions.hasVerifiedSimPair
 import com.shomer.phone.extensions.callContactWithSim
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.startContactDetailsIntent
@@ -38,7 +39,9 @@ import com.shomer.phone.extensions.dumberKitContacts
 import com.shomer.phone.extensions.startActivityOnTop
 import com.shomer.phone.extensions.startCallWithConfirmationCheck
 import com.shomer.phone.activities.MainActivity
+import com.shomer.phone.dialogs.chooseContactNumber
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.helpers.ContactPopupRecipient
 import com.shomer.phone.helpers.dpadPopupMenu
 import android.provider.ContactsContract
 import com.shomer.phone.interfaces.RefreshItemsListener
@@ -88,14 +91,19 @@ class ContactsAdapter(
 
     override fun getActionMenuId() = R.menu.cab_contacts
 
+    private var cabVerifiedSlots = false
+
     override fun prepareActionMode(menu: Menu) {
         val hasMultipleSIMs = activity.areMultipleSIMsAvailable()
+        val slotsVerified = hasMultipleSIMs && activity.hasVerifiedSimPair()
+        cabVerifiedSlots = slotsVerified
         val isOneItemSelected = isOneItemSelected()
         val selectedNumber = getSelectedPhoneNumber().orEmpty()
 
         menu.apply {
             findItem(R.id.cab_call_sim_1).isVisible = hasMultipleSIMs && isOneItemSelected
-            findItem(R.id.cab_call_sim_2).isVisible = hasMultipleSIMs && isOneItemSelected
+            findItem(R.id.cab_call_sim_1).setTitle(if (slotsVerified) R.string.call_from_sim_1 else R.string.phone_choose_calling_line)
+            findItem(R.id.cab_call_sim_2).isVisible = slotsVerified && isOneItemSelected
             findItem(R.id.cab_remove_default_sim).isVisible = isOneItemSelected && (activity.config.getCustomSIM(selectedNumber) ?: "") != ""
 
             findItem(R.id.cab_delete).isVisible = showDeleteButton
@@ -116,7 +124,7 @@ class ContactsAdapter(
 
         when (id) {
             R.id.cab_block_unblock_contact -> tryBlockingUnblocking()
-            R.id.cab_call_sim_1 -> callContact(true)
+            R.id.cab_call_sim_1 -> callContact(if (cabVerifiedSlots) true else null)
             R.id.cab_call_sim_2 -> callContact(false)
             R.id.cab_remove_default_sim -> removeDefaultSIM()
             R.id.cab_delete -> askConfirmDelete()
@@ -175,13 +183,18 @@ class ContactsAdapter(
     private fun showContactActions(anchor: View, contact: Contact) {
         val hasNumber = contact.phoneNumbers.isNotEmpty()
         val multipleSIMs = activity.areMultipleSIMsAvailable()
+        val slotsVerified = multipleSIMs && activity.hasVerifiedSimPair()
         activity.isContactBlocked(contact) { blocked ->
             activity.runOnUiThread {
+                val row = recyclerView.findContainingItemView(anchor)
+                if (activity.isFinishing || activity.isDestroyed || !anchor.isAttachedToWindow || row == null ||
+                    contacts.getOrNull(recyclerView.getChildAdapterPosition(row))?.let { sameContact(it, contact) } != true)
+                    return@runOnUiThread
                 activity.dpadPopupMenu(anchor).apply {
                     menu.apply {
                         if (hasNumber && multipleSIMs) {
-                            add(0, R.id.cab_call_sim_1, 0, R.string.call_from_sim_1)
-                            add(0, R.id.cab_call_sim_2, 1, R.string.call_from_sim_2)
+                            add(0, R.id.cab_call_sim_1, 0, if (slotsVerified) R.string.call_from_sim_1 else R.string.phone_choose_calling_line)
+                            if (slotsVerified) add(0, R.id.cab_call_sim_2, 1, R.string.call_from_sim_2)
                         } else if (hasNumber) {
                             add(0, R.id.dpad_call, 0, R.string.call)
                         }
@@ -200,11 +213,15 @@ class ContactsAdapter(
                     }
 
                     setOnMenuItemClickListener { item ->
+                        if (activity.isFinishing || activity.isDestroyed ||
+                            contacts.none { sameContact(it, contact) }) return@setOnMenuItemClickListener false
                         when (item.itemId) {
                             R.id.dpad_call -> (activity as SimpleActivity).startCallWithConfirmationCheck(contact)
-                            R.id.cab_call_sim_1 -> runForContact(contact) { callContact(true) }
-                            R.id.cab_call_sim_2 -> runForContact(contact) { callContact(false) }
-                            R.id.cab_send_sms -> runForContact(contact) { sendSMS() }
+                            R.id.cab_call_sim_1 -> callContactFromPopup(contact, if (slotsVerified) true else null)
+                            R.id.cab_call_sim_2 -> callContactFromPopup(contact, false)
+                            R.id.cab_send_sms -> choosePopupNumber(contact, smsOnly = true) { number ->
+                                activity.launchSendSMSIntent(number)
+                            }
                             R.id.dpad_toggle_favorite -> toggleFavorite(contact)
                             R.id.dpad_edit -> editContact(contact)
                             R.id.cab_block_unblock_contact -> runForContact(contact) { tryBlockingUnblocking() }
@@ -218,7 +235,12 @@ class ContactsAdapter(
         }
     }
 
-    /** Reuses the multi-select actions for a single contact. They read the selection right away, so it can be cleared after. */
+    private fun sameContact(a: Contact, b: Contact): Boolean =
+        a.rawId == b.rawId && a.contactId == b.contactId && a.source == b.source &&
+            a.getNameToDisplay() == b.getNameToDisplay() &&
+            a.phoneNumbers.map { it.value } == b.phoneNumbers.map { it.value }
+
+    /** Reuses actions that pin a snapshot before their asynchronous work starts. */
     private fun runForContact(contact: Contact, action: () -> Unit) {
         selectedKeys.clear()
         selectedKeys.add(contact.rawId)
@@ -320,8 +342,8 @@ class ContactsAdapter(
     }
 
     @SuppressLint("NotifyDataSetChanged")
-    fun updateItems(newItems: List<Contact>, highlightText: String = "") {
-        if (newItems.hashCode() != contacts.hashCode()) {
+    fun updateItems(newItems: List<Contact>, highlightText: String = "", forceReplace: Boolean = false) {
+        if (forceReplace || newItems.hashCode() != contacts.hashCode()) {
             contacts = ArrayList(newItems)
             textToHighlight = highlightText
             notifyDataSetChanged()
@@ -332,32 +354,76 @@ class ContactsAdapter(
         }
     }
 
+    /** The popup owns one bound row, not every contact with the same numeric raw ID. */
+    private fun choosePopupNumber(contact: Contact, smsOnly: Boolean = false, action: (String) -> Unit) {
+        val target = ContactPopupRecipient(contact)
+        val owner = activity as SimpleActivity
+        if (!target.isCurrent(contacts)) {
+            owner.toast(R.string.port_phone_no_action_number)
+            return
+        }
+        owner.chooseContactNumber(contact, smsOnly = smsOnly) { number ->
+            if (!owner.isFinishing && !owner.isDestroyed) {
+                if (target.isCurrent(contacts)) action(number)
+                else owner.toast(R.string.port_phone_no_action_number)
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
-    private fun callContact(useSimOne: Boolean) {
-        val number = getSelectedPhoneNumber() ?: return
-        activity.callContactWithSim(number, useSimOne)
+    private fun callContactFromPopup(contact: Contact, useSimOne: Boolean?) {
+        val owner = activity as SimpleActivity
+        choosePopupNumber(contact) { number ->
+            if (useSimOne == null) owner.startCallWithConfirmationCheck(number, contact.getNameToDisplay(), forceSimSelector = true)
+            else owner.callContactWithSim(number, useSimOne)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun callContact(useSimOne: Boolean?) {
+        val contact = getSelectedItems().singleOrNull() ?: return
+        val owner = activity as SimpleActivity
+        owner.chooseContactNumber(contact) { number ->
+            if (!contacts.any { sameContact(it, contact) }) return@chooseContactNumber
+            if (useSimOne == null) owner.startCallWithConfirmationCheck(number, contact.getNameToDisplay(), forceSimSelector = true)
+            else owner.callContactWithSim(number, useSimOne)
+        }
     }
 
     private fun removeDefaultSIM() {
-        val phoneNumber = getSelectedPhoneNumber() ?: return
-        activity.config.removeCustomSIM(phoneNumber)
-        finishActMode()
+        val contact = getSelectedItems().singleOrNull() ?: return
+        (activity as SimpleActivity).chooseContactNumber(contact) { number ->
+            if (contacts.any { sameContact(it, contact) }) {
+                activity.config.removeCustomSIM(number)
+                finishActMode()
+            }
+        }
     }
 
     private fun sendSMS() {
+        val selected = getSelectedItems()
+        if (selected.isEmpty() || selected.size > 30) {
+            activity.toast(R.string.phone_contact_action_limit)
+            return
+        }
+        val owner = activity as SimpleActivity
         val numbers = ArrayList<String>()
-        getSelectedItems().map { simpleContact ->
-            val contactNumbers = simpleContact.phoneNumbers
-            val primaryNumber = contactNumbers.firstOrNull { it.isPrimary }
-            val normalizedNumber = primaryNumber?.normalizedNumber ?: contactNumbers.firstOrNull()?.normalizedNumber
-
-            if (normalizedNumber != null) {
-                numbers.add(normalizedNumber)
+        fun choose(index: Int) {
+            if (owner.isFinishing || owner.isDestroyed) return
+            if (index == selected.size) {
+                owner.launchSendSMSIntent(numbers.distinct().joinToString(";"))
+                return
+            }
+            val contact = selected[index]
+            if (contacts.none { sameContact(it, contact) }) return
+            owner.chooseContactNumber(contact, smsOnly = true) { number ->
+                if (contacts.any { sameContact(it, contact) }) {
+                    numbers.add(number)
+                    choose(index + 1)
+                }
             }
         }
-
-        val recipient = TextUtils.join(";", numbers)
-        activity.launchSendSMSIntent(recipient)
+        choose(0)
     }
 
     private fun viewContactDetails() {
@@ -366,42 +432,47 @@ class ContactsAdapter(
     }
 
     private fun askConfirmDelete() {
-        val itemsCnt = selectedKeys.size
-        val firstItem = getSelectedItems().firstOrNull() ?: return
-        val items = if (itemsCnt == 1) {
-            "\"${firstItem.getNameToDisplay()}\""
-        } else {
-            resources.getQuantityString(R.plurals.delete_contacts, itemsCnt, itemsCnt)
+        val selected = getSelectedItems()
+        if (selected.isEmpty()) return
+        if (selected.any { it.isPrivate() }) {
+            activity.toast(R.string.phone_private_contact_delete_in_contacts)
+            return
         }
-
-        val baseString = R.string.deletion_confirmation
-        val question = String.format(resources.getString(baseString), items)
-
+        val items = if (selected.size == 1) "\"${selected.single().getNameToDisplay()}\""
+        else resources.getQuantityString(R.plurals.delete_contacts, selected.size, selected.size)
+        val question = String.format(resources.getString(R.string.deletion_confirmation), items)
         ConfirmationDialog(activity, question) {
-            activity.handlePermission(PERMISSION_WRITE_CONTACTS) {
-                deleteContacts()
+            activity.handlePermission(PERMISSION_WRITE_CONTACTS) { granted ->
+                if (!granted) activity.toast(R.string.phone_contacts_delete_denied)
+                else deleteContacts(selected.filter { target -> contacts.any { sameContact(it, target) } })
             }
         }
     }
 
-    private fun deleteContacts() {
-        if (selectedKeys.isEmpty()) {
-            return
-        }
-
-        val contactsToRemove = getSelectedItems()
-        val positions = getSelectedItemPositions()
-        contacts.removeAll(contactsToRemove)
-        val idsToRemove = contactsToRemove.map { it.rawId }.toMutableList() as ArrayList<Int>
-
-        SimpleContactsHelper(activity).deleteContactRawIDs(idsToRemove) {
+    private fun deleteContacts(selected: List<Contact>) {
+        val resolver = activity.contentResolver
+        ensureBackgroundThread {
+            var failed = 0
+            val targetUri = ContactsContract.RawContacts.CONTENT_URI
+            for (item in selected) {
+                if (item.isPrivate()) { failed++; continue }
+                val selector = "${ContactsContract.RawContacts._ID} = ? AND ${ContactsContract.RawContacts.CONTACT_ID} = ? AND ${ContactsContract.RawContacts.DELETED} = 0"
+                val args = arrayOf(item.rawId.toString(), item.contactId.toString())
+                val confirmed = runCatching {
+                    val revision = resolver.query(targetUri, arrayOf(ContactsContract.RawContacts.VERSION,
+                        ContactsContract.RawContacts.ACCOUNT_NAME), selector, args, null)?.use {
+                        if (it.moveToFirst() && it.getString(1).orEmpty() == item.source) it.getString(0) else null
+                    } ?: return@runCatching false
+                    resolver.delete(targetUri, "$selector AND ${ContactsContract.RawContacts.VERSION} = ?",
+                        args + revision) == 1
+                }.getOrDefault(false)
+                if (!confirmed) failed++
+            }
             activity.runOnUiThread {
-                if (contacts.isEmpty()) {
-                    refreshItemsListener?.refreshItems()
-                    finishActMode()
-                } else {
-                    removeSelectedItems(positions)
-                }
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (failed > 0 || selected.isEmpty()) activity.toast(R.string.phone_contacts_delete_unverified)
+                refreshItemsListener?.refreshItems(invalidate = true)
+                finishActMode()
             }
         }
     }
@@ -424,23 +495,22 @@ class ContactsAdapter(
     private fun createShortcut() {
         val contact = contacts.firstOrNull { selectedKeys.contains(it.rawId) } ?: return
         val manager = activity.shortcutManager
-        if (manager.isRequestPinShortcutSupported) {
-            SimpleContactsHelper(activity).getShortcutImage(contact.photoUri, contact.getNameToDisplay()) { image ->
-                activity.runOnUiThread {
-                    activity.handlePermission(PERMISSION_CALL_PHONE) { hasPermission ->
-                        val action = if (hasPermission) Intent.ACTION_CALL else Intent.ACTION_DIAL
-                        val intent = Intent(action).apply {
-                            data = Uri.fromParts("tel", getSelectedPhoneNumber(), null)
-                        }
-
-                        val shortcut = ShortcutInfo.Builder(activity, contact.hashCode().toString())
-                            .setShortLabel(contact.getNameToDisplay())
-                            .setIcon(Icon.createWithBitmap(image))
-                            .setIntent(intent)
-                            .build()
-
-                        manager.requestPinShortcut(shortcut, null)
-                    }
+        val owner = activity as? SimpleActivity ?: return
+        if (!manager.isRequestPinShortcutSupported) return
+        owner.chooseContactNumber(contact) { exactNumber ->
+            if (contacts.none { sameContact(it, contact) }) return@chooseContactNumber
+            val label = contact.getNameToDisplay()
+            SimpleContactsHelper(owner).getShortcutImage(contact.photoUri, label) { image ->
+                owner.runOnUiThread {
+                    if (owner.isFinishing || owner.isDestroyed || !owner.hasWindowFocus() ||
+                        contacts.none { sameContact(it, contact) }) return@runOnUiThread
+                    val prefill = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", exactNumber, null))
+                    val shortcut = ShortcutInfo.Builder(owner, contact.hashCode().toString())
+                        .setShortLabel(label.ifBlank { exactNumber })
+                        .setIcon(Icon.createWithBitmap(image))
+                        .setIntent(prefill)
+                        .build()
+                    manager.requestPinShortcut(shortcut, null)
                 }
             }
         }

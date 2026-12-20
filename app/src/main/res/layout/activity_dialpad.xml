@@ -37,6 +37,7 @@
             android:gravity="center_vertical|start"
             android:maxLines="1"
             android:singleLine="true"
+            android:textDirection="ltr"
             android:textSize="@dimen/dpad_dial_number_text_size" />
     </LinearLayout>
 
@@ -68,5 +69,9 @@
         android:scrollbars="none"
         android:visibility="gone"
         app:layoutManager="org.fossify.commons.views.MyLinearLayoutManager" />
+
+    <View android:id="@+id/dialpad_empty_area"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+    <include android:id="@+id/dialpad_softkeys" layout="@layout/port_softkey_bar" />
 
 </LinearLayout>

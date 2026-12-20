@@ -11,6 +11,14 @@
         android:orientation="vertical"
         android:paddingTop="@dimen/activity_margin">
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="@dimen/medium_margin"
+            android:paddingStart="@dimen/activity_margin"
+            android:paddingEnd="@dimen/activity_margin"
+            android:text="@string/phone_history_backup_legacy" />
+
         <org.fossify.commons.views.MyTextInputLayout
             android:id="@+id/export_call_history_filename_hint"
             android:layout_width="match_parent"

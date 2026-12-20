@@ -27,9 +27,9 @@ import java.lang.ref.WeakReference
 /**
  * Shows who is calling on the small outside screen of a flip phone, while the call rings and while it goes on,
  * and only while the flip is closed: with the flip open the outside screen stays as the phone has it.
- * It works only where the phone hands that screen to Android as a second display; many flips drive it on their own,
- * and then nothing is shown here. With "display over other apps" allowed it is drawn as an overlay (works even
- * before the call screen opens); otherwise as a Presentation of the call screen.
+ * Caller data may go only to a proven built-in cover display. A secondary display could instead be a car,
+ * external monitor or virtual screen. See docs/flip2-cover-display.md for the stock firmware evidence.
+ * The renderer stays unavailable without a verified physical target; granting overlay access doesn't identify one.
  *
  * Open or closed: the TCL flips (4058G) broadcast CLAMSHELL_DOWN (closed) and CLAMSHELL_UP (opened), and the call
  * service passes on what its FlipWatcher sees ([onFlip]). Until one of them has said something during this call,
@@ -39,10 +39,15 @@ object OuterCallScreen {
     private const val ACTION_CLAMSHELL_DOWN = "android.intent.action.CLAMSHELL_DOWN"
     private const val ACTION_CLAMSHELL_UP = "android.intent.action.CLAMSHELL_UP"
 
+    // This build has no trusted runtime proof for a stock 4058G cover display.
+    // Keep this unset until a specific firmware and physical identity have been verified.
+    // Never replace it with a name, dimensions, FLAG_PRESENTATION, a logical ID, or a user preference.
+    private val verifiedStockCover: ((Display) -> Boolean)? = null
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var overlayView: View? = null
+    private var overlayView: WeakReference<View>? = null
     private var overlayManager: WindowManager? = null
-    private var presentation: Presentation? = null
+    private var presentation: WeakReference<Presentation>? = null
 
     /** What is to be shown while the flip is closed; null when there's no call to show. */
     private class Wanted(val context: WeakReference<Context>, val name: String, val number: String, val ongoing: Boolean)
@@ -64,23 +69,22 @@ object OuterCallScreen {
         }
     }
 
-    /** Until the flip itself has been reported, the inner display going on or off stands in for it. */
+    /** Any display topology/state change can invalidate a previously proven target. */
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayChanged(displayId: Int) {
-            if (displayId == Display.DEFAULT_DISPLAY && reportedClosed == null) {
-                refresh()
-            }
-        }
-
-        override fun onDisplayAdded(displayId: Int) {}
-        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) = refresh()
+        override fun onDisplayAdded(displayId: Int) = refresh()
+        override fun onDisplayRemoved(displayId: Int) = refresh()
     }
 
     fun outerDisplay(context: Context): Display? {
+        val identity = verifiedStockCover ?: return null
         return try {
             val manager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return null
-            manager.displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_UNKNOWN }
-        } catch (e: Exception) {
+            CoverDisplayPolicy.select(manager.displays.asIterable()) { display ->
+                display.isValid && display.displayId != Display.DEFAULT_DISPLAY &&
+                    display.state != Display.STATE_UNKNOWN && identity(display)
+            }
+        } catch (_: Exception) {
             null
         }
     }
@@ -92,6 +96,9 @@ object OuterCallScreen {
         mainHandler.post {
             try {
                 if (!context.config.outerScreenCaller || outerDisplay(context) == null) {
+                    wanted = null
+                    hideNow()
+                    stopWatching()
                     return@post
                 }
                 startWatching(context)
@@ -159,19 +166,21 @@ object OuterCallScreen {
         try {
             val what = wanted
             val context = what?.context?.get()
-            if (what == null || context == null || !isFlipClosed(context)) {
+            if (what == null || context == null || !context.config.outerScreenCaller || !isFlipClosed(context)) {
                 hideNow()
                 return
             }
-            val display = outerDisplay(context) ?: return
+            val display = outerDisplay(context)
             hideNow()
+            if (display == null) return
             if (Settings.canDrawOverlays(context)) {
                 showOverlay(context, display, what)
             } else if (context is Activity && !context.isFinishing) {
                 val dialog = Presentation(context, display)
+                dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 dialog.setContentView(buildView(dialog.context, what))
                 dialog.show()
-                presentation = dialog
+                presentation = WeakReference(dialog)
             }
         } catch (e: Exception) {
             hideNow()
@@ -220,22 +229,24 @@ object OuterCallScreen {
         clamshellRegistered = false
         displayListenerRegistered = false
         reportedClosed = null
+        appContext = null
     }
 
     private fun showOverlay(context: Context, display: Display, what: Wanted) {
-        val displayContext = context.createDisplayContext(display)
+        val displayContext = context.applicationContext.createDisplayContext(display)
         val manager = displayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_SECURE,
             PixelFormat.OPAQUE
         )
         val view = buildView(displayContext, what)
         manager.addView(view, params)
-        overlayView = view
+        overlayView = WeakReference(view)
         overlayManager = manager
     }
 
@@ -264,13 +275,13 @@ object OuterCallScreen {
 
     private fun hideNow() {
         try {
-            overlayView?.let { overlayManager?.removeViewImmediate(it) }
+            overlayView?.get()?.let { overlayManager?.removeViewImmediate(it) }
         } catch (ignored: Exception) {
         }
         overlayView = null
         overlayManager = null
         try {
-            presentation?.dismiss()
+            presentation?.get()?.dismiss()
         } catch (ignored: Exception) {
         }
         presentation = null

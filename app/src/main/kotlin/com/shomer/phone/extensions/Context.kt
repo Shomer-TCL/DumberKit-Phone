@@ -34,41 +34,33 @@ val Context.keyguardManager: KeyguardManager
 
 @SuppressLint("MissingPermission")
 fun Context.getAvailableSIMCardLabels(): List<SIMAccount> {
-    val simAccounts = mutableListOf<SIMAccount>()
-    try {
-        telecomManager.callCapablePhoneAccounts.forEachIndexed { index, account ->
-            val phoneAccount = telecomManager.getPhoneAccount(account)
-            var label = phoneAccount.label.toString()
-            var address = phoneAccount.address.toString()
-            if (address.startsWith("tel:") && address.substringAfter("tel:").isNotEmpty()) {
-                address = Uri.decode(address.substringAfter("tel:"))
-                label += " ($address)"
-            }
-
-            simAccounts.add(
-                SIMAccount(
-                    id = index + 1,
-                    handle = phoneAccount.accountHandle,
-                    label = label,
-                    phoneNumber = address.substringAfter("tel:"),
-                    color = phoneAccount.highlightColor
-                )
-            )
-        }
-    } catch (ignored: Exception) {
-    }
-
-    return simAccounts
+    val accounts = runCatching { telecomManager.callCapablePhoneAccounts }.getOrDefault(emptyList())
+    return accounts.distinct().mapNotNull { handle ->
+        runCatching {
+            val phoneAccount = telecomManager.getPhoneAccount(handle) ?: return@runCatching null
+            if (!phoneAccount.isEnabled || !phoneAccount.supportsUriScheme(android.telecom.PhoneAccount.SCHEME_TEL))
+                return@runCatching null
+            val address = phoneAccount.address?.schemeSpecificPart.orEmpty()
+            val accountName = phoneAccount.label?.toString().orEmpty().ifBlank { getString(com.shomer.phone.R.string.port_call_account_label) }
+            val slot = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching slotCheck@{
+                val phone = getSystemService(android.telephony.TelephonyManager::class.java)
+                val subscriptions = getSystemService(android.telephony.SubscriptionManager::class.java)
+                val subId = phone?.getSubscriptionId(handle) ?: return@slotCheck null
+                subscriptions?.getActiveSubscriptionInfo(subId)?.simSlotIndex?.takeIf { it >= 0 }
+            }.getOrNull() else null
+            SIMAccount((slot ?: 0) + 1, handle,
+                if (address.isBlank()) accountName else "$accountName ($address)",
+                address, phoneAccount.highlightColor, slot)
+        }.getOrNull()
+    }.mapIndexed { index, sim -> if (sim.slotIndex == null) sim.copy(id = index + 1) else sim }
 }
 
-@SuppressLint("MissingPermission")
-fun Context.areMultipleSIMsAvailable(): Boolean {
-    return try {
-        telecomManager.callCapablePhoneAccounts.size > 1
-    } catch (ignored: Exception) {
-        false
-    }
+internal fun Context.hasVerifiedSimPair(): Boolean {
+    val accounts = getAvailableSIMCardLabels()
+    return accounts.size == 2 && accounts.map { it.slotIndex }.toSet() == setOf(0, 1)
 }
+
+fun Context.areMultipleSIMsAvailable(): Boolean = getAvailableSIMCardLabels().size > 1
 
 fun Context.clearMissedCalls() {
     ensureBackgroundThread {

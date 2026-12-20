@@ -15,11 +15,21 @@ off inside the app by default.
 Contacts open in [Shomer Contacts](https://github.com/Shomer-TCL/DumberKit-Contacts) (`com.shomer.contacts`) when it
 is installed.
 
+## Normal APK vs. privileged Shomer ROM
+
+| Capability | Normal signed APK | Privileged Shomer ROM |
+| --- | --- | --- |
+| Dialing, call history, keypad, in-call controls | Set Shomer Phone as Android's default phone app and allow the permissions it requests. | Same. |
+| Start or auto-start call recording | Not offered. Previously saved recordings can still be managed where Android grants access. | Offered only when the system grants call-audio capture and the microphone is available. Audio sources and quality vary by firmware. |
+| Change the system's power-button hang-up behavior | Not changed by the app. Use Android's own **Power button ends call** setting if available. | The app can configure it when granted secure-settings access. |
+| Flip sensors and outer display | Lid sensors depend on firmware. Phone does not draw caller details on an unverified outside display. | Same caller-display privacy rule; platform signing alone does not identify the cover panel. |
+| Calls page in Shomer Settings | Not part of the standalone experience. | Available to the approved companion app through the signature/privileged interface. |
+
 ## Keys
 
 The **left soft key** sends *SOFT_LEFT* and the **right soft key** *SOFT_RIGHT*; on the main list and the dialer the
 left one opens the menu (phones with a real **Menu** key can use that too). **Call** is the green key, **Back** the
-back arrow. On the TCL flips the red **End** key is the power key: during a call it hangs up.
+back arrow. On TCL flips the red **End** key is also the power key; whether it hangs up depends on the system setting and the install's privileges.
 
 ### Call history and contacts
 
@@ -98,7 +108,7 @@ when it can't be used. The round buttons only show what is on. The soft key labe
 
 | Key | What it does |
 | --- | --- |
-| **↑** | Record the call, or stop recording |
+| **↑** | Start or stop call recording when supported and enabled |
 | **↓** | Mute or unmute |
 | **←** | Add a call (swap with two calls) |
 | **→** | Hold or resume (merge with two calls) |
@@ -120,7 +130,10 @@ removes it again. Without it the screen only dims after 10 seconds.
 
 - **Open flip to answer** – opening the flip answers a ringing call (on by default).
 - **Close flip to end the call** – off, always, or only when the speaker is off (the default). Closing the flip
-  while a call rings does nothing.
+  while a call rings does nothing. Answering or ending by the lid requires a real sensor or lid event;
+  a screen going dark or waking up can update the outer display but never changes a call.
+  On the privileged ROM the red End/power key uses Android's native hang-up setting.
+  On a normal APK, use the on-screen/soft-key actions or enable Android’s Power button ends call setting if offered.
 - **Show the caller on the outside screen** – while the flip is closed, the outside screen shows who is calling, and
   during a call who you are talking to. Opening the flip takes it off. It works only where the phone lets apps draw
   on its outside screen; with *display over other apps* allowed it shows even before the call screen opens.
@@ -133,23 +146,31 @@ Every option is a row you can reach with the arrows, the lists open as dialogs w
 - **Answer with** – *Call key only* or *Any key* (see *Incoming call*).
 - The flip options above, and the flip sensor the app found.
 - **Turn the screen off during calls** – the device admin described above; only on phones without a proximity sensor.
-- Call recording: the record button, recording every call, and the recordings.
+- Call recording: show the record button or record every call when the build is allowed to capture call audio. Saved recordings have a separate list.
 - The usual Fossify options: blocked numbers, date format, font size, name order, number formatting, grouping
   of subsequent calls, call confirmation, dialpad vibration and sounds (off by default), speed dial, exporting and
   importing the call history.
 - **Colors** – *System* (follows Android), light, dark and other themes; the app icon is green by default and any
   other color can be picked.
-- **About** – the version and the keys of every screen.
 - **Language** – on Android 13 and newer the app's own language can be picked; it comes in over 50 languages
   from Fossify's translations, the keypad texts are in English and Slovak.
 
 
 ### Shomer Settings
 
-The Calls page of Shomer Settings shows the same options as this app (opening and closing the flip, recording
-every call, the record button, which keys answer, dial pad sounds) and changes them here, through a provider
-that only Shomer Settings may use (`com.shomer.phone.permission.CALL_SETTINGS`, signature or privileged).
-It also opens speed dial (`com.shomer.phone.action.SPEED_DIAL_SETTINGS`).
+The correctly signed release package (`com.shomer.phone`) provides the intended integration for the Calls
+page in Shomer Settings: flip behavior, call recording options, answer keys, and dialpad sounds.
+The settings provider requires the signature-or-privileged permission
+`com.shomer.phone.permission.CALL_SETTINGS`. The release package also exposes the speed-dial settings action
+`com.shomer.phone.action.SPEED_DIAL_SETTINGS` behind that permission. The side-by-side debug build
+(`com.shomer.phone.debug`) is not a substitute for the ROM integration.
+Confirm the Calls page and speed-dial action on a spare supported Flip 2 before relying on them.
+
+Android automatic backup is disabled. Use the app’s own export/import to move supported call-history and contact data; this does not restore every setting.
+
+With Shomer Phone selected as the default dialer, an external `tel:` link is expected to fill the public
+dialpad without starting a call until the user confirms. Verify this on a Flip 2 using the
+[device checklist](docs/flip2-dpad-checklist.md).
 
 ## Build
 
@@ -157,12 +178,24 @@ Needs JDK 17 or newer (CI uses 21) and the Android SDK (compileSdk 36).
 
 ```bash
 ./gradlew assembleFossRelease   # release APK: app/build/outputs/apk/foss/release/
-./gradlew assembleFossDebug     # debug APK:   app/build/outputs/apk/foss/debug/ (what CI builds)
+./gradlew assembleFossDebug     # debug APK:   app/build/outputs/apk/foss/debug/
 ```
 
 The release build is signed with the key from `keystore.properties` (see `keystore.properties_sample`) or the
 `SIGNING_*` environment variables; without either it comes out unsigned (`*-release-unsigned.apk`) and has to be
 signed before it can be installed.
+
+Builds resolve dependencies from the configured remote repositories by default. To test a development artifact
+published locally, explicitly add `-PuseMavenLocal=true`; do not use that flag for a release.
+FOSS debug/release compile and runtime classpaths and FOSS debug unit-test classpaths are locked in
+`app/gradle.lockfile`. After an intentional dependency update, run
+`./gradlew :app:dependencies --write-locks` and review changes to that file before committing it.
+The manual review workflow (when explicitly enabled and run) tests and builds both FOSS variants, then
+stores only an unsigned release review APK. It has read-only repository access and does not sign or publish
+a release. Review the exact changes and complete hardware acceptance before signing separately.
+
+See [Flip 2 keypad acceptance](docs/flip2-dpad-checklist.md) before using Phone as the daily dialer, and
+[the cover-display evidence and AARE boundary](docs/flip2-cover-display.md) before enabling outside caller details.
 
 ## License
 
@@ -176,3 +209,9 @@ changes and the libraries the app uses.
 - [DumberKit: Phone](https://github.com/lbockaj/DumberKit-Phone) by Lukas (lbockaj) (GPL-3.0): the rework for keypad
   phones.
 - Modified for the Shomer ROM by Shomer in 2026.
+
+#### Portable call-history and contact backups
+
+Call history uses the existing plaintext JSON format (at most 10,000 records and 8 MiB per file). Phone rejects an oversized backup instead of silently writing a partial one. Archive records from the old format that lacked a caller-presentation flag are kept anonymous; names and numbers can only come from a verified, still-available provider row. Restore preserves repeated occurrences without restoring old SIM handles. Contacts still use plaintext vCard. Reimport skips fields already present and only adds missing fields to one unambiguous local contact; it does not write to a synced contact or guess across multiple matches.
+
+New call recordings appear on a history row only when the whole caller number, phone account and exact Android call time match one live log entry. Older recordings and recordings without a provable match stay in **Call recordings**; they are not deleted. The “Recording saved” message requires a completed, nonempty file and a successful save to its destination.

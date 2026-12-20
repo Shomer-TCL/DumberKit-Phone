@@ -13,7 +13,11 @@ import com.shomer.phone.helpers.dpadCompactTopBar
 import com.shomer.phone.helpers.applyTouchInputSetting
 import com.shomer.phone.receivers.ScreenOffAdminReceiver
 import com.shomer.phone.extensions.requestScreenOffAdmin
+import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
+import android.content.ActivityNotFoundException
+import android.os.Build
+import android.provider.Settings
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.helpers.isSPlus
 
@@ -27,7 +31,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.Menu
-import kotlinx.serialization.SerializationException
+import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.Lifecycle
 import kotlinx.serialization.json.Json
 import org.fossify.commons.dialogs.ChangeDateTimeFormatDialog
 import com.shomer.phone.dialogs.DpadRadioGroupDialog
@@ -36,11 +41,13 @@ import com.shomer.phone.dialogs.RecordingsDialog
 import com.shomer.phone.dialogs.VoicemailDialog
 import com.shomer.phone.helpers.*
 import org.fossify.commons.helpers.PERMISSION_RECORD_AUDIO
+import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import org.fossify.commons.helpers.PERMISSION_WRITE_CONTACTS
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.extensions.baseConfig
-import org.fossify.commons.extensions.beVisibleIf
+import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getCurrentFormattedDateTime
 import org.fossify.commons.extensions.getFontSizeText
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -71,6 +78,8 @@ import com.shomer.phone.extensions.canLaunchAccountsConfiguration
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.getAvailableSIMCardLabels
 import com.shomer.phone.extensions.launchAccountsConfiguration
+import com.shomer.phone.extensions.isOwnDefaultDialer
+import com.shomer.phone.extensions.openSettingsSafely
 import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.models.RecentCall
 import java.util.Locale
@@ -83,6 +92,7 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private val binding by viewBinding(ActivitySettingsBinding::inflate)
+    private val importLookup = ImportLookupOwner<AlertDialog>()
     override val okClicksOnRelease = true
 
     // up/down: the next row if it's near, else the page scrolls a fixed step
@@ -107,10 +117,16 @@ class SettingsActivity : SimpleActivity() {
         }
     }
 
+    override fun onPause() {
+        importLookup.cancel()?.dismiss()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         setupTopAppBar(binding.settingsAppbar, NavigationIcon.Arrow)
 
+        setupPhoneReadiness()
         setupCustomizeColors()
         setupUseEnglish()
         setupLanguage()
@@ -150,6 +166,7 @@ class SettingsActivity : SimpleActivity() {
 
         binding.apply {
             arrayOf(
+                settingsPhoneReadinessLabel,
                 settingsColorCustomizationSectionLabel,
                 settingsGeneralSettingsLabel,
                 settingsStartupLabel,
@@ -180,6 +197,68 @@ class SettingsActivity : SimpleActivity() {
     private fun refreshMenuItems() {
         binding.settingsToolbar.menu.apply {
             findItem(R.id.calling_accounts).isVisible = canLaunchAccountsConfiguration()
+        }
+    }
+
+    private fun setupPhoneReadiness(): ActivitySettingsBinding = binding.apply {
+        val activity = this@SettingsActivity
+        val packageUri = Uri.fromParts("package", packageName, null)
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        // Channels are created on demand. An absent channel has not been switched off.
+        val blockedChannel = listOf("simple_dialer_call_high_priority", "simple_dialer_call").firstOrNull {
+            notificationManager?.getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE
+        }
+        val notificationsAllowed = notificationManager?.areNotificationsEnabled() == true
+        val fullScreenAllowed = Build.VERSION.SDK_INT < 34 || notificationManager?.canUseFullScreenIntent() == true
+
+        settingsDefaultDialerAccess.setText(if (activity.isOwnDefaultDialer()) R.string.port_readiness_default_set else R.string.port_readiness_default_not_set)
+        settingsDefaultDialerAccessHolder.setOnClickListener {
+            if (!activity.isOwnDefaultDialer()) {
+                askToBeDefaultDialer()
+            } else {
+                openSettingsSafely { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+            }
+        }
+
+        settingsNotificationAccess.setText(when {
+            !notificationsAllowed -> R.string.port_readiness_notifications_off
+            blockedChannel != null -> R.string.port_readiness_channel_off
+            !fullScreenAllowed -> R.string.port_readiness_fullscreen_off
+            else -> R.string.port_readiness_notifications_ready
+        })
+        settingsNotificationAccessHolder.setOnClickListener {
+            val intent = when {
+                notificationsAllowed && blockedChannel != null -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, blockedChannel)
+                notificationsAllowed && Build.VERSION.SDK_INT >= 34 && !fullScreenAllowed ->
+                    Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri)
+                else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            }.putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            openSettingsSafely { startActivity(intent) }
+        }
+
+        fun bindPermission(label: android.widget.TextView, row: View, permission: Int, blockedLabel: Int) {
+            val enabled = hasPermission(permission)
+            label.setText(if (enabled) R.string.port_readiness_permission_allowed else blockedLabel)
+            row.setOnClickListener {
+                if (enabled) {
+                    openSettingsSafely { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)) }
+                } else {
+                    handlePermission(permission) { granted ->
+                        if (granted) setupPhoneReadiness()
+                        else openSettingsSafely { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)) }
+                    }
+                }
+            }
+        }
+
+        bindPermission(settingsContactsAccess, settingsContactsAccessHolder, PERMISSION_READ_CONTACTS, R.string.port_readiness_contacts_denied)
+        bindPermission(settingsHistoryAccess, settingsHistoryAccessHolder, PERMISSION_READ_CALL_LOG, R.string.port_readiness_history_denied)
+
+        settingsOverlayAccessHolder.beVisibleIf(OuterCallScreen.hasOuterDisplay(activity))
+        settingsOverlayAccess.setText(if (Settings.canDrawOverlays(activity)) R.string.port_readiness_permission_allowed else R.string.port_readiness_overlay_off)
+        settingsOverlayAccessHolder.setOnClickListener {
+            openSettingsSafely { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri)) }
         }
     }
 
@@ -291,36 +370,31 @@ class SettingsActivity : SimpleActivity() {
         }
 
         settingsOuterScreenCaller.isChecked = config.outerScreenCaller
+        settingsOuterScreenCaller.setText(R.string.phone_cover_caller_signal)
         settingsOuterScreenCallerHolder.setOnClickListener {
             settingsOuterScreenCaller.toggle()
             config.outerScreenCaller = settingsOuterScreenCaller.isChecked
-            if (config.outerScreenCaller && !OuterCallScreen.hasOuterDisplay(this@SettingsActivity)) {
-                toast(R.string.port_outer_screen_none)
-            } else if (config.outerScreenCaller && !android.provider.Settings.canDrawOverlays(this@SettingsActivity)) {
-                // drawing on the outside screen before the call screen opens needs "display over other apps"
-                try {
-                    startActivity(
-                        Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
-                    )
-                } catch (ignored: Exception) {
-                }
-            }
         }
     }
 
     private fun setupRecording(): ActivitySettingsBinding = binding.apply {
+        val recordingAvailable = CallRecorder.canRecordCalls(this@SettingsActivity)
+        settingsShowRecordButtonHolder.beVisibleIf(recordingAvailable)
+        settingsRecordEveryCallHolder.beVisibleIf(recordingAvailable)
         settingsShowRecordButton.isChecked = config.showRecordButton
         settingsShowRecordButtonHolder.setOnClickListener {
+            if (!CallRecorder.canRecordCalls(this@SettingsActivity)) return@setOnClickListener
             settingsShowRecordButton.toggle()
             config.showRecordButton = settingsShowRecordButton.isChecked
         }
 
         settingsRecordEveryCall.isChecked = config.recordEveryCall
         settingsRecordEveryCallHolder.setOnClickListener {
+            if (!CallRecorder.canRecordCalls(this@SettingsActivity)) return@setOnClickListener
             if (!settingsRecordEveryCall.isChecked) {
                 // asked for here, while the screen is up: during a ringing call there is no good moment to ask
                 handlePermission(PERMISSION_RECORD_AUDIO) { granted ->
-                    if (granted) {
+                    if (granted && CallRecorder.canRecordCalls(this@SettingsActivity)) {
                         settingsRecordEveryCall.isChecked = true
                         config.recordEveryCall = true
                     } else {
@@ -477,7 +551,13 @@ class SettingsActivity : SimpleActivity() {
                     (getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager).removeActiveAdmin(ScreenOffAdminReceiver.component(this@SettingsActivity))
                     settingsScreenOff.isChecked = false
                 } else {
-                    requestScreenOffAdmin()
+                    try {
+                        requestScreenOffAdmin()
+                    } catch (_: ActivityNotFoundException) {
+                        toast(org.fossify.commons.R.string.no_app_found)
+                    } catch (e: SecurityException) {
+                        showErrorToast(e)
+                    }
                 }
             }
         }
@@ -595,15 +675,29 @@ class SettingsActivity : SimpleActivity() {
     /** Lists the [extension] files in a chosen place, newest first, and hands back the one picked. */
     private fun chooseFile(extension: String, callback: (PortFiles.Found) -> Unit) {
         chooseLocation { location ->
+            if (!isImportPickerActive()) return@chooseLocation
+            val loading = getAlertDialogBuilder()
+                .setTitle(R.string.port_choose_file)
+                .setMessage(org.fossify.commons.R.string.loading)
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            importLookup.replace(loading)?.dismiss()
+            loading.applyOwnedKeypadWindow(this)
+            loading.setOnDismissListener { importLookup.dismiss(loading) }
             ensureBackgroundThread {
-                val found = PortFiles.list(this, location, extension)
+                val found = runCatching { PortFiles.list(this, location, extension) }.getOrNull()
                 runOnUiThread {
-                    if (found.isEmpty()) {
+                    val canShow = importLookup.consume(loading, loading.isShowing, isImportPickerActive())
+                    if (loading.isShowing) loading.dismiss()
+                    if (!canShow) return@runOnUiThread
+                    if (found == null) {
+                        toast(org.fossify.commons.R.string.unknown_error_occurred)
+                    } else if (found.isEmpty()) {
                         toast(getString(R.string.port_no_files_found, ".$extension", getString(PortFiles.locationNameRes(location))))
                     } else {
                         val items = found.mapIndexedTo(ArrayList()) { index, file -> RadioItem(index, file.name) }
-                        DpadRadioGroupDialog(this, items, 0, R.string.port_choose_file) {
-                            callback(found[it as Int])
+                        DpadRadioGroupDialog(this, items, 0, R.string.port_choose_file) { picked ->
+                            if (isImportPickerActive()) (picked as? Int)?.let { found.getOrNull(it) }?.let(callback)
                         }
                     }
                 }
@@ -611,13 +705,20 @@ class SettingsActivity : SimpleActivity() {
         }
     }
 
+    private fun isImportPickerActive() = !isFinishing && !isDestroyed &&
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
     private fun setupCallsExport() {
         binding.settingsExportCallsHolder.setOnClickListener {
             ExportCallHistoryDialog(this) { filename ->
                 chooseLocation { location ->
                     toast(R.string.exporting)
-                    RecentsHelper(this).getRecentCalls(queryLimit = Int.MAX_VALUE) { recents ->
-                        exportCallHistory(recents, location, PortFiles.fileName(filename, "json"))
+                    RecentsHelper(this).getHistoryForExport { result ->
+                        result.onSuccess { recents -> exportCallHistory(recents, location, PortFiles.fileName(filename, "json")) }
+                        result.onFailure { error -> runOnUiThread {
+                            if (error is PortFiles.FileTooLarge) toast(R.string.phone_history_export_too_many)
+                            else toast(R.string.phone_history_export_unavailable)
+                        } }
                     }
                 }
             }
@@ -642,17 +743,21 @@ class SettingsActivity : SimpleActivity() {
                     val where = PortFiles.shownPath(this, location, name)
                     toast(R.string.exporting)
                     ensureBackgroundThread {
-                        val out = PortFiles.openForWrite(this, location, name, CONTACTS_FILE_TYPE)
-                        val count = try {
-                            out?.let { PortVcf.export(this, it) }
-                        } catch (e: Exception) {
-                            null
+                        val result = runCatching {
+                            PortFiles.writeSafely(this, location, name, CONTACTS_FILE_TYPE) { output ->
+                                PortVcf.export(this, output).also { if (it == 0) throw NoExportEntries() }
+                            }
                         }
                         runOnUiThread {
-                            when (count) {
-                                null -> toast(getString(R.string.port_save_failed, where))
-                                0 -> toast(R.string.no_entries_for_exporting)
-                                else -> toast(getString(R.string.port_contacts_exported, count, where))
+                            result.onSuccess { written ->
+                                toast(getString(R.string.port_contacts_exported, written.result,
+                                    PortFiles.shownPath(this, location, written.name)))
+                            }.onFailure { error ->
+                                when (error) {
+                                    is NoExportEntries -> toast(R.string.no_entries_for_exporting)
+                                    is PortFiles.FileTooLarge -> toast(R.string.phone_backup_too_large)
+                                    else -> toast(getString(R.string.port_save_failed, where))
+                                }
                             }
                         }
                     }
@@ -663,22 +768,34 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupContactsImport() {
         binding.settingsImportContactsHolder.setOnClickListener {
-            handlePermission(PERMISSION_WRITE_CONTACTS) { granted ->
-                if (!granted) return@handlePermission
-                chooseFile("vcf") { file ->
-                    toast(R.string.importing)
-                    ensureBackgroundThread {
-                        val result = try {
-                            PortFiles.openForRead(this, file)?.let { PortVcf.import(this, PortVcf.parse(it)) }
-                        } catch (e: Exception) {
-                            null
-                        }
-                        runOnUiThread {
-                            when {
-                                result == null -> toast(R.string.invalid_file_format)
-                                result.first == 0 && result.second == 0 -> toast(R.string.no_entries_for_importing)
-                                else -> toast(getString(R.string.port_contacts_imported, result.first, result.second))
+            handlePermission(PERMISSION_READ_CONTACTS) { readAllowed ->
+                if (!readAllowed || isFinishing || isDestroyed) return@handlePermission
+                importContactsWithWritePermission()
+            }
+        }
+    }
+
+    private fun importContactsWithWritePermission() {
+        handlePermission(PERMISSION_WRITE_CONTACTS) { granted ->
+            if (!granted || isFinishing || isDestroyed) return@handlePermission
+            chooseFile("vcf") { file ->
+                toast(R.string.importing)
+                ensureBackgroundThread {
+                    val result = runCatching {
+                        val input = checkNotNull(PortFiles.openForRead(this, file))
+                        PortVcf.import(this, PortVcf.parse(input))
+                    }
+                    runOnUiThread {
+                        result.onSuccess { imported ->
+                            if (imported.added + imported.duplicates + imported.failed == 0) {
+                                toast(R.string.no_entries_for_importing)
+                            } else {
+                                toast(getString(R.string.phone_contacts_review_import_result,
+                                    imported.added, imported.duplicates, imported.failed))
                             }
+                        }.onFailure { error ->
+                            toast(if (error is PortFiles.FileTooLarge) R.string.phone_backup_too_large
+                                else R.string.invalid_file_format)
                         }
                     }
                 }
@@ -686,52 +803,60 @@ class SettingsActivity : SimpleActivity() {
         }
     }
 
+    private class NoExportEntries : Exception()
+
     private fun importCallHistory(file: PortFiles.Found) {
-        try {
-            val jsonString = PortFiles.openForRead(this, file)!!.use { inputStream ->
-                inputStream.bufferedReader().readText()
+        ensureBackgroundThread {
+            val parsed = runCatching {
+                val input = checkNotNull(PortFiles.openForRead(this, file))
+                val json = PortFiles.readBoundedText(input, 8 * 1024 * 1024)
+                Json.decodeFromString<List<RecentCall>>(json).also {
+                    if (it.size > RecentsHelper.MAX_IMPORT_CALLS) throw PortFiles.FileTooLarge()
+                }
             }
-
-            val objects = Json.decodeFromString<List<RecentCall>>(jsonString)
-
-            if (objects.isEmpty()) {
-                toast(R.string.no_entries_for_importing)
-                return
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                parsed.onSuccess { objects ->
+                    if (objects.isEmpty()) {
+                        toast(R.string.no_entries_for_importing)
+                    } else {
+                        RecentsHelper(this).restoreRecentCalls(this, objects) { result ->
+                            runOnUiThread {
+                                if (result.permissionDenied) toast(R.string.phone_history_export_unavailable)
+                                else toast(getString(R.string.phone_history_import_result,
+                                    result.inserted, result.duplicates, result.skipped, result.failed))
+                            }
+                        }
+                    }
+                }.onFailure { error ->
+                    toast(if (error is PortFiles.FileTooLarge) R.string.phone_backup_too_large
+                        else R.string.invalid_file_format)
+                }
             }
-
-            RecentsHelper(this).restoreRecentCalls(this, objects) {
-                toast(R.string.importing_successful)
-            }
-        } catch (_: SerializationException) {
-            toast(R.string.invalid_file_format)
-        } catch (_: IllegalArgumentException) {
-            toast(R.string.invalid_file_format)
-        } catch (e: Exception) {
-            showErrorToast(e)
         }
     }
 
     private fun exportCallHistory(recents: List<RecentCall>, location: Int, name: String) {
         if (recents.isEmpty()) {
-            toast(R.string.no_entries_for_exporting)
+            runOnUiThread { toast(R.string.no_entries_for_exporting) }
             return
         }
-
-        val where = PortFiles.shownPath(this, location, name)
-        try {
-            val outputStream = PortFiles.openForWrite(this, location, name, CALL_HISTORY_FILE_TYPE)
-            if (outputStream == null) {
-                toast(getString(R.string.port_save_failed, where))
-                return
+        ensureBackgroundThread {
+            val written = runCatching {
+                PortFiles.writeSafely(this, location, name, CALL_HISTORY_FILE_TYPE) { output ->
+                    val json = Json.encodeToString(recents).toByteArray(Charsets.UTF_8)
+                    if (json.size > 8 * 1024 * 1024) throw PortFiles.FileTooLarge()
+                    output.write(json)
+                }
             }
-
-            val jsonString = Json.encodeToString(recents)
-            outputStream.use {
-                it.write(jsonString.toByteArray())
+            runOnUiThread {
+                written.onSuccess {
+                    toast(getString(R.string.port_saved_to, PortFiles.shownPath(this, location, it.name)))
+                }.onFailure { error ->
+                    if (error is PortFiles.FileTooLarge) toast(R.string.phone_backup_too_large)
+                    else toast(getString(R.string.port_save_failed, PortFiles.shownPath(this, location, name)))
+                }
             }
-            toast(getString(R.string.port_saved_to, where))
-        } catch (e: Exception) {
-            showErrorToast(e)
         }
     }
 
@@ -768,7 +893,7 @@ class SettingsActivity : SimpleActivity() {
         settingsHolder.post {
             val focused = currentFocus
             if (focused == null || focused == settingsNestedScrollview || !focused.isShown) {
-                settingsColorCustomizationHolder.requestFocusFromTouch()
+                settingsDefaultDialerAccessHolder.requestFocusFromTouch()
             }
         }
     }

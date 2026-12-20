@@ -1,12 +1,11 @@
 package com.shomer.phone.services
 
+import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
-import org.fossify.commons.extensions.canUseFullScreenIntent
-import org.fossify.commons.extensions.hasPermission
-import org.fossify.commons.helpers.PERMISSION_POST_NOTIFICATIONS
 import com.shomer.phone.activities.CallActivity
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.getStateCompat
@@ -14,98 +13,109 @@ import com.shomer.phone.extensions.isOutgoing
 import com.shomer.phone.extensions.keyguardManager
 import com.shomer.phone.extensions.powerManager
 import com.shomer.phone.helpers.CallManager
+import com.shomer.phone.helpers.CallCallerFingerprint
 import com.shomer.phone.helpers.CallNotificationManager
 import com.shomer.phone.helpers.CallRecorder
-import com.shomer.phone.helpers.FLIP_CLOSE_END_ALWAYS
-import com.shomer.phone.helpers.FLIP_CLOSE_END_NOT_SPEAKER
 import com.shomer.phone.helpers.FlipWatcher
+import com.shomer.phone.helpers.LidCallPolicy
 import com.shomer.phone.helpers.OuterCallScreen
+import com.shomer.phone.helpers.OUTER_SCREEN_CALLER
 import com.shomer.phone.helpers.PowerKeyHangup
 import com.shomer.phone.helpers.getCallContact
 import com.shomer.phone.models.AudioRoute
-import com.shomer.phone.helpers.NoCall
 import com.shomer.phone.models.Events
 import org.greenrobot.eventbus.EventBus
+import org.fossify.commons.extensions.getSharedPrefs
 
 class CallService : InCallService() {
     private val callNotificationManager by lazy { CallNotificationManager(this) }
     private var flipWatcher: FlipWatcher? = null
-    private var powerKeyHangup: PowerKeyHangup? = null
 
-    private val callListener = object : Call.Callback() {
-        override fun onStateChanged(call: Call, state: Int) {
-            super.onStateChanged(call, state)
-            updateOuterScreen()
-            if (state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING) {
-                callNotificationManager.cancelNotification()
-            } else {
-                callNotificationManager.setupNotification()
-            }
-        }
+    private var surfacedCall: Call? = null
+    private var attemptedOpenRinging = false
+    private var attemptedOpenSetup = false
+    private var outerSurface: Triple<Call, Int, CallCallerFingerprint>? = null
+    private var outerGeneration = 0L
+    private val outerMain = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private val coverPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == OUTER_SCREEN_CALLER) refreshCallSurfaces()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        getSharedPrefs().registerOnSharedPreferenceChangeListener(coverPreferenceListener)
     }
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        CallManager.onCallAdded(call)
-        CallManager.inCallService = this
-        call.registerCallback(callListener)
+        CallManager.onCallAdded(this, call, ::refreshCallSurfaces)
+        refreshCallSurfaces()
         startFlipWatcher()
+    }
 
-        updateOuterScreen()
-
-        // Incoming/Outgoing (locked): high priority (FSI)
-        // Incoming (unlocked): if user opted in, low priority ➜ manual activity start, otherwise high priority (FSI)
-        // Outgoing (unlocked): low priority ➜ manual activity start
-        val isIncoming = !call.isOutgoing()
-        val isDeviceLocked = !powerManager.isInteractive || keyguardManager.isDeviceLocked
-        val lowPriority = when {
-            isIncoming && isDeviceLocked -> false
-            !isIncoming && isDeviceLocked -> false
-            isIncoming && !isDeviceLocked -> config.alwaysShowFullscreen
-            else -> true
+    private fun refreshCallSurfaces() {
+        if (CallManager.inCallService !== this) return
+        CallRecorder.onCallTopologyChanged(this)
+        val primary = CallManager.getPrimaryCall()
+        val state = primary.getStateCompat()
+        val ringing = state == Call.STATE_RINGING
+        if (primary !== surfacedCall) {
+            surfacedCall = primary
+            attemptedOpenRinging = false
+            attemptedOpenSetup = false
         }
-
-        callNotificationManager.setupNotification(lowPriority)
-        if (
-            lowPriority
-            || !hasPermission(PERMISSION_POST_NOTIFICATIONS)
-            || !canUseFullScreenIntent()
-        ) {
-            try {
-                startActivity(CallActivity.getStartIntent(this))
-            } catch (_: Exception) {
-                // seems like startActivity can throw AndroidRuntimeException and
-                // ActivityNotFoundException, not yet sure when and why, lets show a notification
-                callNotificationManager.setupNotification()
+        val deviceLocked = !powerManager.isInteractive || keyguardManager.isKeyguardLocked
+        val directIncomingWhileUnlocked = ringing && !deviceLocked && config.alwaysShowFullscreen
+        callNotificationManager.setupNotification(lowPriority = directIncomingWhileUnlocked)
+        if (primary != null) {
+            if (ringing && !attemptedOpenRinging &&
+                (directIncomingWhileUnlocked || !callNotificationManager.canShowFullScreen())
+            ) {
+                attemptedOpenRinging = true
+                openInCallScreen()
+            } else if (!attemptedOpenSetup && primary.isOutgoing() &&
+                state in setOf(Call.STATE_NEW, Call.STATE_CONNECTING, Call.STATE_DIALING, Call.STATE_SELECT_PHONE_ACCOUNT)
+            ) {
+                attemptedOpenSetup = true
+                openInCallScreen()
             }
         }
+        updateOuterScreen()
+    }
+
+    private fun openInCallScreen(showDialpad: Boolean = false) {
+        if (CallManager.inCallService !== this || !CallManager.hasActiveCall()) return
+        // Telecom/default UI background start eligibility is OS-dependent. Keep the
+        // notification action available even when a direct request is declined.
+        runCatching { startActivity(CallActivity.getStartIntent(this, showDialpad)) }
+    }
+
+    override fun onBringToForeground(showDialpad: Boolean) {
+        super.onBringToForeground(showDialpad)
+        openInCallScreen(showDialpad)
+    }
+
+    override fun onCanAddCallChanged(canAddCall: Boolean) {
+        super.onCanAddCallChanged(canAddCall)
+        if (CallManager.inCallService === this) CallManager.onCanAddCallChanged(canAddCall)
     }
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
-        call.unregisterCallback(callListener)
-        val wasPrimaryCall = call == CallManager.getPrimaryCall()
-        CallManager.onCallRemoved(call)
-        if (CallManager.getPhoneState() == NoCall) {
-            CallManager.inCallService = null
-            callNotificationManager.cancelNotification()
-            stopFlipWatcher()
-            OuterCallScreen.end()
+        if (!CallManager.onCallRemoved(this, call)) return
+        if (!CallManager.hasActiveCall()) {
+            if (!CallManager.hasAttachedCalls(this)) releaseCallBinding() else refreshCallSurfaces()
             CallRecorder.stop(this)
         } else {
-            callNotificationManager.setupNotification()
-            updateOuterScreen()
-            if (wasPrimaryCall) {
-                startActivity(CallActivity.getStartIntent(this))
-            }
+            refreshCallSurfaces()
         }
-
         EventBus.getDefault().post(Events.RefreshCallLog)
     }
 
     override fun onCallAudioStateChanged(audioState: CallAudioState?) {
         super.onCallAudioStateChanged(audioState)
-        if (audioState != null) {
+        if (audioState != null && CallManager.inCallService === this) {
             CallManager.onAudioStateChanged(audioState)
         }
     }
@@ -115,11 +125,29 @@ class CallService : InCallService() {
         flipWatcher?.onConfigurationChanged(newConfig)
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        releaseCallBinding()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        getSharedPrefs().unregisterOnSharedPreferenceChangeListener(coverPreferenceListener)
+        releaseCallBinding()
         super.onDestroy()
-        callNotificationManager.cancelNotification()
+    }
+
+    private fun releaseCallBinding() {
+        ++outerGeneration
+        if (CallManager.detach(this)) {
+            CallRecorder.onCallTopologyChanged(this)
+            callNotificationManager.cancelNotification()
+            OuterCallScreen.end()
+        }
+        surfacedCall = null
+        attemptedOpenRinging = false
+        attemptedOpenSetup = false
+        outerSurface = null
         stopFlipWatcher()
-        OuterCallScreen.end()
     }
 
     /**
@@ -130,13 +158,29 @@ class CallService : InCallService() {
         val call = CallManager.getPrimaryCall()
         val state = call.getStateCompat()
         val ongoing = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING
-        if (call == null || !(ongoing || (state == Call.STATE_RINGING && !call.isOutgoing()))) {
+        if (call == null || !config.outerScreenCaller || !OuterCallScreen.hasOuterDisplay(this) ||
+            !(ongoing || (state == Call.STATE_RINGING && !call.isOutgoing()))
+        ) {
+            ++outerGeneration
+            outerSurface = null
             OuterCallScreen.hide()
             return
         }
-        getCallContact(applicationContext, call) { contact ->
-            if (call == CallManager.getPrimaryCall() && call.getStateCompat() == state) {
-                OuterCallScreen.show(this, contact.name, contact.number, ongoing)
+        val next = Triple(call, state, CallCallerFingerprint.capture(call))
+        if (outerSurface == next) return
+        outerSurface = next
+        val generation = ++outerGeneration
+        outerMain.post {
+            if (outerGeneration == generation && CallManager.inCallService === this) {
+                // Don't leave the previous caller visible while enrichment runs.
+                OuterCallScreen.show(this, "", "", ongoing)
+                getCallContact(applicationContext, call) { contact ->
+                    outerMain.post {
+                        if (outerGeneration == generation && CallManager.inCallService === this &&
+                            call === CallManager.getPrimaryCall() && call.getStateCompat() == state
+                        ) OuterCallScreen.show(this, contact.name, contact.number, ongoing)
+                    }
+                }
             }
         }
     }
@@ -145,44 +189,30 @@ class CallService : InCallService() {
 
     private fun startFlipWatcher() {
         if (flipWatcher == null) {
-            flipWatcher = FlipWatcher(this) { open -> onFlip(open) }.also { it.start() }
-        }
-        if (powerKeyHangup == null) {
-            powerKeyHangup = PowerKeyHangup(this).also { it.start() }
+            PowerKeyHangup.enableNativeWhenAllowed(this)
+            flipWatcher = FlipWatcher(this, ::onFlip).also { it.start() }
         }
     }
 
     private fun stopFlipWatcher() {
         flipWatcher?.stop()
         flipWatcher = null
-        powerKeyHangup?.stop()
-        powerKeyHangup = null
     }
 
-    /**
-     * Opening the flip answers a ringing call (Settings, Open flip to answer). Closing it ends a call in progress:
-     * always, or only when the speaker is off (Settings, Close flip to end). Closing it while it rings does nothing.
-     */
-    private fun onFlip(open: Boolean) {
+    /** Only a real lid signal can answer or end a call; a display hint can update the outer screen. */
+    private fun onFlip(open: Boolean, confirmedLidSignal: Boolean) {
+        if (CallManager.inCallService !== this) return
         OuterCallScreen.onFlip(open)
-        val state = CallManager.getState()
-        if (open) {
-            if (state == Call.STATE_RINGING && config.flipOpenAnswer) {
-                CallManager.accept()
-            }
-            return
-        }
-
-        if (state == Call.STATE_RINGING || CallManager.getPhoneState() == NoCall) {
-            return
-        }
-        val end = when (config.flipCloseEnd) {
-            FLIP_CLOSE_END_ALWAYS -> true
-            FLIP_CLOSE_END_NOT_SPEAKER -> CallManager.getCallAudioRoute() != AudioRoute.SPEAKER
-            else -> false
-        }
-        if (end) {
-            CallManager.reject()
+        val call = CallManager.getPrimaryCall()
+        val state = call.getStateCompat()
+        when (LidCallPolicy.action(
+            open, confirmedLidSignal, state == Call.STATE_RINGING,
+            call != null && state != Call.STATE_DISCONNECTING && state != Call.STATE_DISCONNECTED,
+            config.flipOpenAnswer, config.flipCloseEnd, CallManager.getCallAudioRoute() == AudioRoute.SPEAKER
+        )) {
+            LidCallPolicy.Action.ANSWER -> call?.let(CallManager::acceptRinging)
+            LidCallPolicy.Action.END -> CallManager.reject()
+            LidCallPolicy.Action.NONE -> Unit
         }
     }
 }

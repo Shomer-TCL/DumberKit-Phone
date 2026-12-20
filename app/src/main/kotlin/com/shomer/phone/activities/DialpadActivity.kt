@@ -6,32 +6,39 @@ import org.fossify.commons.extensions.applyColorFilter
 import android.text.style.ForegroundColorSpan
 import android.text.SpannableStringBuilder
 import android.os.Looper
+import android.os.SystemClock
 import android.os.Handler
 import android.graphics.Color
-import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Telephony.Sms.Intents.SECRET_CODE_ACTION
 import android.telephony.TelephonyManager
 import android.view.KeyEvent
+import android.view.HapticFeedbackConstants
+import android.view.ViewConfiguration
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.beVisibleIf
+import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.checkAppSideloading
-import org.fossify.commons.extensions.getMyContactsCursor
+import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.launchSendSMSIntent
-import org.fossify.commons.extensions.normalizeString
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ContactsHelper
-import org.fossify.commons.helpers.KeypadHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
+import org.fossify.commons.helpers.SMT_PRIVATE
+import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.REQUEST_CODE_SET_DEFAULT_DIALER
 import org.fossify.commons.helpers.isOreoPlus
 import org.fossify.commons.models.contacts.Contact
@@ -39,6 +46,8 @@ import com.shomer.phone.R
 import com.shomer.phone.extensions.isOwnDefaultDialer
 import com.shomer.phone.adapters.ContactsAdapter
 import com.shomer.phone.databinding.ActivityDialpadBinding
+import com.shomer.phone.dialogs.chooseContactNumber
+import com.shomer.phone.helpers.OutgoingDialPolicy
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.startAddContactIntent
@@ -48,13 +57,24 @@ import com.shomer.phone.helpers.MAX_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.MIN_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import com.shomer.phone.helpers.CallManager
+import com.shomer.phone.helpers.DialpadOpeningHandoff
+import com.shomer.phone.extensions.parseTelPrefill
+import com.shomer.phone.helpers.DialpadNameKeys
+import com.shomer.phone.helpers.DialpadOpeningHold
+import com.shomer.phone.helpers.DialpadRecipient
+import com.shomer.phone.helpers.DialpadPress
+import com.shomer.phone.extensions.chooseContactDialNumber
+import java.util.IdentityHashMap
+import com.shomer.phone.helpers.SoftKeys
+import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.extensions.startContactDetailsIntent
-import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.RedialHistory
+import com.shomer.phone.helpers.RedialRequest
 import com.shomer.phone.helpers.ToneGeneratorHelper
 import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
+import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.models.SpeedDial
-import java.util.Locale
 
 /**
  * Dialing with the phone's keypad: the digits type the number (no on-screen dialpad, no keyboard), the contacts
@@ -67,54 +87,71 @@ class DialpadActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityDialpadBinding::inflate)
 
     private var number = ""
-    private var allContacts = ArrayList<Contact>()
+    private val localComposition = OutgoingDialPolicy.LocalComposition()
+    private val redial = RedialRequest()
+    private val openingHold = DialpadOpeningHold()
+    private val dialHold = DialpadPress()
+    private val confirmPress = DialpadPress()
+    private var dialToneKey: OpeningDigitKey? = null
+
+    private enum class ConfirmAction { Activate, Call, Menu }
+    private data class ConfirmTarget(
+        val action: ConfirmAction, val number: String, val recipient: DialpadRecipient?,
+        val activityFocus: android.view.View?
+    )
+    private var confirmTarget: ConfirmTarget? = null
+    private data class IndexedContact(val contact: Contact, val nameKeys: List<String>, val privateProvider: Boolean)
+    private data class Suggestion(val contact: Contact, val recipient: DialpadRecipient)
+    private data class FocusedTarget(val suggestion: Suggestion?)
+    private var shownContacts = IdentityHashMap<Contact, Boolean>()
+    private var allContacts: List<IndexedContact> = emptyList()
+    private var contactLoad: Job? = null
+    private var suggestionJob: Job? = null
+    private var suggestionGeneration = 0L
+    private var shownSuggestions = ""
+    private var contactLoadGeneration = 0L
     private var speedDialValues = ArrayList<SpeedDial>()
-    private var privateCursor: Cursor? = null
     private var toneGeneratorHelper: ToneGeneratorHelper? = null
     private var backLongPressed = false
-    private var digitLongPressed = false
     private var callStarted = false
     private val cursorHandler = Handler(Looper.getMainLooper())
     private var cursorShown = true
-
-    private var hasRussianLocale = false
-    private val russianCharsMap by lazy {
-        hashMapOf(
-            'а' to 2, 'б' to 2, 'в' to 2, 'г' to 2,
-            'д' to 3, 'е' to 3, 'ё' to 3, 'ж' to 3, 'з' to 3,
-            'и' to 4, 'й' to 4, 'к' to 4, 'л' to 4,
-            'м' to 5, 'н' to 5, 'о' to 5, 'п' to 5,
-            'р' to 6, 'с' to 6, 'т' to 6, 'у' to 6,
-            'ф' to 7, 'х' to 7, 'ц' to 7, 'ч' to 7,
-            'ш' to 8, 'щ' to 8, 'ъ' to 8, 'ы' to 8,
-            'ь' to 9, 'э' to 9, 'ю' to 9, 'я' to 9
-        )
-    }
+    private var shownDialSoftkey = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
-        hasRussianLocale = Locale.getDefault().language == "ru"
-        setupEdgeToEdge(padTopSystem = listOf(binding.dialpadHolder), padBottomImeAndSystem = listOf(binding.dialpadList))
+        setupEdgeToEdge(padTopSystem = listOf(binding.dialpadHolder), moveBottomSystem = listOf(binding.dialpadSoftkeys.root))
 
         if (checkAppSideloading()) {
             return
         }
 
         speedDialValues = config.getSpeedDialValues()
-        privateCursor = getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
         toneGeneratorHelper = ToneGeneratorHelper(this, DIALPAD_TONE_LENGTH_MS)
 
         // the typed number holds the focus, ↓ moves into the matching contacts
         binding.dialpadNumber.requestFocusFromTouch()
         // the cursor shows only while the keys type into the number
         binding.dialpadNumber.setOnFocusChangeListener { _, _ -> showNumber() }
-        checkDialIntent()
-        showNumber()
-
-        ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
-            gotContacts(contacts)
+        val restored = savedInstanceState?.getString(STATE_NUMBER)
+        if (restored == null) checkDialIntent() else number = restored
+        if (savedInstanceState == null) {
+            openingHold.arm(DialpadOpeningHandoff.shared.claim(
+                intent.getStringExtra(DialpadOpeningHandoff.EXTRA_TOKEN), number, SystemClock.uptimeMillis()
+            ))
         }
+        showNumber()
+        binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { previous, current ->
+            if (previous !== current) cancelConfirmationKey()
+        }
+
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        // UI text only. Do not save an armed gesture, delayed redial or call submission.
+        outState.putString(STATE_NUMBER, number.take(MAX_VISIBLE_DIAL_STATE))
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -129,6 +166,8 @@ class DialpadActivity : SimpleActivity() {
         showStatusBar(getProperBackgroundColor())
         // speed dials changed in the settings while the dialer stayed open count right away
         speedDialValues = config.getSpeedDialValues()
+        loadContacts()
+        updateSuggestions(number)
     }
 
     override fun onStop() {
@@ -146,6 +185,8 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        cancelKeysAndTone()
+        redial.invalidate()
         setIntent(intent)
         if (checkDialIntent()) {
             numberChanged()
@@ -153,15 +194,15 @@ class DialpadActivity : SimpleActivity() {
     }
 
     private fun checkDialIntent(): Boolean {
-        return if (
-            (intent.action == Intent.ACTION_DIAL || intent.action == Intent.ACTION_VIEW)
-            && intent.data != null && intent.dataString?.contains("tel:") == true
-        ) {
-            number = Uri.decode(intent.dataString).substringAfter("tel:")
-            true
-        } else {
-            false
-        }
+        localComposition.reset()
+        val action = intent.action
+        if (action != Intent.ACTION_DIAL && action != Intent.ACTION_VIEW) return false
+        // Treat every public request as a passive edit, including on a reused Activity.
+        val data = intent.data
+        val parsed = parseTelPrefill(data)
+        number = parsed?.dial.orEmpty()
+        if (data != null && parsed == null) toast(R.string.port_invalid_dial_number)
+        return true
     }
 
     // ---- keys ----
@@ -171,27 +212,84 @@ class DialpadActivity : SimpleActivity() {
      * because the row would otherwise take OK as its click, which calls.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
-        if (ok && !binding.dialpadNumber.isFocused) {
-            val contact = focusedContact()
-            if (contact != null) {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                    startContactDetailsIntent(contact)
-                }
+        val key = OpeningDigitKey.from(event)
+        val fresh = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        if (fresh) {
+            binding.root.cancelDpadFocusRetry()
+            cancelConfirmationKey()
+            dialHold.cancel()
+        }
+        val active = hasWindowFocus() && !isFinishing && !isDestroyed
+        val now = SystemClock.uptimeMillis()
+        when (openingHold.onKey(
+            key, event.action, event.repeatCount, event.isCanceled, event.eventTime,
+            now, ViewConfiguration.getLongPressTimeout().toLong(), number, active
+        )) {
+            DialpadOpeningHold.Decision.COMMIT_HOLD -> {
+                handleDigitHold(event.keyCode)
                 return true
             }
+            DialpadOpeningHold.Decision.CONSUME -> return true
+            DialpadOpeningHold.Decision.PASS -> Unit
+        }
+        val action = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> ConfirmAction.Activate
+            KeyEvent.KEYCODE_CALL, KeyEvent.KEYCODE_SOFT_RIGHT -> ConfirmAction.Call
+            KeyEvent.KEYCODE_MENU -> ConfirmAction.Menu
+            else -> null
+        }
+        if (action != null) {
+            val focused = focusedTarget()
+            val target = focused?.let { ConfirmTarget(action, number, it.suggestion?.recipient, currentFocus) }
+            if (fresh && active && !event.isCanceled && target != null) {
+                confirmTarget = target
+                confirmPress.begin(key, event.eventTime, number, physicalOnly = false)
+            } else if (event.action == KeyEvent.ACTION_UP && confirmPress.owns(key)) {
+                val commit = target != null && confirmTarget == target && confirmPress.release(
+                    key, event.eventTime, now, number, active, event.isCanceled, minimumAge = 0L
+                )
+                cancelConfirmationKey()
+                if (commit) when (action) {
+                    ConfirmAction.Activate -> focused?.suggestion?.let(::openSuggestion) ?: initCall()
+                    ConfirmAction.Call -> callOrReturn(focused?.suggestion)
+                    ConfirmAction.Menu -> showMenu()
+                }
+            }
+            return true
         }
         return super.dispatchKeyEvent(event)
     }
 
+    private fun cancelConfirmationKey() {
+        confirmTarget = null
+        confirmPress.cancel()
+    }
+
+    private fun callOrReturn(suggestion: Suggestion?) {
+        if (suggestion != null) {
+            callSuggestion(suggestion)
+        } else if (number.isEmpty() && CallManager.hasActiveCall()) {
+            startActivity(CallActivity.getStartIntent(this))
+        } else {
+            initCall()
+        }
+    }
+
+    // Physical Flip 2 Back doubles as Delete and needs matching DOWN/UP and hold tracking.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val char = dialChar(keyCode)
         if (char != null) {
-            if (event.repeatCount == 0) {
-                digitLongPressed = false
-                event.startTracking()
-                type(char)
-                startTone(char)
+            if (event.repeatCount == 0 && !event.isCanceled && hasWindowFocus()) {
+                val expected = number + char
+                val key = OpeningDigitKey.from(event)
+                type(char, localKeyDown = event.deviceId >= 0)
+                if (number == expected) {
+                    dialHold.begin(key, event.eventTime, expected)
+                    if (config.dialpadVibration) binding.dialpadNumber.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    dialToneKey = key
+                    startTone(char)
+                }
             }
             return true
         }
@@ -205,33 +303,9 @@ class DialpadActivity : SimpleActivity() {
                 return true
             }
 
-            KeyEvent.KEYCODE_CALL -> {
-                if (event.repeatCount == 0) {
-                    // during a call, with nothing typed and nothing picked, the green key goes back to the call
-                    val rowFocused = currentFocus?.let { binding.dialpadList.findContainingItemView(it) } != null
-                    if (number.isEmpty() && !rowFocused && CallManager.hasActiveCall()) {
-                        startActivity(CallActivity.getStartIntent(this))
-                    } else {
-                        callFocusedOrTyped()
-                    }
-                }
-                return true
-            }
-
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                // OK on the number calls it (OK on a suggested contact: see dispatchKeyEvent)
-                if (binding.dialpadNumber.isFocused) {
-                    if (event.repeatCount == 0) {
-                        callFocusedOrTyped()
-                    }
-                    return true
-                }
-
-            }
-
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (binding.dialpadNumber.isFocused) {
-                    binding.dialpadList.focusItem(0)
+                    if (shownSuggestions == number) binding.dialpadList.focusItem(0)
                     return true
                 }
             }
@@ -253,66 +327,61 @@ class DialpadActivity : SimpleActivity() {
     }
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DEL -> {
-                backLongPressed = true
-                setNumber("")
-                return true
-            }
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_DEL) {
+            backLongPressed = true
+            setNumber("")
+            return true
+        }
+        return super.onKeyLongPress(keyCode, event)
+    }
 
+    private fun handleDigitHold(keyCode: Int): Boolean {
+        when (keyCode) {
             KeyEvent.KEYCODE_0 -> {
-                // hold 0: + for international numbers, instead of the 0 typed on the press
-                digitLongPressed = true
+                // hold 0: + for international numbers, unless the number is a speed dial
                 stopTone()
-                if (speedDial()) {
-                    return true
-                }
-                if (number.endsWith("0")) {
-                    setNumber(number.dropLast(1) + "+")
-                }
-                return true
+                if (!speedDial() && number.endsWith("0")) setNumber(number.dropLast(1) + "+")
             }
 
             KeyEvent.KEYCODE_STAR -> {
-                digitLongPressed = true
                 stopTone()
-                if (number.endsWith("*")) {
-                    setNumber(number.dropLast(1) + ",")
-                }
-                return true
+                if (number.endsWith("*")) setNumber(number.dropLast(1) + ",")
             }
 
             KeyEvent.KEYCODE_POUND -> {
-                digitLongPressed = true
                 stopTone()
-                // hold # with nothing else typed: vibrate on, or back to how the ringer was
                 if (number == "#") {
                     setNumber("")
                     toggleVibrate()
                 } else if (number.endsWith("#")) {
                     setNumber(number.dropLast(1) + ";")
                 }
-                return true
             }
 
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
-                digitLongPressed = true
                 stopTone()
-                // hold 1 alone: always the voicemail; hold the last digit of 2 to 99: the speed dial on it
-                if (number == "1") {
-                    callVoicemail()
-                } else {
-                    speedDial()
-                }
-                return true
+                // hold 1 alone: voicemail; hold the last digit of a configured speed dial
+                if (number == "1") callVoicemail() else speedDial()
             }
+
+            else -> return false
         }
-        return super.onKeyLongPress(keyCode, event)
+        return true
     }
 
+    @android.annotation.SuppressLint("GestureBackNavigation")
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (dialChar(keyCode) != null) {
-            stopTone()
+            val key = OpeningDigitKey.from(event)
+            if (dialToneKey == key) {
+                stopTone()
+                dialToneKey = null
+            }
+            if (dialHold.release(key, event.eventTime, SystemClock.uptimeMillis(), number,
+                    hasWindowFocus() && !isFinishing && !isDestroyed, event.isCanceled,
+                    ViewConfiguration.getLongPressTimeout().toLong())) {
+                handleDigitHold(keyCode)
+            }
             return true
         }
 
@@ -347,12 +416,16 @@ class DialpadActivity : SimpleActivity() {
         else -> null
     }
 
-    private fun type(char: Char) {
-        setNumber(number + char)
+    private fun type(char: Char, localKeyDown: Boolean = false) {
+        if (number.length < 128) setNumber(number + char, localKeyDown)
     }
 
-    private fun setNumber(newNumber: String) {
+    private fun setNumber(newNumber: String, localKeyDown: Boolean = false) {
+        openingHold.cancel()
+        redial.invalidate()
+        val keypadOnly = localComposition.replace(number, localKeyDown)
         number = newNumber
+        if (keypadOnly && runLocallyTypedCode(newNumber)) return
         numberChanged()
     }
 
@@ -370,29 +443,86 @@ class DialpadActivity : SimpleActivity() {
 
     // ---- menu ----
 
-    /** The suggested contact the focus is on, or null when the focus is on the number. */
-    private fun focusedContact(): Contact? {
+    /** Distinguish typed-number focus from a suggestion that cannot safely be resolved. */
+    private fun focusedTarget(): FocusedTarget? {
         val list = binding.dialpadList
-        val row = currentFocus?.let { list.findContainingItemView(it) } ?: return null
-        val position = list.getChildAdapterPosition(row)
-        return (list.adapter as? ContactsAdapter)?.contacts?.getOrNull(position)
+        val row = currentFocus?.let(list::findContainingItemView) ?: return FocusedTarget(null)
+        // Adapter indices can already refer to new data before the old row is rebound.
+        if (shownSuggestions != number || list.hasPendingAdapterUpdates()) return null
+        val contact = (list.adapter as? ContactsAdapter)?.contacts
+            ?.getOrNull(list.getChildAdapterPosition(row)) ?: return null
+        return suggestionFor(contact)?.let { FocusedTarget(it) }
+    }
+
+    private fun suggestionFor(contact: Contact): Suggestion? {
+        val privateProvider = shownContacts[contact] ?: return null
+        val recipient = DialpadRecipient(
+            privateProvider, contact.source, contact.rawId, contact.contactId, contact.getNameToDisplay(),
+            contact.phoneNumbers.map { DialpadRecipient.Number(it.value, it.normalizedNumber, it.type, it.label) }
+        )
+        return Suggestion(contact, recipient)
+    }
+
+    private fun isCurrent(suggestion: Suggestion, typed: String): Boolean {
+        if (isFinishing || isDestroyed || number != typed || shownSuggestions != typed) return false
+        return (binding.dialpadList.adapter as? ContactsAdapter)?.contacts?.any {
+            suggestionFor(it)?.recipient == suggestion.recipient
+        } == true
+    }
+
+    private fun openSuggestion(suggestion: Suggestion) {
+        val typed = number
+        if (!isCurrent(suggestion, typed)) return
+        startContactDetailsIntent(suggestion.contact, privateProvider = suggestion.recipient.privateProvider) {
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && isCurrent(suggestion, typed)
+        }
+    }
+
+    private fun callSuggestion(suggestion: Suggestion) {
+        val typed = number
+        if (!isCurrent(suggestion, typed)) return
+        chooseContactDialNumber(suggestion.contact) { destination ->
+            if (isCurrent(suggestion, typed)) {
+                startCallWithConfirmationCheck(destination, suggestion.recipient.name) { callStarted = true }
+            }
+        }
     }
 
     /** The menu works on the focused suggestion when there is one, else on the typed number. */
     private fun showMenu() {
-        val contact = focusedContact()
-        val target = contact?.phoneNumbers?.firstOrNull()?.normalizedNumber ?: number
-        val targetName = contact?.getNameToDisplay() ?: target
+        val suggestion = (focusedTarget() ?: return).suggestion
+        val contact = suggestion?.contact
+        val typedNumber = number
+
+        fun targetIsCurrent() = number == typedNumber && !isFinishing && !isDestroyed &&
+            (suggestion == null || isCurrent(suggestion, typedNumber))
+        val targetName = contact?.getNameToDisplay() ?: typedNumber
+        val hasNumber = if (contact == null) typedNumber.isNotBlank() else contact.phoneNumbers.isNotEmpty()
+
+        fun chooseNumber(smsOnly: Boolean = false, action: (String) -> Unit) {
+            if (contact != null) {
+                chooseContactNumber(contact, typed = typedNumber, smsOnly = smsOnly) { destination ->
+                    if (targetIsCurrent()) action(destination)
+                }
+            } else {
+                val allowed = OutgoingDialPolicy.parse(typedNumber)?.takeUnless {
+                    smsOnly && (it.postDial.isNotEmpty() || it.network.any { digit -> digit == '*' || digit == '#' })
+                }
+                if (allowed == null) toast(R.string.port_phone_no_action_number) else action(allowed.dial)
+            }
+        }
+
         dpadPopupMenu(binding.dialpadNumber).apply {
             menu.apply {
                 if (contact != null) {
                     add(0, R.id.dpad_open_contact, 0, R.string.port_open_contact)
                 }
-                if (target.isNotEmpty()) {
+                if (hasNumber) {
                     if (areMultipleSIMsAvailable()) {
                         add(0, R.id.dpad_call_with_sim, 0, R.string.select_sim)
                     }
                     if (contact == null) {
+                        add(0, VIEW_NUMBER_ID, 1, R.string.port_dialpad_review_number)
                         add(0, R.id.add_number_to_contact, 1, R.string.add_number_to_contact)
                     }
                     add(0, R.id.dpad_send_sms, 2, org.fossify.commons.R.string.send_sms)
@@ -405,15 +535,21 @@ class DialpadActivity : SimpleActivity() {
             }
 
             setOnMenuItemClickListener { item ->
+                if (!targetIsCurrent()) return@setOnMenuItemClickListener false
                 when (item.itemId) {
-                    R.id.dpad_open_contact -> contact?.let { startContactDetailsIntent(it) }
-                    R.id.dpad_call_with_sim -> {
-                        callStarted = true
-                        startCallWithConfirmationCheck(recipient = target, name = targetName, forceSimSelector = true)
+                    R.id.dpad_open_contact -> suggestion?.let(::openSuggestion)
+                    R.id.dpad_call_with_sim -> chooseNumber { destination ->
+                        startCallWithConfirmationCheck(recipient = destination, name = targetName, forceSimSelector = true) {
+                            callStarted = true
+                        }
                     }
 
-                    R.id.add_number_to_contact -> startAddContactIntent(target)
-                    R.id.dpad_send_sms -> launchSendSMSIntent(target)
+                    VIEW_NUMBER_ID -> getAlertDialogBuilder()
+                        .setTitle(R.string.port_dialpad_review_number)
+                        .setMessage(typedNumber)
+                        .setPositiveButton(android.R.string.ok, null).show()
+                    R.id.add_number_to_contact -> startAddContactIntent(typedNumber)
+                    R.id.dpad_send_sms -> chooseNumber(smsOnly = true) { destination -> launchSendSMSIntent(destination) }
                     R.id.dpad_add_pause -> type(',')
                     R.id.dpad_add_wait -> type(';')
                     R.id.dpad_speed_dial -> startActivity(Intent(this@DialpadActivity, ManageSpeedDialActivity::class.java))
@@ -426,21 +562,66 @@ class DialpadActivity : SimpleActivity() {
 
     // ---- matching contacts ----
 
-    private fun gotContacts(newContacts: ArrayList<Contact>) {
-        allContacts = newContacts
-
-        val privateContacts = MyContactsContentProvider.getContacts(this, privateCursor)
-        if (privateContacts.isNotEmpty()) {
-            allContacts.addAll(privateContacts)
-            allContacts.sort()
+    private fun loadContacts() {
+        val request = ++contactLoadGeneration
+        ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
+            if (isFinishing || isDestroyed) return@getContacts
+            runOnUiThread {
+                if (request != contactLoadGeneration || isFinishing || isDestroyed) return@runOnUiThread
+                contactLoad?.cancel()
+                contactLoad = lifecycleScope.launch {
+                    val contactsIndex = withContext(Dispatchers.Default) {
+                        val privateContacts = if (SMT_PRIVATE !in config.ignoredContactSources) {
+                            runCatching {
+                                val cursor = getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
+                                MyContactsContentProvider.getContacts(this@DialpadActivity, cursor)
+                            }.getOrDefault(arrayListOf())
+                        } else emptyList()
+                        val byProvider = contacts.map { it to false } + privateContacts.map { it to true }
+                        byProvider.sortedBy { it.first }.map { (contact, privateProvider) ->
+                            ensureActive()
+                            IndexedContact(contact, listOf(contact.getNameToDisplay(), contact.name, contact.nickname)
+                                .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct(), privateProvider)
+                        }
+                    }
+                    if (request == contactLoadGeneration) {
+                        allContacts = contactsIndex
+                        updateSuggestions(number)
+                    }
+                }
+            }
         }
+    }
 
-        runOnUiThread { numberChanged() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) cancelKeysAndTone()
     }
 
     override fun onPause() {
+        cancelKeysAndTone()
+        redial.invalidate()
+        suggestionJob?.cancel()
+        suggestionGeneration++
+        contactLoad?.cancel()
+        contactLoadGeneration++
         super.onPause()
         cursorHandler.removeCallbacksAndMessages(null)
+    }
+
+    override fun onDestroy() {
+        toneGeneratorHelper?.release()
+        toneGeneratorHelper = null
+        super.onDestroy()
+    }
+
+    private fun cancelKeysAndTone() {
+        openingHold.cancel()
+        localComposition.reset()
+        dialHold.cancel()
+        cancelConfirmationKey()
+        dialToneKey = null
+        toneGeneratorHelper?.stopImmediately()
     }
 
     /**
@@ -448,6 +629,11 @@ class DialpadActivity : SimpleActivity() {
      * the cursor is hidden. The hidden cursor stays as an invisible character, so the number doesn't move.
      */
     private fun showNumber() {
+        val right = if (number.isEmpty() && CallManager.hasActiveCall()) R.string.port_softkey_back_to_call else R.string.port_softkey_dial
+        if (shownDialSoftkey != right) {
+            shownDialSoftkey = right
+            SoftKeys.setLabels(binding.dialpadSoftkeys.root, R.string.port_softkey_menu, right)
+        }
         val contactPicked = currentFocus?.let { binding.dialpadList.findContainingItemView(it) } != null
         val cursorColor = if (!contactPicked && cursorShown) getProperPrimaryColor() else Color.TRANSPARENT
         binding.dialpadNumber.text = SpannableStringBuilder(number).append(CURSOR, ForegroundColorSpan(cursorColor), 0)
@@ -477,56 +663,73 @@ class DialpadActivity : SimpleActivity() {
         }
 
         val text = number
-        if (text == "*#06#") {
-            showImei()
-            return
-        }
+        updateSuggestions(text)
+    }
 
-        if (text.length > 8 && text.startsWith("*#*#") && text.endsWith("#*#*")) {
-            runSecretCode(text, text.substring(4, text.length - 4))
-            return
-        }
-
+    private fun updateSuggestions(text: String) {
+        val generation = ++suggestionGeneration
+        suggestionJob?.cancel()
+        val rows = allContacts
         val digits = text.filter { it.isDigit() }
-        val filtered = if (digits.isEmpty()) {
-            arrayListOf()
-        } else {
-            allContacts.filter { contact ->
-                var convertedName = KeypadHelper.convertKeypadLettersToDigits(hebrewLettersToDigits(contact.name.normalizeString())).filterNot { it.isWhitespace() }
-                if (hasRussianLocale) {
-                    convertedName = convertedName.lowercase(Locale.getDefault()).map { russianCharsMap.getOrElse(it) { it } }.joinToString("")
-                }
-
-                contact.doesContainPhoneNumber(text) || convertedName.contains(text, true)
-            }.sortedWith(compareBy { !it.doesContainPhoneNumber(text) }).toMutableList() as ArrayList<Contact>
+        if (digits.isEmpty()) {
+            applySuggestions(text, emptyList(), null)
+            return
         }
+        suggestionJob = lifecycleScope.launch {
+            val (matches, exact) = withContext(Dispatchers.Default) {
+                val found = ArrayList<Pair<IndexedContact, Boolean>>()
+                for (entry in rows) {
+                    ensureActive()
+                    val numberMatches = entry.contact.doesContainPhoneNumber(text)
+                    if (numberMatches || entry.nameKeys.any { text in it }) found.add(entry to numberMatches)
+                }
+                val exactDigits = text.filter { it.isDigit() || it == '+' }
+                val same = if (exactDigits.length < 3) null else rows.firstOrNull { entry ->
+                    entry.contact.phoneNumbers.any {
+                        it.normalizedNumber.endsWith(exactDigits) && it.normalizedNumber.length - digits.length <= 4
+                    }
+                }?.contact
+                found.sortedBy { !it.second }.map { it.first } to same
+            }
+            if (generation == suggestionGeneration && number == text && !isFinishing &&
+                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                applySuggestions(text, matches, exact)
+            }
+        }
+    }
 
-        // the typed number belongs to a contact: its name under the number
-        val exact = allContacts.firstOrNull { contact -> text.length >= 3 && contact.phoneNumbers.any { it.normalizedNumber.endsWith(text.filter { c -> c.isDigit() || c == '+' }) && it.normalizedNumber.length - digits.length <= 4 } }
+    private fun applySuggestions(text: String, filtered: List<IndexedContact>, exact: Contact?) {
+        cancelConfirmationKey()
+        shownSuggestions = text
+        val contacts = filtered.map { it.contact }
+        shownContacts = IdentityHashMap<Contact, Boolean>().apply {
+            filtered.forEach { put(it.contact, it.privateProvider) }
+        }
         binding.dialpadName.text = exact?.getNameToDisplay().orEmpty()
         binding.dialpadName.beVisibleIf(exact != null)
-
         val adapter = binding.dialpadList.adapter as? ContactsAdapter
         if (adapter == null) {
             ContactsAdapter(
                 activity = this,
-                contacts = filtered,
+                contacts = ArrayList(contacts),
                 recyclerView = binding.dialpadList,
                 highlightText = text,
                 allowLongClick = false,
                 itemClick = {
-                    callStarted = true
-                    startCallWithConfirmationCheck(it as Contact)
-                    clearNumberWithDelay()
+                    if (!binding.dialpadList.hasPendingAdapterUpdates()) {
+                        suggestionFor(it as Contact)?.let(::callSuggestion)
+                    }
                 }
             ).apply {
                 binding.dialpadList.adapter = this
             }
         } else {
-            adapter.updateItems(filtered, text)
+            // Contact hash codes need not include a phone-number edit or the provider.
+            adapter.updateItems(contacts, text, forceReplace = true)
         }
 
         binding.dialpadList.beVisibleIf(filtered.isNotEmpty())
+        binding.dialpadEmptyArea.beVisibleIf(filtered.isEmpty())
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
@@ -538,39 +741,36 @@ class DialpadActivity : SimpleActivity() {
 
     // ---- calling ----
 
-    private fun callFocusedOrTyped() {
-        val list = binding.dialpadList
-        val row = currentFocus?.let { list.findContainingItemView(it) }
-        if (row != null) {
-            row.performClick()
-        } else {
-            initCall()
-        }
-    }
-
     private fun initCall(number: String = this.number, name: String? = null) {
         if (number.isNotEmpty()) {
-            callStarted = true
-            startCallWithConfirmationCheck(number, name ?: number)
-            clearNumberWithDelay()
-        } else {
-            // empty: Call puts the last dialed number in, like on most phones; codes such as *#06# are skipped
-            RecentsHelper(this).getRecentCalls(queryLimit = 30) { calls ->
-                val mostRecentNumber = calls.firstOrNull { call ->
-                    val n = call.phoneNumber
-                    n.isNotEmpty() && !n.contains('*') && !n.contains('#')
-                }?.phoneNumber
-                if (!mostRecentNumber.isNullOrEmpty()) {
-                    runOnUiThread { setNumber(mostRecentNumber) }
-                }
-            }
+            redial.invalidate()
+            // A dismissed confirmation must not clear the number or mark the dialpad as having started a call.
+            startCallWithConfirmationCheck(number, name ?: number) { callStarted = true }
+            return
         }
-    }
 
-    private fun clearNumberWithDelay() {
+        // First press fills only. It never places the call.
+        if (!hasPermission(PERMISSION_READ_CALL_LOG)) {
+            toast(R.string.port_redial_needs_history)
+            return
+        }
+
+        val request = redial.begin()
+        val context = applicationContext
         lifecycleScope.launch {
-            delay(1000)
-            setNumber("")
+            val result = withContext(Dispatchers.IO) {
+                runCatching { RedialHistory.lastOutgoing(context) }
+            }
+            val active = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && hasWindowFocus() && !isFinishing
+            if (!redial.canFill(request, this@DialpadActivity.number, active) || CallManager.hasActiveCall()) return@launch
+
+            result.fold(
+                onSuccess = { last ->
+                    if (last == null) toast(R.string.port_redial_no_outgoing)
+                    else setNumber(last)
+                },
+                onFailure = { toast(R.string.port_redial_history_unavailable) }
+            )
         }
     }
 
@@ -618,6 +818,23 @@ class DialpadActivity : SimpleActivity() {
             callStarted = false
             toast(R.string.port_voicemail_failed)
         }
+    }
+
+    /** Dispatch is never reached by URI prefills, contact updates, or state restoration. */
+    private fun runLocallyTypedCode(text: String): Boolean {
+        if (!hasWindowFocus() || isFinishing || isDestroyed) return false
+        if (text == "*#06#") {
+            showImei()
+            return true
+        }
+        if (text.length > 8 && text.startsWith("*#*#") && text.endsWith("#*#*")) {
+            val code = text.substring(4, text.length - 4)
+            if (code.length in 1..32 && code.all { it in '0'..'9' }) {
+                runSecretCode(text, code)
+                return true
+            }
+        }
+        return false
     }
 
     /**
@@ -679,7 +896,7 @@ class DialpadActivity : SimpleActivity() {
         if (number.length <= 2 && !number.startsWith("0") && code != null && code in MIN_SPEED_DIAL_CODE..MAX_SPEED_DIAL_CODE) {
             val speedDial = speedDialValues.firstOrNull { it.id == code }
             if (speedDial?.isValid() == true) {
-                setNumber("")
+                // Preserve the displayed shortcut if the user backs out of confirmation or SIM selection.
                 initCall(speedDial.number, speedDial.getName(this))
                 return true
             }
@@ -687,19 +904,9 @@ class DialpadActivity : SimpleActivity() {
         return false
     }
 
-    /** Hebrew names on the keypad: the letters as printed on Israeli phone keys (2 דהו, 3 אבג ... 9 סעפ). */
-    private fun hebrewLettersToDigits(name: String): String {
-        if (name.none { it in '\u05D0'..'\u05EA' }) {
-            return name
-        }
-        return name.map { hebrewKeys[it] ?: it }.joinToString("")
-    }
-
-    private val hebrewKeys: Map<Char, Char> by lazy {
-        val keys = mapOf(
-            '2' to "דהו", '3' to "אבג", '4' to "מםנן", '5' to "יכךל",
-            '6' to "זחט", '7' to "רשת", '8' to "צץק", '9' to "סעפף"
-        )
-        keys.flatMap { (digit, letters) -> letters.map { it to digit } }.toMap()
+    private companion object {
+        const val VIEW_NUMBER_ID = 1
+        const val STATE_NUMBER = "typed_dial_number"
+        const val MAX_VISIBLE_DIAL_STATE = 512
     }
 }

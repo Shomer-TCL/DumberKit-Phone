@@ -1,14 +1,13 @@
 package com.shomer.phone.dialogs
 
-import android.content.Intent
-import android.net.Uri
 import android.text.format.DateFormat
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.models.RadioItem
 import com.shomer.phone.R
-import com.shomer.phone.activities.DialerActivity
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.helpers.CallBackLater
+import com.shomer.phone.helpers.CallBackListFocus
+import com.shomer.phone.extensions.startCallIntent
 import java.util.Calendar
 import java.util.Date
 
@@ -45,8 +44,12 @@ class AddCallBackLaterDialog(val activity: SimpleActivity, val number: String, v
         DpadRadioGroupDialog(activity, items, -1, R.string.port_call_back_later) {
             val dueAt = times[it as Int]
             DpadTextInputDialog(activity, R.string.port_note, allowEmpty = true) { note ->
-                CallBackLater(activity).add(number, name, dueAt, note)
-                activity.toast(activity.getString(R.string.port_call_back_set, formatTime(dueAt)))
+                val added = runCatching { CallBackLater(activity).add(number, name, dueAt, note) }.getOrNull()
+                when {
+                    added == null -> activity.toast(R.string.phone_callback_save_failed)
+                    !added.canAlert -> activity.toast(R.string.phone_callback_alert_unavailable)
+                    else -> activity.toast(activity.getString(R.string.port_call_back_set, formatTime(dueAt)))
+                }
             }
         }
     }
@@ -55,11 +58,16 @@ class AddCallBackLaterDialog(val activity: SimpleActivity, val number: String, v
 }
 
 /** The list of calls to return: pick one to call now or take it off the list. */
-class CallBackListDialog(val activity: SimpleActivity) {
+internal class CallBackListDialog(
+    val activity: SimpleActivity,
+    private val focus: CallBackListFocus? = null
+) {
     init {
         val helper = CallBackLater(activity)
-        val entries = helper.getEntries()
-        if (entries.isEmpty()) {
+        val entries = runCatching { helper.getEntries() }.getOrNull()
+        if (entries == null) {
+            activity.toast(R.string.phone_callback_unavailable)
+        } else if (entries.isEmpty()) {
             activity.toast(R.string.port_call_back_list_empty)
         } else {
             val items = ArrayList(entries.mapIndexed { index, entry ->
@@ -68,21 +76,27 @@ class CallBackListDialog(val activity: SimpleActivity) {
                 RadioItem(index, text)
             })
 
-            DpadRadioGroupDialog(activity, items, -1, R.string.port_call_back_list) {
-                val entry = entries[it as Int]
+            val initialFocus = focus?.restoredIndex(entries) { it.id } ?: -1
+            DpadRadioGroupDialog(activity, items, initialFocus, R.string.port_call_back_list) {
+                val position = it as? Int ?: return@DpadRadioGroupDialog
+                val entry = entries.getOrNull(position) ?: return@DpadRadioGroupDialog
+                val anchor = CallBackListFocus(entry.id, position)
                 val actions = arrayListOf(
                     RadioItem(0, activity.getString(R.string.port_call_now)),
                     RadioItem(1, activity.getString(R.string.port_remove_from_list))
                 )
-                DpadRadioGroupDialog(activity, actions, -1, 0) { action ->
-                    helper.remove(entry.id)
-                    if (action == 0) {
-                        try {
-                            activity.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", entry.number, null)).setClass(activity, DialerActivity::class.java))
-                        } catch (ignored: Exception) {
-                        }
+                val returnToList: () -> Unit = {
+                    if (!activity.isFinishing && !activity.isDestroyed) CallBackListDialog(activity, anchor)
+                }
+                DpadRadioGroupDialog(activity, actions, -1, 0, cancelCallback = returnToList) { action ->
+                    if (helper.getEntry(entry.id) != entry) {
+                        activity.toast(R.string.phone_callback_unavailable)
+                        returnToList()
+                    } else if (action == 0) {
+                        activity.startCallIntent(entry.number)
                     } else {
-                        CallBackListDialog(activity)
+                        if (!helper.remove(entry.id)) activity.toast(R.string.phone_callback_unavailable)
+                        returnToList()
                     }
                 }
             }

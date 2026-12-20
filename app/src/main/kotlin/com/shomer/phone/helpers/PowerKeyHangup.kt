@@ -1,83 +1,41 @@
 package com.shomer.phone.helpers
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
-import android.telecom.Call
-import androidx.core.content.ContextCompat
 
-/**
- * The power (End) key always hangs up a call in progress, on any phone.
- *
- * Apps are never told about the power key, so two roads are taken:
- * - Android's own "Power button ends call" setting is switched on. Only a system app, or one given the
- *   WRITE_SECURE_SETTINGS permission over adb, may change it; elsewhere this quietly does nothing.
- * - During a call (not while it rings), the display going off is read as the power key, unless it went off for
- *   something else: the call screen itself, the phone at the ear, the screen timeout, or the flip closing as reported
- *   by a real flip sensor. On a phone with no flip sensor the flip closing can't be told apart from the power key, so
- *   closing it hangs up too.
- */
-class PowerKeyHangup(private val context: Context) {
-    companion object {
-        private const val INCALL_POWER_BUTTON_BEHAVIOR = "incall_power_button_behavior"
-        private const val INCALL_POWER_BUTTON_BEHAVIOR_HANGUP = 2
-        private const val SETTLE_MS = 500L
-        private const val FLIP_CLOSE_WINDOW_MS = 2_000L
+/** Let Android, not a screen-off heuristic, handle the red End/power key. */
+internal object PowerKeyHangup {
+    private const val INCALL_POWER_BUTTON_BEHAVIOR = "incall_power_button_behavior"
+    private const val HANG_UP = 2
 
-        fun trySystemSetting(context: Context) {
-            try {
-                val resolver = context.contentResolver
-                if (Settings.Secure.getInt(resolver, INCALL_POWER_BUTTON_BEHAVIOR, 1) != INCALL_POWER_BUTTON_BEHAVIOR_HANGUP) {
-                    Settings.Secure.putInt(resolver, INCALL_POWER_BUTTON_BEHAVIOR, INCALL_POWER_BUTTON_BEHAVIOR_HANGUP)
-                }
-            } catch (e: Exception) {
-                // not a system app and not granted over adb: the display fallback below still works
+    fun enableNativeWhenAllowed(context: Context) {
+        if (!CallPrivileges.canWriteSecureSettings(context)) return
+        runCatching {
+            val resolver = context.contentResolver
+            if (Settings.Secure.getInt(resolver, INCALL_POWER_BUTTON_BEHAVIOR, 1) != HANG_UP) {
+                Settings.Secure.putInt(resolver, INCALL_POWER_BUTTON_BEHAVIOR, HANG_UP)
             }
         }
     }
+}
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var registered = false
+internal object LidCallPolicy {
+    enum class Action { NONE, ANSWER, END }
 
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != Intent.ACTION_SCREEN_OFF) return
-            val offAt = SystemClock.elapsedRealtime()
-            if (!inCall() || FlipScreenFallback.screenOffByOther(context)) return
-            // a flip sensor may report the close a moment after the display went off
-            handler.postDelayed({
-                if (inCall() && FlipWatcher.lastRealCloseAt < offAt - FLIP_CLOSE_WINDOW_MS) {
-                    CallManager.reject()
-                }
-            }, SETTLE_MS)
-        }
-    }
-
-    private fun inCall() = CallManager.getPhoneState() != NoCall && CallManager.getState() != Call.STATE_RINGING
-
-    fun start() {
-        trySystemSetting(context)
-        if (registered) return
-        try {
-            ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
-            registered = true
-        } catch (e: Exception) {
-        }
-    }
-
-    fun stop() {
-        handler.removeCallbacksAndMessages(null)
-        if (registered) {
-            try {
-                context.unregisterReceiver(receiver)
-            } catch (e: Exception) {
-            }
-        }
-        registered = false
+    fun action(
+        open: Boolean,
+        confirmedLidSignal: Boolean,
+        ringing: Boolean,
+        inCall: Boolean,
+        openToAnswer: Boolean,
+        closeMode: Int,
+        speaker: Boolean
+    ): Action = when {
+        !confirmedLidSignal || !inCall -> Action.NONE
+        open && ringing && openToAnswer -> Action.ANSWER
+        !open && !ringing &&
+            (closeMode == FLIP_CLOSE_END_ALWAYS || (closeMode == FLIP_CLOSE_END_NOT_SPEAKER && !speaker)) ->
+            Action.END
+        else -> Action.NONE
     }
 }

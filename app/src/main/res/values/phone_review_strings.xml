@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_choose_calling_line">Choose calling line</string>
+    <string name="phone_history_export_too_many">Call history exceeds the backup limit. No partial backup was saved.</string>
+    <string name="phone_cover_caller_signal">Allow caller ID on a supported cover screen</string>
+    <string name="phone_history_backup_legacy">Older archive entries without caller privacy information are exported without names or numbers. Live call history is not changed.</string>
+    <string name="phone_contacts_review_import_result">Added or updated %1$d contacts. %2$d already present, %3$d could not be imported.</string>
+    <string name="phone_recording_save_unverified">Could not verify that the recording was saved.</string>
+</resources>

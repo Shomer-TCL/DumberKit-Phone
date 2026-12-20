@@ -11,6 +11,7 @@ import com.google.gson.reflect.TypeToken
 import org.fossify.commons.helpers.BaseConfig
 import org.fossify.commons.helpers.TAB_CALL_HISTORY
 import org.fossify.commons.helpers.TAB_CONTACTS
+import org.fossify.commons.helpers.TAB_FAVORITES
 import com.shomer.phone.extensions.getPhoneAccountHandleModel
 import com.shomer.phone.extensions.putPhoneAccountHandle
 import com.shomer.phone.models.SpeedDial
@@ -22,6 +23,7 @@ class Config(context: Context) : BaseConfig(context) {
 
     companion object {
         fun newInstance(context: Context) = Config(context)
+        private val speedDialLock = Any()
     }
 
     private val regionHint: String by lazy {
@@ -36,22 +38,16 @@ class Config(context: Context) : BaseConfig(context) {
             .orEmpty()
     }
 
-    fun getSpeedDialValues(): ArrayList<SpeedDial> {
-        val speedDialType = object : TypeToken<List<SpeedDial>>() {}.type
-        val speedDialValues = Gson().fromJson<ArrayList<SpeedDial>>(speedDial, speedDialType) ?: ArrayList(1)
-        // 1 is always the voicemail: an old speed dial saved on it is left out
-        speedDialValues.removeAll { it.id < MIN_SPEED_DIAL_CODE || it.id > MAX_SPEED_DIAL_CODE }
+    internal fun speedDialState() = SpeedDialCodec.decode(speedDial)
+    fun getSpeedDialValues(): ArrayList<SpeedDial> = speedDialState().values
 
-        // quick dial codes 2–99: hold the last digit of the code
-        for (i in MIN_SPEED_DIAL_CODE..MAX_SPEED_DIAL_CODE) {
-            val speedDial = SpeedDial(i, "", "")
-            if (speedDialValues.firstOrNull { it.id == i } == null) {
-                speedDialValues.add(speedDial)
-            }
-        }
-
-        speedDialValues.sortBy { it.id }
-        return speedDialValues
+    /** A checked private commit, updating only the selected slot(s). Call off main. */
+    internal fun updateSpeedDialSlots(changes: List<SpeedDial>): Boolean = synchronized(speedDialLock) {
+        val original = speedDial
+        val updated = SpeedDialCodec.update(original, changes) ?: return@synchronized false
+        if (prefs.edit().putString(SPEED_DIAL, updated).commit()) return@synchronized true
+        prefs.edit().putString(SPEED_DIAL, original).commit()
+        false
     }
 
     fun saveCustomSIM(number: String, handle: PhoneAccountHandle) {
@@ -132,8 +128,8 @@ class Config(context: Context) : BaseConfig(context) {
     }
 
     var showTabs: Int
-        // DumberKit: only the call history; the contacts list stays as a page reached from the menu, never a tab
-        get() = TAB_CALL_HISTORY or TAB_CONTACTS
+        // History remains the launch page. Contacts and Favorites are reached from the menu.
+        get() = TAB_CALL_HISTORY or TAB_CONTACTS or TAB_FAVORITES
         set(showTabs) = prefs.edit().putInt(SHOW_TABS, showTabs).apply()
 
     var groupSubsequentCalls: Boolean

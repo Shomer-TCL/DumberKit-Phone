@@ -19,4 +19,7 @@
     <string name="dpad_screen_off_admin_description">Turns the screen off during a call (2 seconds after it starts, and with the green key), so the ear can\'t touch anything; this phone has no proximity sensor. The app uses no other admin rights.</string>
     <string name="dpad_screen_off_setting">Turn the screen off during calls</string>
     <string name="dpad_screen_off_question">This phone has no proximity sensor, so during a call the screen stays on at the ear and the ear can pull down the status bar. Allow the app to turn the screen off during calls (2 seconds after the call starts, and with the green key)? Android asks for \"device admin\" rights for this, only to lock the screen.</string>
+    <string name="port_redial_needs_history">Allow call history access to use redial.</string>
+    <string name="port_redial_no_outgoing">No outgoing number to redial.</string>
+    <string name="port_redial_history_unavailable">Call history is unavailable.</string>
 </resources>

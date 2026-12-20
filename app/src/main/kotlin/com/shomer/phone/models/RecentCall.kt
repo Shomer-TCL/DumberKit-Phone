@@ -1,7 +1,5 @@
 package com.shomer.phone.models
 
-import android.telephony.PhoneNumberUtils
-import org.fossify.commons.extensions.normalizePhoneNumber
 import com.shomer.phone.extensions.getDayCode
 
 /**
@@ -23,18 +21,13 @@ data class RecentCall(
     val specificType: String,
     val isUnknownNumber: Boolean,
     val groupedCalls: MutableList<RecentCall>? = null,
+    @kotlinx.serialization.Transient val historyIdentity: HistoryIdentity? = null,
 ) : CallLogItem() {
     val dayCode = startTS.getDayCode()
 
     fun doesContainPhoneNumber(text: String): Boolean {
-        return if (text.toLongOrNull() != null) {
-            val normalizedText = text.normalizePhoneNumber()
-            PhoneNumberUtils.compare(phoneNumber.normalizePhoneNumber(), normalizedText) ||
-                    phoneNumber.contains(text) ||
-                    phoneNumber.normalizePhoneNumber().contains(normalizedText) ||
-                    phoneNumber.contains(normalizedText)
-        } else {
-            false
-        }
+        if (isUnknownNumber) return false
+        val query = com.shomer.phone.helpers.CallHistoryPolicy.digitsForSearch(text) ?: return false
+        return com.shomer.phone.helpers.CallHistoryPolicy.digitsForSearch(phoneNumber)?.contains(query) == true
     }
 }

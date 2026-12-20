@@ -5,6 +5,7 @@ import android.view.FocusFinder
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewConfiguration
 import android.widget.EditText
 import kotlin.math.roundToInt
 
@@ -24,46 +25,52 @@ fun isOk(keyCode: Int) = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == K
  * never clicks.
  */
 class OkHold {
-    private var pressed = false
-    private var held = false
+    private data class Press(
+        val view: View, val identity: Any?, val keyCode: Int, val inputDevice: Int,
+        val scanCode: Int, val source: Int, val downTime: Long, var held: Boolean = false
+    )
+    private var press: Press? = null
 
-    fun handle(event: KeyEvent, focused: View?): Boolean {
+    fun reset() { press = null }
+
+    fun handle(event: KeyEvent, focused: View?, identity: Any? = null): Boolean {
         if (!isOk(event.keyCode)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) reset()
             return false
         }
-
-        val handles = focused != null && focused !is EditText && focused.isEnabled && (focused.isClickable || focused.isLongClickable)
-        if (!handles) {
-            if (event.action == KeyEvent.ACTION_UP) {
-                pressed = false
-                held = false
-            }
-            return false
+        val target = focused?.takeIf {
+            it !is EditText && it.isAttachedToWindow && it.isShown && it.isEnabled &&
+                it.hasWindowFocus() && (it.isClickable || it.isLongClickable)
         }
+        val current = press
+        fun same(): Boolean = current != null && target === current.view && identity == current.identity &&
+            event.keyCode == current.keyCode && event.deviceId == current.inputDevice &&
+            event.scanCode == current.scanCode && event.source == current.source && event.downTime == current.downTime &&
+            !event.isCanceled
 
-        when (event.action) {
+        return when (event.action) {
             KeyEvent.ACTION_DOWN -> {
                 if (event.repeatCount == 0) {
-                    pressed = true
-                    held = false
-                } else if (pressed && !held) {
-                    held = true
-                    focused!!.performLongClick()
+                    press = target?.takeUnless { event.isCanceled }?.let {
+                        Press(it, identity, event.keyCode, event.deviceId, event.scanCode, event.source, event.downTime)
+                    }
+                } else if (!same()) {
+                    reset()
+                } else if (current != null && !current.held &&
+                    event.eventTime - current.downTime >= ViewConfiguration.getLongPressTimeout()
+                ) {
+                    current.held = true
+                    target?.performLongClick()
                 }
-                return true
+                current != null || target != null
             }
-
             KeyEvent.ACTION_UP -> {
-                val click = pressed && !held && !event.isCanceled
-                pressed = false
-                held = false
-                if (click) {
-                    focused!!.performClick()
-                }
-                return true
+                reset()
+                if (same() && current?.held == false) target?.performClick()
+                current != null || target != null
             }
+            else -> false
         }
-        return false
     }
 }
 
@@ -86,22 +93,20 @@ fun ViewGroup.pageStep(event: KeyEvent): Boolean {
     val direction = if (up) View.FOCUS_UP else View.FOCUS_DOWN
     val focused = findFocus()?.takeIf { it !== this }
     val next = FocusFinder.getInstance().findNextFocus(this, focused, direction)?.takeIf { it !== this }
-    if (next != null && gapTo(next, up) <= step) {
-        next.requestFocus(direction)
-        return true
-    }
-
-    val before = scrollY
-    scrollBy(0, if (up) -step else step)
-    if (scrollY == before) {
-        return false
-    }
-
-    if (focused != null && (gapTo(focused, true) >= 0 || gapTo(focused, false) >= 0)) {
-        // ScrollView and NestedScrollView only hand the focus to a child that is on screen, else keep it themselves
-        requestFocus(direction)
-    }
-    return true
+    return stepPageWithFocusFallback(
+        requestNearbyFocus = { next != null && gapTo(next, up) <= step && next.requestFocus(direction) },
+        scrollOneStep = {
+            val before = scrollY
+            scrollBy(0, if (up) -step else step)
+            scrollY != before
+        },
+        recoverOffscreenFocus = {
+            if (focused != null && (gapTo(focused, true) >= 0 || gapTo(focused, false) >= 0)) {
+                // ScrollView and NestedScrollView hand focus to an on-screen child or keep it themselves.
+                requestFocus(direction)
+            }
+        }
+    )
 }
 
 /** How far [view] lies beyond the visible part of this page, above it ([above]) or below it; <= 0 when it reaches in. */

@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import com.shomer.phone.BuildConfig
 import com.shomer.phone.helpers.*
 import org.fossify.commons.extensions.getSharedPrefs
 
@@ -18,7 +19,7 @@ import org.fossify.commons.extensions.getSharedPrefs
 class CallSettingsProvider : ContentProvider() {
 
     companion object {
-        const val AUTHORITY = "com.shomer.phone.settings"
+        const val AUTHORITY = "${BuildConfig.APPLICATION_ID}.settings"
         val OPTIONS: Uri = Uri.parse("content://$AUTHORITY/options")
 
         /** The options another app may read and change, with their type and default. */
@@ -68,13 +69,17 @@ class CallSettingsProvider : ContentProvider() {
     /** The same preferences file the phone app's Config reads and writes (BaseConfig.prefs). */
     private fun prefs() = context!!.getSharedPrefs()
 
+    private fun isSupported(key: String): Boolean =
+        key !in setOf(SHOW_RECORD_BUTTON, RECORD_EVERY_CALL) ||
+            context?.let(CallRecorder::canRecordCalls) == true
+
     override fun onCreate() = true
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
         val c = MatrixCursor(arrayOf("key", "type", "value"))
         val p = prefs()
         for ((key, spec) in KEYS) {
-            if (selection != null && selection != key) continue
+            if ((selection != null && selection != key) || !isSupported(key)) continue
             val v: Any = when (spec.first) {
                 'b' -> if (p.getBoolean(key, spec.second as Boolean)) 1 else 0
                 else -> p.getInt(key, spec.second as Int)
@@ -89,6 +94,7 @@ class CallSettingsProvider : ContentProvider() {
         val e = prefs().edit()
         var n = 0
         for (key in values.keySet()) {
+            if (!isSupported(key)) continue
             val v = clean(key, values.get(key)) ?: continue
             when (v) {
                 is Boolean -> e.putBoolean(key, v)

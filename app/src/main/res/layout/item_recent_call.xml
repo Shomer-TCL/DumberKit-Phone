@@ -106,6 +106,7 @@
 
                 <ImageView
                     android:id="@+id/item_recents_type"
+                    android:importantForAccessibility="no"
                     android:layout_width="@dimen/dpad_recents_small_icon_size"
                     android:layout_height="@dimen/dpad_recents_small_icon_size"
                     android:padding="@dimen/tiny_margin"

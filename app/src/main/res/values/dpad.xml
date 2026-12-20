@@ -2,6 +2,7 @@
 <resources>
     <item name="dpad_touch_blocker" type="id" />
     <item name="dpad_focus_prepared" type="id" />
+    <item name="dpad_focus_retry" type="id" />
     <item name="dpad_call" type="id" />
     <item name="dpad_toggle_favorite" type="id" />
     <item name="dpad_edit" type="id" />
@@ -168,9 +169,9 @@
 
     <!-- one round icon of the call screen's D-pad diamond -->
     <style name="PortCallPadIcon">
-        <item name="android:layout_width">@dimen/port_call_pad_icon_size</item>
-        <item name="android:layout_height">@dimen/port_call_pad_icon_size</item>
-        <item name="android:padding">@dimen/port_call_pad_icon_padding</item>
+        <item name="android:layout_width">@dimen/incall_diamond_icon_size</item>
+        <item name="android:layout_height">@dimen/incall_diamond_icon_size</item>
+        <item name="android:padding">@dimen/incall_diamond_icon_padding</item>
         <item name="android:scaleType">fitCenter</item>
         <item name="android:focusable">false</item>
     </style>

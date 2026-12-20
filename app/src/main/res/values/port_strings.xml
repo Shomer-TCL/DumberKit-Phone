@@ -107,12 +107,13 @@
     <string name="port_flip_close_end_always">Always</string>
     <string name="port_flip_close_end_not_speaker">Only when the speaker is off</string>
     <string name="port_flip_status">Flip sensor</string>
-    <string name="port_flip_status_none">None found. During a call, the screen going off counts as closing the flip, and coming back on while it rings as opening it</string>
+    <string name="port_flip_status_none">No sensor found. Automatic answer and hang-up need a real lid event; screen changes only affect the outer display.</string>
     <string name="port_flip_status_hinge">Hinge sensor: %s</string>
     <string name="port_flip_status_learning">%s, not set up yet: open the phone app once with the flip open</string>
     <string name="port_flip_status_ready">%s, set up</string>
     <string name="port_outer_screen_caller">Show the caller on the outside screen</string>
-    <string name="port_outer_screen_none">This phone doesn\'t let apps use its outside screen</string>
+    <string name="port_outer_screen_unverified">Outside caller display unavailable</string>
+    <string name="port_outer_screen_none">No verified outside screen. Caller details stay on the main screen.</string>
     <string name="port_outer_incoming">Incoming call</string>
     <string name="port_outer_ongoing">On a call</string>
 

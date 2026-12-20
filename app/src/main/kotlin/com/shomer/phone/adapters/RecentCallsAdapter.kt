@@ -11,6 +11,7 @@ import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
 import com.shomer.phone.helpers.CallBackLater
 import com.shomer.phone.helpers.CallRecorder
+import com.shomer.phone.helpers.HistoryRowState
 import android.graphics.drawable.Drawable
 import android.provider.CallLog.Calls
 import android.text.SpannableString
@@ -22,6 +23,7 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.SimpleItemAnimator
 import com.bumptech.glide.Glide
@@ -67,6 +69,7 @@ import com.shomer.phone.dialogs.NumberHistoryDialog
 import com.shomer.phone.dialogs.ShowGroupedCallsDialog
 import com.shomer.phone.dialogs.RecordingsDialog
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
+import com.shomer.phone.extensions.hasVerifiedSimPair
 import com.shomer.phone.extensions.callContactWithSimWithConfirmationCheck
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.isEmergencyNumberHere
@@ -75,6 +78,7 @@ import com.shomer.phone.extensions.startAddContactIntent
 import com.shomer.phone.extensions.startCallWithConfirmationCheck
 import com.shomer.phone.extensions.startContactDetailsIntent
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.RecentBlockTargets
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.listCardBackground
 import com.shomer.phone.helpers.dpadCardColor
@@ -85,6 +89,9 @@ import com.shomer.phone.models.CallLogItem
 import com.shomer.phone.models.RecentCall
 import org.joda.time.DateTime
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 class RecentCallsAdapter(
     activity: SimpleActivity,
@@ -127,15 +134,21 @@ class RecentCallsAdapter(
 
     override fun getActionMenuId() = R.menu.cab_recent_calls
 
+    private var cabVerifiedSlots = false
+
     override fun prepareActionMode(menu: Menu) {
         val hasMultipleSIMs = activity.areMultipleSIMsAvailable()
+        val slotsVerified = hasMultipleSIMs && activity.hasVerifiedSimPair()
+        cabVerifiedSlots = slotsVerified
         val selectedItems = getSelectedItems()
         val isOneItemSelected = selectedItems.size == 1
+        val canChooseLine = selectedItems.singleOrNull()?.isUnknownNumber == false
         val selectedNumber = "tel:${getSelectedPhoneNumber()}"
 
         menu.apply {
-            findItem(R.id.cab_call_sim_1).isVisible = hasMultipleSIMs && isOneItemSelected
-            findItem(R.id.cab_call_sim_2).isVisible = hasMultipleSIMs && isOneItemSelected
+            findItem(R.id.cab_call_sim_1).isVisible = hasMultipleSIMs && canChooseLine
+            findItem(R.id.cab_call_sim_1).setTitle(if (slotsVerified) R.string.call_from_sim_1 else R.string.phone_choose_calling_line)
+            findItem(R.id.cab_call_sim_2).isVisible = slotsVerified && canChooseLine
             findItem(R.id.cab_remove_default_sim).isVisible = isOneItemSelected && (activity.config.getCustomSIM(selectedNumber) ?: "") != ""
 
             findItem(R.id.cab_block_number).title = activity.getString(R.string.block_number)
@@ -153,7 +166,7 @@ class RecentCallsAdapter(
         }
 
         when (id) {
-            R.id.cab_call_sim_1 -> callContact(true)
+            R.id.cab_call_sim_1 -> callContact(if (cabVerifiedSlots) true else null)
             R.id.cab_call_sim_2 -> callContact(false)
             R.id.cab_remove_default_sim -> removeDefaultSIM()
             R.id.cab_block_number -> tryBlocking()
@@ -257,11 +270,12 @@ class RecentCallsAdapter(
         incomingMissedCallIcon = resources.getColoredDrawableWithColor(R.drawable.ic_call_missed_vector, missedCallColor)
     }
 
-    private fun callContact(useSimOne: Boolean) {
+    private fun callContact(useSimOne: Boolean?) {
         val phoneNumber = getSelectedPhoneNumber() ?: return
         val name = getSelectedName() ?: return
 
-        activity.callContactWithSimWithConfirmationCheck(phoneNumber, name, useSimOne)
+        if (useSimOne == null) (activity as SimpleActivity).startCallWithConfirmationCheck(phoneNumber, name, forceSimSelector = true)
+        else activity.callContactWithSimWithConfirmationCheck(phoneNumber, name, useSimOne)
     }
 
     private fun callContact() {
@@ -277,37 +291,41 @@ class RecentCallsAdapter(
         finishActMode()
     }
 
-    private fun tryBlocking() {
-        // blocking is part of the phone app here, not a paid extra
-        askConfirmBlock()
-    }
+    private fun tryBlocking() = askConfirmBlock(getSelectedItems())
 
-    private fun askConfirmBlock() {
-        val numbers = TextUtils.join(", ", getSelectedItems().distinctBy { it.phoneNumber }.map { it.phoneNumber })
-        val baseString = R.string.block_confirmation
-        val question = String.format(resources.getString(baseString), numbers)
-
-        ConfirmationDialog(activity, question) {
-            blockNumbers()
-        }
-    }
-
-    private fun blockNumbers() {
-        if (selectedKeys.isEmpty()) {
+    private fun askConfirmBlock(calls: List<RecentCall>) {
+        val targets = RecentBlockTargets.capture(calls.map { call -> call.phoneNumber.takeUnless { call.isUnknownNumber } })
+        if (targets.numbers.isEmpty()) {
+            activity.toast(R.string.port_phone_no_action_number)
             return
         }
+        val question = resources.getString(R.string.block_confirmation, targets.numbers.joinToString(", "))
+        ConfirmationDialog(activity, question) {
+            if (!activity.isFinishing && !activity.isDestroyed) blockNumbers(targets)
+        }
+    }
 
-        val callsToBlock = getSelectedItems()
+    private fun blockSingleVisibleCall(call: RecentCall) {
+        if (currentList.none { it === call }) {
+            activity.toast(R.string.port_phone_no_action_number)
+            return
+        }
+        askConfirmBlock(listOf(call))
+    }
+
+    private fun blockNumbers(targets: RecentBlockTargets) {
         ensureBackgroundThread {
-            // an emergency number is never blocked, even when picked with others
-            callsToBlock.map { it.phoneNumber }.filterNot { activity.isEmergencyNumberHere(it) }.forEach { number ->
-                activity.addBlockedNumber(number)
-            }
+            // Keep the emergency check live, but never resolve targets from the current selection.
+            val eligible = targets.eligible { activity.isEmergencyNumberHere(it) }
+            eligible.forEach { number -> activity.addBlockedNumber(number) }
 
-            val recentCalls = currentList.toMutableList().also { it.removeAll(callsToBlock) }
             activity.runOnUiThread {
-                submitList(recentCalls)
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 finishActMode()
+                if (eligible.isNotEmpty()) {
+                    if (refreshItemsListener != null) refreshItemsListener.refreshItems(invalidate = true)
+                    else submitList(currentList.filterNot { it is RecentCall && it.phoneNumber in eligible })
+                }
             }
         }
     }
@@ -326,7 +344,7 @@ class RecentCallsAdapter(
     private fun showCallDetails() {
         val recentCall = getSelectedItems().firstOrNull() ?: return
         val recentCalls = recentCall.groupedCalls ?: listOf(recentCall)
-        ShowGroupedCallsDialog(activity, recentCalls)
+        ShowGroupedCallsDialog(activity as SimpleActivity, recentCalls)
     }
 
     private fun copyNumber() {
@@ -336,53 +354,42 @@ class RecentCallsAdapter(
     }
 
     private fun askConfirmRemove() {
+        val selected = getSelectedItems()
+        if (selected.isEmpty()) return
         ConfirmationDialog(activity, activity.getString(R.string.remove_confirmation)) {
-            activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
-                removeRecents()
-            }
+            requestDelete(selected)
         }
     }
 
-    private fun removeRecents() {
-        if (selectedKeys.isEmpty()) {
-            return
-        }
-
-        val callsToRemove = getSelectedItems()
-        val idsToRemove = ArrayList<Int>()
-        callsToRemove.forEach {
-            idsToRemove.add(it.id)
-            it.groupedCalls?.mapTo(idsToRemove) { call -> call.id }
-        }
-
-        RecentsHelper(activity).removeRecentCalls(idsToRemove) {
-            itemDelete(callsToRemove)
-            val recentCalls = currentList.toMutableList().also { it.removeAll(callsToRemove) }
-            activity.runOnUiThread {
-                refreshItemsListener?.refreshItems()
-                submitList(recentCalls)
-                finishActMode()
+    private fun requestDelete(calls: List<RecentCall>) {
+        activity.handlePermission(PERMISSION_WRITE_CALL_LOG) { granted ->
+            if (!granted) {
+                activity.toast(R.string.phone_history_delete_denied)
+                return@handlePermission
             }
-        }
-    }
-
-    /** Delete one row (with the calls grouped on it) from the history, after asking. */
-    private fun askConfirmRemoveCall(call: RecentCall) {
-        ConfirmationDialog(activity, activity.getString(R.string.remove_confirmation)) {
-            activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
-                val ids = ArrayList<Int>()
-                ids.add(call.id)
-                call.groupedCalls?.mapTo(ids) { it.id }
-                RecentsHelper(activity).removeRecentCalls(ids) {
-                    itemDelete(listOf(call))
-                    activity.runOnUiThread {
+            RecentsHelper(activity).removeRecentCalls(calls) { outcome ->
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (outcome.permissionDenied) {
+                        activity.toast(R.string.phone_history_delete_denied)
+                    } else if (outcome.failed > 0) {
+                        activity.toast(activity.getString(R.string.phone_history_delete_partial,
+                            outcome.deleted, outcome.failed))
+                    } else if (outcome.deleted > 0) {
+                        itemDelete(calls)
                         expandedCallId = NO_EXPANDED
-                        submitList(currentList.toMutableList().also { it.remove(call) })
-                        refreshItemsListener?.refreshItems()
+                        submitList(currentList.filterNot { it in calls })
                     }
+                    if (outcome.deleted > 0 || outcome.failed > 0) refreshItemsListener?.refreshItems(invalidate = true)
+                    finishActMode()
                 }
             }
         }
+    }
+
+    /** Delete one row and all of its displayed grouped calls, after asking. */
+    private fun askConfirmRemoveCall(call: RecentCall) {
+        ConfirmationDialog(activity, activity.getString(R.string.remove_confirmation)) { requestDelete(listOf(call)) }
     }
 
     /**
@@ -411,20 +418,27 @@ class RecentCallsAdapter(
     }
 
     private fun askConfirmRemoveNumber(call: RecentCall) {
+        if (call.isUnknownNumber) return
         val shown = if (activity.config.formatPhoneNumbers) call.phoneNumber.formatPhoneNumber() else call.phoneNumber
         ConfirmationDialog(activity, activity.getString(R.string.port_delete_number_calls_confirm, shown)) {
-            activity.handlePermission(PERMISSION_WRITE_CALL_LOG) {
-                NumberHistoryDialog.loadCallsForNumber(activity as SimpleActivity, call.phoneNumber) { calls ->
-                    RecentsHelper(activity).removeRecentCalls(calls.map { it.id }) {
-                        activity.runOnUiThread { refreshItemsListener?.refreshItems() }
-                    }
+            NumberHistoryDialog.loadCallsForNumber(activity as SimpleActivity, call.phoneNumber,
+                limit = RecentsHelper.MAX_HISTORY_READ) { matching ->
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (matching == null) activity.toast(R.string.port_redial_history_unavailable)
+                    else requestDelete(matching)
                 }
             }
         }
     }
 
     private fun findContactByCall(recentCall: RecentCall): Contact? {
-        return (activity as MainActivity).cachedContacts.find { it.name == recentCall.name && it.doesHavePhoneNumber(recentCall.phoneNumber) }
+        if (recentCall.isUnknownNumber) return null
+        val helper = RecentsHelper(activity)
+        val key = helper.exactNumber(recentCall.phoneNumber) ?: return null
+        return (activity as? MainActivity)?.cachedContacts?.filter { contact ->
+            contact.phoneNumbers.any { helper.exactNumber(it.value) == key }
+        }?.singleOrNull()
     }
 
     private fun launchContactDetailsIntent(contact: Contact?) {
@@ -434,7 +448,7 @@ class RecentCallsAdapter(
     }
 
     @SuppressLint("NotifyDataSetChanged")
-    fun updateItems(newItems: List<CallLogItem>, highlightText: String = "") {
+    fun updateItems(newItems: List<CallLogItem>, highlightText: String = "", committed: () -> Unit = {}) {
         if (refreshItemsListener != null) {
             callBackNumbers = CallBackLater(activity).getEntries().map { it.number }
         }
@@ -445,10 +459,11 @@ class RecentCallsAdapter(
                 recyclerView.post {
                     notifyDataSetChanged()
                 }
+                committed()
             }
             finishActMode()
         } else {
-            submitList(newItems)
+            submitList(newItems) { committed() }
         }
     }
 
@@ -466,11 +481,13 @@ class RecentCallsAdapter(
 
         activity.dpadPopupMenu(view).apply {
             inflate(R.menu.menu_recent_item_options)
+            val areMultipleSIMsAvailable = activity.areMultipleSIMsAvailable()
+            val slotsVerified = areMultipleSIMsAvailable && activity.hasVerifiedSimPair()
             menu.apply {
-                val areMultipleSIMsAvailable = activity.areMultipleSIMsAvailable()
                 findItem(R.id.cab_call).isVisible = !areMultipleSIMsAvailable && !call.isUnknownNumber
                 findItem(R.id.cab_call_sim_1).isVisible = areMultipleSIMsAvailable && !call.isUnknownNumber
-                findItem(R.id.cab_call_sim_2).isVisible = areMultipleSIMsAvailable && !call.isUnknownNumber
+                findItem(R.id.cab_call_sim_1).setTitle(if (slotsVerified) R.string.call_from_sim_1 else R.string.phone_choose_calling_line)
+                findItem(R.id.cab_call_sim_2).isVisible = slotsVerified && !call.isUnknownNumber
                 findItem(R.id.cab_send_sms).isVisible = !call.isUnknownNumber
                 findItem(R.id.cab_view_details).isVisible = contact != null && !call.isUnknownNumber
                 findItem(R.id.cab_add_number).isVisible = !call.isUnknownNumber
@@ -495,7 +512,7 @@ class RecentCallsAdapter(
 
                     R.id.cab_call_sim_1 -> {
                         executeItemMenuOperation(callId) {
-                            callContact(true)
+                            callContact(if (slotsVerified) true else null)
                         }
                     }
 
@@ -529,10 +546,7 @@ class RecentCallsAdapter(
                         }
                     }
 
-                    R.id.cab_block_number -> {
-                        selectedKeys.add(callId)
-                        tryBlocking()
-                    }
+                    R.id.cab_block_number -> blockSingleVisibleCall(call)
 
                     R.id.cab_remove -> {
                         selectedKeys.add(callId)
@@ -674,7 +688,9 @@ class RecentCallsAdapter(
                 SimpleContactsHelper(root.context).loadContactImage(call.photoUri, itemRecentsImage, call.name)
 
                 itemRecentsImage.apply {
-                    if (profileIconClick != null) {
+                    setOnClickListener(null)
+                    setOnLongClickListener(null)
+                    if (profileIconClick != null && !call.isUnknownNumber) {
                         setBackgroundResource(R.drawable.selector_clickable_circle)
 
                         setOnClickListener {
@@ -698,6 +714,15 @@ class RecentCallsAdapter(
                 }
 
                 itemRecentsType.setImageDrawable(drawable)
+                val stateLabel = when (HistoryRowState.fromCallType(call.type)) {
+                    HistoryRowState.INCOMING -> R.string.phone_history_state_incoming
+                    HistoryRowState.OUTGOING -> R.string.phone_history_state_outgoing
+                    HistoryRowState.MISSED -> R.string.phone_history_state_missed
+                    HistoryRowState.REJECTED -> R.string.phone_history_state_rejected
+                    null -> null
+                }
+                ViewCompat.setStateDescription(root, stateLabel?.let { resources.getString(it) })
+
 
                 overflowMenuIcon.beVisibleIf(showOverflowMenu)
                 overflowMenuIcon.drawable.apply {
@@ -859,8 +884,10 @@ class RecentCallsAdapter(
         }
     }
 
-        private fun bindShade(binding: ItemRecentCallBinding, call: RecentCall, contact: Contact?) {
+    private fun bindShade(binding: ItemRecentCallBinding, call: RecentCall, contact: Contact?) {
         val shade = binding.itemRecentsActions
+        val scope = Any()
+        shade.tag = scope
         if (shade.childCount > 0) {
             shade.removeAllViews()
         }
@@ -894,40 +921,33 @@ class RecentCallsAdapter(
             actions.add(R.string.port_number_history to { NumberHistoryDialog(simpleActivity, call.phoneNumber, shownName) })
             actions.add(R.string.port_call_back_later to { AddCallBackLaterDialog(simpleActivity, call.phoneNumber, shownName) })
         }
-        // the recordings made during this call (or the calls grouped on this row): play or delete them by keys
-        val recordings = CallRecorder.forCalls(activity, call.groupedCalls ?: listOf(call))
-        if (recordings.isNotEmpty()) {
-            actions.add(R.string.port_call_recording to {
-                RecordingsDialog(activity, only = recordings, onDone = { refreshShade(call) })
-            })
-        }
         // block straight from the list (asks first); unblocking stays in the menu's "Blocked numbers"
         if (!call.isUnknownNumber && isNougatPlus() && !activity.isEmergencyNumberHere(call.phoneNumber)) {
-            actions.add(R.string.block_number to {
-                selectedKeys.add(call.id)
-                tryBlocking()
-            })
+            actions.add(R.string.block_number to { blockSingleVisibleCall(call) })
         }
         actions.add(R.string.port_more_actions to { showPopupMenu(binding.overflowMenuAnchor, call) })
         addShadeViews(binding, call, actions)
+        // Don't delay opening or keyboard focus while MediaStore/Telecom are queried.
+        val snapshot = call.groupedCalls?.take(256) ?: listOf(call)
+        val context = activity.applicationContext
+        recordingLookup.execute {
+            val recordings = CallRecorder.forCalls(context, snapshot)
+            if (recordings.isEmpty()) return@execute
+            activity.runOnUiThread {
+                fun current() = !activity.isFinishing && !activity.isDestroyed && expandedCallId == call.id &&
+                    shade.tag === scope && shade.isShown && shade.isAttachedToWindow &&
+                    currentList.any { it === call }
+                if (!current()) return@runOnUiThread
+                addShadeAction(shade, R.string.port_call_recording) {
+                    if (current()) RecordingsDialog(activity, only = recordings, onDone = { refreshShade(call) })
+                }
+            }
+        }
     }
 
     private fun addShadeViews(binding: ItemRecentCallBinding, call: RecentCall, actions: List<Pair<Int, () -> Unit>>) {
         val shade = binding.itemRecentsActions
-        val padding = resources.getDimension(R.dimen.normal_margin).toInt()
-        actions.forEach { (title, action) ->
-            val view = TextView(activity).apply {
-                text = activity.getString(title)
-                setTextColor(textColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.9f)
-                setPadding(padding, padding / 2, padding, padding / 2)
-                isFocusable = true
-                isClickable = true
-                applyDpadFocusHighlight()
-                setOnClickListener { action() }
-            }
-            shade.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+        actions.forEach { (title, action) -> addShadeAction(shade, title, action) }
         shade.beVisible()
 
         if (focusShadeOnBind) {
@@ -938,6 +958,21 @@ class RecentCallsAdapter(
                 }
             }
         }
+    }
+
+    private fun addShadeAction(shade: ViewGroup, title: Int, action: () -> Unit) {
+        val padding = resources.getDimension(R.dimen.normal_margin).toInt()
+        val view = TextView(activity).apply {
+            text = activity.getString(title)
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.9f)
+            setPadding(padding, padding / 2, padding, padding / 2)
+            isFocusable = true
+            isClickable = true
+            applyDpadFocusHighlight()
+            setOnClickListener { action() }
+        }
+        shade.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun getAdjustedSimColor(simColor: Int): Int {
@@ -969,6 +1004,8 @@ class RecentCallsAdapter(
     }
 
     companion object {
+        private val recordingLookup = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
+            ArrayBlockingQueue(1), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
         private const val VIEW_TYPE_DATE = 0
         private const val VIEW_TYPE_CALL = 1
         private const val NO_EXPANDED = Int.MIN_VALUE

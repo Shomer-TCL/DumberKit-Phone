@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="port_softkey_audio">Audio</string>
+    <string name="port_audio_route_unavailable">Audio route no longer available.</string>
+</resources>

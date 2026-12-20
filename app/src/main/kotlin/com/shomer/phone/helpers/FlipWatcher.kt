@@ -21,22 +21,13 @@ import kotlin.math.max
  *   whenever a key of the inner keypad is pressed, since the keypad can only be pressed with the flip open;
  * - the "keyboard hidden" or "navigation hidden" change Android sends when a lid switch is set up to hide the keys.
  * Phones that keep the flip to themselves (some do) send none of these; then the display going off and on during a
- * call stands in for the flip (FlipScreenFallback), until Android reports a lid change itself.
+ * call is an unconfirmed hint for the outer display only, until Android reports a lid change itself.
  */
-class FlipWatcher(private val context: Context, private val onFlip: (open: Boolean) -> Unit) : SensorEventListener {
+class FlipWatcher(private val context: Context, private val onFlip: (open: Boolean, confirmedLidSignal: Boolean) -> Unit) : SensorEventListener {
     companion object {
         private const val HINGE_OPEN_DEGREES = 90f
         private const val LEARN_EVERY_MS = 30_000L
         private val NAME_HINTS = listOf("hall", "flip", "lid", "cover", "hinge")
-
-        /** When a real flip signal (sensor or lid change, not the display fallback) last said the flip closed. */
-        @Volatile
-        var lastRealCloseAt = 0L
-            private set
-
-        private fun markRealClose(open: Boolean) {
-            if (!open) lastRealCloseAt = android.os.SystemClock.elapsedRealtime()
-        }
 
         fun findSensor(context: Context): Sensor? {
             val manager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return null
@@ -101,6 +92,7 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private var sensor: Sensor? = null
     private var lastOpen: Boolean? = null
+    private var lastDisplayHint: Boolean? = null
     private var keyboardHidden = Configuration.HARDKEYBOARDHIDDEN_UNDEFINED
     private var navigationHidden = Configuration.NAVIGATIONHIDDEN_UNDEFINED
     private var fallback: FlipScreenFallback? = null
@@ -112,7 +104,13 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
         sensor = findSensor(context)
         sensor?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         if (sensor == null) {
-            fallback = FlipScreenFallback(context) { open -> changed(open) }.also { it.start() }
+            fallback = FlipScreenFallback(context) { open ->
+                // An inferred event must not consume the next genuine lid event.
+                if (lastDisplayHint != open) {
+                    lastDisplayHint = open
+                    onFlip(open, false)
+                }
+            }.also { it.start() }
         }
     }
 
@@ -122,6 +120,7 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
         sensorManager?.unregisterListener(this)
         sensor = null
         lastOpen = null
+        lastDisplayHint = null
     }
 
     /** From the service's onConfigurationChanged: a lid switch may show up as the keys being hidden or shown. */
@@ -129,12 +128,10 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
         if (configuration.hardKeyboardHidden != keyboardHidden && configuration.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_UNDEFINED) {
             keyboardHidden = configuration.hardKeyboardHidden
             stopFallback()
-            markRealClose(keyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO)
             changed(keyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO)
         } else if (configuration.navigationHidden != navigationHidden && configuration.navigationHidden != Configuration.NAVIGATIONHIDDEN_UNDEFINED) {
             navigationHidden = configuration.navigationHidden
             stopFallback()
-            markRealClose(navigationHidden == Configuration.NAVIGATIONHIDDEN_NO)
             changed(navigationHidden == Configuration.NAVIGATIONHIDDEN_NO)
         }
     }
@@ -152,7 +149,6 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
             }
             abs(value - openValue) <= max(0.5f, abs(openValue) * 0.25f)
         }
-        if (open != lastOpen) markRealClose(open)
         report(open)
     }
 
@@ -169,7 +165,7 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
         val previous = lastOpen
         lastOpen = open
         if (previous != open) {
-            onFlip(open)
+            onFlip(open, true)
         }
     }
 
@@ -178,7 +174,7 @@ class FlipWatcher(private val context: Context, private val onFlip: (open: Boole
         val previous = lastOpen
         lastOpen = open
         if (previous != null && previous != open) {
-            onFlip(open)
+            onFlip(open, true)
         }
     }
 }

@@ -19,83 +19,110 @@ class CallManager {
     companion object {
         @SuppressLint("StaticFieldLeak")
         var inCallService: InCallService? = null
-        private var call: Call? = null
+            private set
+        private var lastPrimary: Call? = null
+        private val call get() = rankedCalls().firstOrNull()
         private val calls = mutableListOf<Call>()
+        private val callbacks = java.util.IdentityHashMap<Call, Call.Callback>()
         private val listeners = CopyOnWriteArraySet<CallManagerListener>()
+        private val main = Handler(Looper.getMainLooper())
 
-        fun onCallAdded(call: Call) {
-            this.call = call
-            calls.add(call)
-            for (listener in listeners) {
-                listener.onPrimaryCallChanged(call)
+        /** All mutations and UI callbacks are on main, scoped to this exact binding. */
+        fun onCallAdded(owner: InCallService, call: Call, onChanged: () -> Unit) {
+            if (inCallService !== owner) {
+                clearBinding()
+                inCallService = owner
             }
-            call.registerCallback(object : Call.Callback() {
-                override fun onStateChanged(call: Call, state: Int) {
+            if (callbacks.containsKey(call)) return
+            val callback = object : Call.Callback() {
+                private fun isCurrent() = inCallService === owner && callbacks[call] === this
+                private fun changed() {
+                    if (!isCurrent()) return
                     updateState()
+                    onChanged()
                 }
 
-                override fun onDetailsChanged(call: Call, details: Call.Details) {
-                    updateState()
-                }
+                override fun onStateChanged(call: Call, state: Int) = changed()
+                override fun onDetailsChanged(call: Call, details: Call.Details) = changed()
+                override fun onParentChanged(call: Call, parent: Call?) = changed()
+                override fun onChildrenChanged(call: Call, children: MutableList<Call>) = changed()
+                override fun onConferenceableCallsChanged(call: Call, conferenceableCalls: MutableList<Call>) = changed()
+                override fun onCallDestroyed(call: Call) = changed()
 
-                override fun onConferenceableCallsChanged(call: Call, conferenceableCalls: MutableList<Call>) {
-                    updateState()
-                }
-
-                // the network says the other side put this call on hold (not every network sends it)
                 override fun onConnectionEvent(call: Call, event: String, extras: android.os.Bundle?) {
+                    if (!isCurrent()) return
                     when (event) {
                         Connection.EVENT_CALL_REMOTELY_HELD -> remotelyHeldCalls.add(call)
                         Connection.EVENT_CALL_REMOTELY_UNHELD -> remotelyHeldCalls.remove(call)
                         else -> return
                     }
-                    updateState()
+                    changed()
                 }
-            })
+            }
+            calls.add(call)
+            callbacks[call] = callback
+            call.registerCallback(callback, main)
+            updateState()
         }
 
         private val remotelyHeldCalls = mutableSetOf<Call>()
 
-        /** True when the other side has put the current call on hold. */
-        fun isRemotelyHeld() = call != null && call in remotelyHeldCalls
+        fun isRemotelyHeld() = call?.let { it in remotelyHeldCalls } == true
 
-        fun onCallRemoved(call: Call) {
+        fun onCallRemoved(owner: InCallService, call: Call): Boolean {
+            if (inCallService !== owner) return false
+            val callback = callbacks.remove(call) ?: return false
+            call.unregisterCallback(callback)
             remotelyHeldCalls.remove(call)
-            if (call == sleepTimerCall) {
-                setSleepTimer(0)
-            }
-            calls.remove(call)
+            cancelSleepTimer(call)
+            calls.removeAll { it === call }
+            for (listener in listeners) listener.onCallRemoved(call)
             updateState()
+            return true
         }
 
-        // ---- sleep timer: hang up this call by itself after a set time ----
-        private val sleepTimerHandler = Handler(Looper.getMainLooper())
-        private var sleepTimerCall: Call? = null
+        /** Telecom can unbind while its final callbacks are queued. Older services cannot clear a new binding. */
+        fun detach(owner: InCallService): Boolean {
+            if (inCallService !== owner) return false
+            clearBinding()
+            updateState()
+            return true
+        }
 
-        /** Wall clock time the call will be hung up at, 0 with no timer. */
-        var sleepTimerEndsAt = 0L
-            private set
-
-        fun setSleepTimer(minutes: Int) {
+        private fun clearBinding() {
+            dtmf.cancel()
+            callbacks.forEach { (target, callback) -> runCatching { target.unregisterCallback(callback) } }
+            callbacks.clear()
+            calls.clear()
+            remotelyHeldCalls.clear()
+            sleepTimers.clear()
             sleepTimerHandler.removeCallbacksAndMessages(null)
-            sleepTimerCall = null
-            sleepTimerEndsAt = 0L
-            val target = call ?: return
-            if (minutes <= 0) {
-                return
-            }
+            inCallService = null
+        }
 
+        private val sleepTimerHandler = Handler(Looper.getMainLooper())
+        private data class SleepTimer(val endsAt: Long, val task: Runnable)
+        private val sleepTimers = java.util.IdentityHashMap<Call, SleepTimer>()
+
+        fun sleepTimerEndsAtFor(target: Call): Long = sleepTimers[target]?.endsAt ?: 0L
+
+        fun setSleepTimer(target: Call, minutes: Int): Boolean {
+            if (!isPrimaryLive(target) || target.getStateCompat() !in setOf(Call.STATE_ACTIVE, Call.STATE_HOLDING)) return false
+            cancelSleepTimer(target)
+            if (minutes <= 0) return true
             val delay = minutes * 60_000L
-            sleepTimerCall = target
-            sleepTimerEndsAt = System.currentTimeMillis() + delay
-            sleepTimerHandler.postDelayed({
-                val state = target.getStateCompat()
-                if (state != Call.STATE_DISCONNECTED && state != Call.STATE_DISCONNECTING) {
-                    target.disconnect()
-                }
-                sleepTimerCall = null
-                sleepTimerEndsAt = 0L
-            }, delay)
+            val task = Runnable {
+                sleepTimers.remove(target)
+                if (isLiveAttached(target)) requestCallControl { target.disconnect() }
+                updateState()
+            }
+            sleepTimers[target] = SleepTimer(System.currentTimeMillis() + delay, task)
+            sleepTimerHandler.postDelayed(task, delay)
+            return true
+        }
+
+        private fun cancelSleepTimer(target: Call) {
+            sleepTimers.remove(target)?.let { sleepTimerHandler.removeCallbacks(it.task) }
         }
 
         fun onAudioStateChanged(audioState: CallAudioState) {
@@ -105,53 +132,27 @@ class CallManager {
             }
         }
 
-        /** True while a call is ringing, dialing, held or talking: the green key then goes back to it. */
-        fun hasActiveCall(): Boolean = getPhoneState() != NoCall
+        fun hasActiveCall(): Boolean = hasLiveCallForNotification()
+
+        fun hasAttachedCalls(owner: InCallService): Boolean = inCallService === owner && calls.isNotEmpty()
+
+        private fun rankedCalls() = CallTopology.rankedRoots(calls, lastPrimary, { it.getStateCompat() }, { it.parent })
 
         fun getPhoneState(): PhoneState {
-            return when (calls.size) {
-                0 -> NoCall
-                1 -> SingleCall(calls.first())
-                2 -> {
-                    val ringing = calls.find { it.getStateCompat() == Call.STATE_RINGING }
-                    if (ringing != null) {
-                        return TwoCalls(ringing, calls.first { it != ringing })
-                    }
-                    val active = calls.find { it.getStateCompat() == Call.STATE_ACTIVE }
-                    val newCall = calls.find { it.getStateCompat() == Call.STATE_CONNECTING || it.getStateCompat() == Call.STATE_DIALING }
-                    val onHold = calls.find { it.getStateCompat() == Call.STATE_HOLDING }
-                    if (active != null && newCall != null) {
-                        TwoCalls(newCall, active)
-                    } else if (newCall != null && onHold != null) {
-                        TwoCalls(newCall, onHold)
-                    } else if (active != null && onHold != null) {
-                        TwoCalls(active, onHold)
-                    } else {
-                        TwoCalls(calls[0], calls[1])
-                    }
-                }
+            val ranked = rankedCalls()
+            val primary = ranked.firstOrNull() ?: return NoCall
+            return ranked.getOrNull(1)?.let { TwoCalls(primary, it) } ?: SingleCall(primary)
+        }
 
-                else -> {
-                    val conference = calls.find { it.isConference() } ?: return NoCall
-                    val secondCall = if (conference.children.size + 1 != calls.size) {
-                        calls.filter { !it.isConference() }
-                            .subtract(conference.children.toSet())
-                            .firstOrNull()
-                    } else {
-                        null
-                    }
-                    if (secondCall == null) {
-                        SingleCall(conference)
-                    } else {
-                        val newCallState = secondCall.getStateCompat()
-                        if (newCallState == Call.STATE_ACTIVE || newCallState == Call.STATE_CONNECTING || newCallState == Call.STATE_DIALING) {
-                            TwoCalls(secondCall, conference)
-                        } else {
-                            TwoCalls(conference, secondCall)
-                        }
-                    }
-                }
-            }
+        internal fun isLiveAttached(target: Call): Boolean =
+            callbacks.containsKey(target) && CallTopology.isLive(target.getStateCompat())
+
+        internal fun isPrimaryLive(target: Call): Boolean = target === call && isLiveAttached(target)
+
+        fun canAddCall(): Boolean = inCallService?.canAddCall() == true
+
+        fun onCanAddCallChanged(canAdd: Boolean) {
+            for (listener in listeners) listener.onCanAddCallChanged(canAdd)
         }
 
         private fun getCallAudioState() = inCallService?.callAudioState
@@ -169,103 +170,118 @@ class CallManager {
 
         fun getCallAudioRoute() = AudioRoute.fromRoute(getCallAudioState()?.route)
 
-        fun setAudioRoute(newRoute: Int) {
-            inCallService?.setAudioRoute(newRoute)
+        fun isMuted(): Boolean = getCallAudioState()?.isMuted == true
+
+        fun setMuted(target: Call, muted: Boolean): Boolean {
+            val owner = inCallService ?: return false
+            if (!isPrimaryLive(target)) return false
+            return requestCallControl { owner.setMuted(muted) }
+        }
+
+        fun setAudioRouteFor(target: Call, route: Int): Boolean {
+            val owner = inCallService ?: return false
+            if (!isPrimaryLive(target)) return false
+            val mask = getCallAudioState()?.supportedRouteMask ?: return false
+            val supported = when (route) {
+                CallAudioState.ROUTE_WIRED_OR_EARPIECE -> mask and route != 0
+                else -> AudioRoute.fromRoute(route) != null && mask and route == route
+            }
+            return supported && requestCallControl { owner.setAudioRoute(route) }
         }
 
         private fun updateState() {
-            val primaryCall = when (val phoneState = getPhoneState()) {
-                is NoCall -> null
-                is SingleCall -> phoneState.call
-                is TwoCalls -> phoneState.active
-            }
-            var notify = true
-            if (primaryCall == null) {
-                call = null
-            } else if (primaryCall != call) {
-                call = primaryCall
-                for (listener in listeners) {
-                    listener.onPrimaryCallChanged(primaryCall)
-                }
-                notify = false
-            }
-            if (notify) {
-                for (listener in listeners) {
-                    listener.onStateChanged()
-                }
-            }
-
-            // remove all disconnected calls manually in case they are still here
-            calls.removeAll { it.getStateCompat() == Call.STATE_DISCONNECTED }
-        }
-
-        fun getPrimaryCall(): Call? {
-            return call
-        }
-
-        fun getConferenceCalls(): List<Call> {
-            return calls.find { it.isConference() }?.children ?: emptyList()
-        }
-
-        fun accept() {
-            call?.answer(VideoProfile.STATE_AUDIO_ONLY)
-        }
-
-        /** Another call is waiting: true while one rings and another goes on or is on hold. */
-        fun hasWaitingCall() = calls.size > 1 && getState() == Call.STATE_RINGING
-
-        /** Hangs up every other call, then answers the ringing one. */
-        fun acceptAndEndOthers() {
-            val ringing = call ?: return
-            calls.filter { it != ringing && it.getStateCompat() != Call.STATE_DISCONNECTED }.forEach { it.disconnect() }
-            ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
-        }
-
-        fun reject() {
-            if (call != null) {
-                val state = getState()
-                if (state == Call.STATE_RINGING) {
-                    call!!.reject(false, null)
-                } else if (state != Call.STATE_DISCONNECTED && state != Call.STATE_DISCONNECTING) {
-                    call!!.disconnect()
-                }
-            }
-        }
-
-        /** Declines a ringing call; Telecom has the default messages app send [message] to the caller. */
-        fun rejectWithMessage(message: String) {
-            if (call != null && getState() == Call.STATE_RINGING) {
-                call!!.reject(true, message)
+            val primary = call
+            dtmf.retainOnly(primary)
+            if (primary !== lastPrimary && primary != null) {
+                lastPrimary = primary
+                for (listener in listeners) listener.onPrimaryCallChanged(primary)
             } else {
-                reject()
+                lastPrimary = primary
+                for (listener in listeners) listener.onStateChanged()
             }
         }
 
+        internal fun hasLiveCallForNotification(): Boolean =
+            calls.any { CallTopology.isLive(it.getStateCompat()) }
+
+        fun getPrimaryCall(): Call? = call
+
+        fun getConferenceCalls(): List<Call> = rankedCalls().firstOrNull { it.isConference() }
+            ?.children?.filter(::isLiveAttached).orEmpty()
+
+        internal fun acceptRinging(target: Call): Boolean =
+            canAnswerWithoutEnding(target) &&
+                requestCallControl { target.answer(VideoProfile.STATE_AUDIO_ONLY) }
+
+        fun canAnswerWithoutEnding(target: Call): Boolean {
+            if (!isPrimaryLive(target) || target.getStateCompat() != Call.STATE_RINGING) return false
+            val others = rankedCalls().filterNot { it === target }.map {
+                it.getStateCompat() to it.hasCapability(Call.Details.CAPABILITY_HOLD)
+            }
+            return CallTopology.canAnswerWithoutEnding(others)
+        }
+
+        /** True when a separate live root is present; conference children aren't waiting calls. */
+        fun hasWaitingCall() = rankedCalls().let { it.size > 1 && it.first().getStateCompat() == Call.STATE_RINGING }
+
+        fun reject() { call?.let(::rejectExact) }
+
+        internal fun rejectExact(target: Call): Boolean =
+            isPrimaryLive(target) && requestCallControl {
+                if (target.getStateCompat() == Call.STATE_RINGING) target.reject(false, null)
+                else target.disconnect()
+            }
+
+        fun canToggleHold(): Boolean = call?.let(::canToggleHold) == true
+
+        private fun canToggleHold(target: Call): Boolean =
+            CallControlPolicy.canToggleHold(target.getStateCompat(), target.hasCapability(Call.Details.CAPABILITY_HOLD))
+
+        /** True means the request was sent, not that Telecom has changed the call state. */
         fun toggleHold(): Boolean {
-            val isOnHold = getState() == Call.STATE_HOLDING
-            if (isOnHold) {
-                call?.unhold()
-            } else {
-                call?.hold()
-            }
-            return !isOnHold
-        }
-
-        fun swap() {
-            if (calls.size > 1) {
-                calls.find { it.getStateCompat() == Call.STATE_HOLDING }?.unhold()
+            val target = call?.takeIf(::canToggleHold) ?: return false
+            return requestCallControl {
+                if (target.getStateCompat() == Call.STATE_HOLDING) target.unhold() else target.hold()
             }
         }
 
-        fun merge() {
-            val conferenceableCalls = call!!.conferenceableCalls
-            if (conferenceableCalls.isNotEmpty()) {
-                call!!.conference(conferenceableCalls.first())
-            } else {
-                if (call!!.hasCapability(Call.Details.CAPABILITY_MERGE_CONFERENCE)) {
-                    call!!.mergeConference()
-                }
+        fun canSwap(): Boolean = call?.let { swapTarget(it) != null } == true
+
+        private fun swapTarget(primary: Call): Call? = rankedCalls().firstOrNull {
+            it !== primary && CallControlPolicy.canSwap(primary.getStateCompat(), it.getStateCompat(),
+                it.hasCapability(Call.Details.CAPABILITY_HOLD))
+        }
+
+        fun swap(): Boolean {
+            val primary = call ?: return false
+            val target = swapTarget(primary) ?: return false
+            return requestCallControl { target.unhold() }
+        }
+
+        private fun conferenceableTarget(primary: Call): Call? = primary.conferenceableCalls.firstOrNull {
+            it !== primary && isLiveAttached(it)
+        }
+
+        fun canMerge(): Boolean = call?.let {
+            CallControlPolicy.canMerge(it.getStateCompat(), conferenceableTarget(it) != null,
+                it.hasCapability(Call.Details.CAPABILITY_MERGE_CONFERENCE))
+        } == true
+
+        fun merge(): Boolean {
+            val primary = call ?: return false
+            val other = conferenceableTarget(primary)
+            val canMergeConference = primary.hasCapability(Call.Details.CAPABILITY_MERGE_CONFERENCE)
+            if (!CallControlPolicy.canMerge(primary.getStateCompat(), other != null, canMergeConference)) return false
+            return requestCallControl {
+                if (other != null) primary.conference(other) else primary.mergeConference()
             }
+        }
+
+        private inline fun requestCallControl(action: () -> Unit): Boolean = try {
+            action()
+            true
+        } catch (_: RuntimeException) {
+            false
         }
 
         fun addListener(listener: CallManagerListener) {
@@ -278,11 +294,26 @@ class CallManager {
 
         fun getState() = getPrimaryCall()?.getStateCompat()
 
-        fun keypad(char: Char) {
-            call?.playDtmfTone(char)
-            Handler().postDelayed({
-                call?.stopDtmfTone()
-            }, DIALPAD_TONE_LENGTH_MS)
+        private val dtmfHandler = Handler(Looper.getMainLooper())
+        private val dtmf = DtmfPulseQueue(
+            toneMs = DIALPAD_TONE_LENGTH_MS,
+            gapMs = 70L,
+            schedule = { delay, action ->
+                val callback = Runnable { action() }
+                dtmfHandler.postDelayed(callback, delay)
+                val cancel: () -> Unit = { dtmfHandler.removeCallbacks(callback) }
+                cancel
+            },
+            isEligible = { target: Call -> target === call && target.getStateCompat() == Call.STATE_ACTIVE },
+            startTone = { target, digit -> requestCallControl { target.playDtmfTone(digit) } },
+            stopTone = { target -> requestCallControl { target.stopDtmfTone() } },
+        )
+
+        internal fun cancelPendingDtmf() = dtmf.cancel()
+
+        fun keypad(char: Char): Boolean {
+            val target = call ?: return false
+            return dtmf.enqueue(target, char)
         }
     }
 }
@@ -291,6 +322,8 @@ interface CallManagerListener {
     fun onStateChanged()
     fun onAudioStateChanged(audioState: AudioRoute)
     fun onPrimaryCallChanged(call: Call)
+    fun onCallRemoved(call: Call) {}
+    fun onCanAddCallChanged(canAdd: Boolean) {}
 }
 
 sealed class PhoneState
