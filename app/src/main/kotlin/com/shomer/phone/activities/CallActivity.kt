@@ -124,7 +124,7 @@ class CallActivity : SimpleActivity() {
     private var holdLabel = R.string.hold_call
     private var speakerState = ""
 
-    // a long call dims the screen (Android turns it off after the phone's screen timeout), Back or green lights it up
+    // a long call dims the screen (Android turns it off after the phone's screen timeout), the first in-call keypad press lights it up
     private val dimHandler = Handler(Looper.getMainLooper())
     private val recordTimerHandler = Handler(Looper.getMainLooper())
     private val shadeHandler = Handler(Looper.getMainLooper())
@@ -133,6 +133,8 @@ class CallActivity : SimpleActivity() {
     private var screenOffScheduled = false
     private var resumedAt = 0L
     private var screenDimLevel = SCREEN_BRIGHT
+    private data class DimWakePress(val deviceId: Int, val keyCode: Int, val downTime: Long)
+    private var dimWakePress: DimWakePress? = null
     private val isRinging get() = CallManager.getState() == Call.STATE_RINGING && !isCallEnded
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -640,6 +642,13 @@ class CallActivity : SimpleActivity() {
     // ---- keys ----
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // A wake-only key stays owned through repeats and release, even if another call starts ringing.
+        val wakeIdentity = DimWakePress(event.deviceId, event.keyCode, event.downTime)
+        if (dimWakePress == wakeIdentity) {
+            if (event.action == KeyEvent.ACTION_UP) dimWakePress = null
+            return true
+        }
+
         if (isRinging) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 ringingKeyDownTime = event.downTime
@@ -662,9 +671,24 @@ class CallActivity : SimpleActivity() {
             return true
         }
 
-        // dimmed: Back and the green key only light the screen up, the other keys also do their job
-        if (screenDimLevel != SCREEN_BRIGHT && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_CALL)) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
+        // A dimmed display wakes without also invoking an in-call action. Dedicated End and OS keys
+        // still work, so hanging up and changing volume do not require a second press.
+        val wakeOnlyKey = when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_CALL, KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_SOFT_LEFT, KeyEvent.KEYCODE_SOFT_RIGHT,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_POUND -> true
+            else -> false
+        }
+        if (screenDimLevel != SCREEN_BRIGHT && wakeOnlyKey) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !event.isCanceled) {
+                dimWakePress = wakeIdentity
+                optionPress.reset()
+                if (event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ||
+                    event.keyCode == KeyEvent.KEYCODE_STAR || event.keyCode == KeyEvent.KEYCODE_POUND
+                ) FlipWatcher.learnOpen(this)
                 setScreenDimLevel(SCREEN_BRIGHT)
                 restartDimTimer()
             }
