@@ -15,7 +15,7 @@ off inside the app by default.
 Contacts open in [Shomer Contacts](https://github.com/Shomer-TCL/DumberKit-Contacts) (`com.shomer.contacts`) when it
 is installed.
 
-## Normal APK vs. privileged Shomer ROM
+## ROM requirements
 
 | Capability | Normal signed APK | Privileged Shomer ROM |
 | --- | --- | --- |
@@ -24,6 +24,11 @@ is installed.
 | Change the system's power-button hang-up behavior | Not changed by the app. Use Android's own **Power button ends call** setting if available. | The app can configure it when granted secure-settings access. |
 | Flip sensors and outer display | Lid sensors depend on firmware. Phone does not draw caller details on an unverified outside display. | Same caller-display privacy rule; platform signing alone does not identify the cover panel. |
 | Calls page in Shomer Settings | Not part of the standalone experience. | Available to the approved companion app through the signature/privileged interface. |
+
+- For real phone integration, keep Android Telecom and the device telephony stack available. Choose Shomer Phone as the default dialer (`android.app.role.DIALER` on Android 10+); grant Contacts, phone and call-log access only for the features used. The `InCallService` is bound by Android, not by a companion app. Keep call notification channels and, on versions that ask, notification and full-screen access enabled for incoming-call presentation.
+- No `privapp-permissions` entry is required for a normal sideload. For **optional ROM-only call capture** and **power-button end-call configuration**, the source checks for `android.permission.CAPTURE_AUDIO_OUTPUT` and `android.permission.WRITE_SECURE_SETTINGS`, respectively. The ROM builder must use the selected build's platform permission policy: if granting via the privileged route, place the vetted production `com.shomer.phone` APK as a privileged app and add only intended permissions to its allowlist on the same partition. A manifest declaration, default-dialer role, or debug package does not grant them. Call capture also needs the microphone and supported firmware; no permission grant proves capture works.
+- Public contacts use Android's Contacts Provider. Optional access to **private** Shomer Contacts records requires matching release or debug package IDs, the same signing identity, Contacts permission, and explicit opt-in inside Shomer Contacts. Shomer Settings has a separate protected `com.shomer.phone.permission.CALL_SETTINGS` interface. Do not substitute a debug APK or bypass either companion check.
+- For the cover, Phone can post a private ringing notification signal when the user opts in. This APK does not render caller details on another display. A trusted ROM SystemUI consumer and a verified physical cover on the exact firmware are still required; arbitrary secondary displays, including AARE, are not the cover. Test the cover, lid behavior and notification privacy on the actual target phone.
 
 ## Keys
 
@@ -190,9 +195,8 @@ published locally, explicitly add `-PuseMavenLocal=true`; do not use that flag f
 FOSS debug/release compile and runtime classpaths and FOSS debug unit-test classpaths are locked in
 `app/gradle.lockfile`. After an intentional dependency update, run
 `./gradlew :app:dependencies --write-locks` and review changes to that file before committing it.
-The manual review workflow (when explicitly enabled and run) tests and builds both FOSS variants, then
-stores only an unsigned release review APK. It has read-only repository access and does not sign or publish
-a release. Review the exact changes and complete hardware acceptance before signing separately.
+
+**Android end-to-end checks** runs FOSS debug unit tests, installs the debug APK on a clean Android 11 AOSP emulator, and opens and edits a synthetic dial preview without calling. Run it manually from Actions. The workflow is read-only, does not build a release APK, and does not sign, upload, or publish anything. Release preparation remains manual; emulator results do not replace hardware acceptance.
 
 See [Flip 2 keypad acceptance](docs/flip2-dpad-checklist.md) before using Phone as the daily dialer, and
 [the cover-display evidence and AARE boundary](docs/flip2-cover-display.md) before enabling outside caller details.
