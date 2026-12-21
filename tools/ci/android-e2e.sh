@@ -39,6 +39,9 @@ adb shell wm dismiss-keyguard
 for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
   adb shell settings put global "$setting" 0
 done
+# The Flip 2's inner screen: 240x320 at about 120 dpi (pixel_2's 1080x1920 hides layout problems)
+adb shell wm size 240x320
+adb shell wm density 120
 
 shopt -s nullglob
 apks=(app/build/outputs/apk/foss/debug/*.apk)

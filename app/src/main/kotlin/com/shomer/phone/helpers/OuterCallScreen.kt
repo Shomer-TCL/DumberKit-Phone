@@ -38,6 +38,7 @@ import java.lang.ref.WeakReference
 object OuterCallScreen {
     private const val ACTION_CLAMSHELL_DOWN = "android.intent.action.CLAMSHELL_DOWN"
     private const val ACTION_CLAMSHELL_UP = "android.intent.action.CLAMSHELL_UP"
+    private const val CLAMSHELL_CHECK_MS = 500L
 
     // This build has no trusted runtime proof for a stock 4058G cover display.
     // Keep this unset until a specific firmware and physical identity have been verified.
@@ -60,13 +61,28 @@ object OuterCallScreen {
     private var clamshellRegistered = false
     private var displayListenerRegistered = false
 
+    // The receiver has to be exported (see startWatching), so any app could send these actions. A broadcast only
+    // counts once the inner display agrees with it (off = closed); it is checked a moment later, as the flip turns
+    // the display off or on around the same time.
     private val clamshellReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            when (intent.action) {
-                ACTION_CLAMSHELL_DOWN -> onFlip(open = false)
-                ACTION_CLAMSHELL_UP -> onFlip(open = true)
+            val open = when (intent.action) {
+                ACTION_CLAMSHELL_DOWN -> false
+                ACTION_CLAMSHELL_UP -> true
+                else -> return
             }
+            val app = context.applicationContext
+            mainHandler.postDelayed({
+                if (clamshellRegistered && innerDisplayOff(app) == !open) onFlip(open)
+            }, CLAMSHELL_CHECK_MS)
         }
+    }
+
+    private fun innerDisplayOff(context: Context): Boolean? = try {
+        val manager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        manager?.getDisplay(Display.DEFAULT_DISPLAY)?.let { it.state == Display.STATE_OFF }
+    } catch (e: Exception) {
+        null
     }
 
     /** Any display topology/state change can invalidate a previously proven target. */

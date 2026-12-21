@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.0.2] - unreleased
+Shomer port (package com.shomer.phone). The main changes since 1.0.1, from the commit history:
+
+### Added
+- Call recording, visual voicemail, blocked numbers, flip open/close handling and an outside-screen caller view
+  (drawn only on a proven built-in cover display)
+- Call history only on the main screen (Contacts and Favorites from the menu): day cards, action shade, filter strip,
+  search of the calls, per-number history, history kept past the phone's limit
+- Missed-call notification with Call back and Message; decline with a text message, editable quick replies
+- Call back later reminder list, call statistics, hang-up timer, call waiting and conference calls by keys
+- Dialer: hold 1 for voicemail, speed dial codes 2-99, *#06#, hold # for vibrate, assisted dialing abroad,
+  Hebrew letters for contact search, a default SIM for calls
+- "Call options" on the left soft key during a call; a D-pad diamond on the call screen
+- Export and import of contacts and call history
+- Softkey labels for the TCL flips; Shomer modern look; call options shared with Shomer Settings
+
+### Changed
+- Answer with the Call key or any key; Power (End) hangs up a call in progress
+- Recordings are saved in Music/phone-recordings
+- The DumberKit About screen is gone
+
+### Fixed
+- Many keypad focus, safety and privacy fixes from the Dec 10-15 audits (exact call and contact binding,
+  protected providers, private notifications, bounded imports and history)
+- On a dimmed call screen the first key press only lights the screen up
+
 ## [1.0.1] - 2026-10-16
 ### Fixed
 - The app crashed right after its first start on systems without Android's page for full-screen notifications
