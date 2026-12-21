@@ -26,9 +26,19 @@ def key(name):
     shell("input", "keyevent", "KEYCODE_" + name)
 
 
+def dump_screen():
+    # Like "uiautomator dump", minus its wait for an idle screen (see tools/ci/ShomerDump.java).
+    return subprocess.run(
+        ("adb", "shell", "CLASSPATH=/data/local/tmp/shomerdump.jar:/system/framework/uiautomator.jar "
+         "app_process /system/bin ShomerDump " + DUMP_PATH + " 240 320 2>&1"),
+        text=True, timeout=25, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.strip()
+
+
 def snapshot():
     shell("rm", "-f", DUMP_PATH)
-    shell("uiautomator", "dump", DUMP_PATH)
+    output = dump_screen()
+    if "dumped to" not in output:
+        raise subprocess.SubprocessError(output)
     return [
         node.attrib for node in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node")
         if node.get("package") == PACKAGE
@@ -54,7 +64,8 @@ def wait_until(what, condition, seconds=30):
         print(shell("dumpsys", "activity", "activities").count("\n"), "lines of activity state;",
               [line.strip() for line in shell("dumpsys", "activity", "activities").splitlines()
                if "mResumedActivity" in line or "topResumedActivity" in line][:2])
-        shell("uiautomator", "dump", DUMP_PATH)
+        shell("rm", "-f", DUMP_PATH)
+        print(dump_screen())
         for node in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node"):
             print("screen:", node.get("package"), node.get("resource-id", "").rsplit("/", 1)[-1],
                   node.get("class", "").rsplit(".", 1)[-1], repr(node.get("text", "")[:60]))

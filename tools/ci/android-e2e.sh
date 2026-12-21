@@ -53,4 +53,15 @@ apks=(app/build/outputs/apk/foss/debug/*.apk)
 adb shell svc data disable
 adb shell svc wifi disable
 adb install "${apks[0]}"
+# The dial screen redraws its blinking cursor every 530 ms, so "uiautomator dump" never sees
+# the idle second it waits for and writes nothing. Build a small dumper that reads the screen
+# through the same uiautomator classes without that wait.
+build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+dump_out="$RUNNER_TEMP/shomerdump"
+mkdir -p "$dump_out"
+javac -source 11 -target 11 -nowarn -cp "$ANDROID_HOME/platforms/android-36/android.jar" \
+  -d "$dump_out" tools/ci/ShomerDump.java
+"$build_tools/d8" --min-api 30 --lib "$ANDROID_HOME/platforms/android-36/android.jar" \
+  --output "$dump_out/shomerdump.jar" "$dump_out/ShomerDump.class"
+adb push "$dump_out/shomerdump.jar" /data/local/tmp/shomerdump.jar
 python3 tools/ci/android_smoke.py
