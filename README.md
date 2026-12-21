@@ -27,6 +27,34 @@ is installed.
 
 - For real phone integration, keep Android Telecom and the device telephony stack available. Choose Shomer Phone as the default dialer (`android.app.role.DIALER` on Android 10+); grant Contacts, phone and call-log access only for the features used. The `InCallService` is bound by Android, not by a companion app. Keep call notification channels and, on versions that ask, notification and full-screen access enabled for incoming-call presentation.
 - No `privapp-permissions` entry is required for a normal sideload. For **optional ROM-only call capture** and **power-button end-call configuration**, the source checks for `android.permission.CAPTURE_AUDIO_OUTPUT` and `android.permission.WRITE_SECURE_SETTINGS`, respectively. The ROM builder must use the selected build's platform permission policy: if granting via the privileged route, place the vetted production `com.shomer.phone` APK as a privileged app and add only intended permissions to its allowlist on the same partition. A manifest declaration, default-dialer role, or debug package does not grant them. Call capture also needs the microphone and supported firmware; no permission grant proves capture works.
+- **Privileged placement in the ROM.** Install the release `com.shomer.phone` APK as `/system/priv-app/ShomerPhone/` (Soong `android_app_import` with `privileged: true`, listed in `PRODUCT_PACKAGES`). With `ro.control_privapp_permissions=enforce` the phone does not boot unless every privileged permission in the manifest is on the allowlist, so ship this file as `/system/etc/permissions/privapp-permissions-com.shomer.phone.xml` (a `prebuilt_etc` with `sub_dir: "permissions"`, same partition as the APK):
+
+  ```xml
+  <?xml version="1.0" encoding="utf-8"?>
+  <permissions>
+      <privapp-permissions package="com.shomer.phone">
+          <!-- call recording: both sides of the call (CallPrivileges.canCaptureCallAudio) -->
+          <permission name="android.permission.CAPTURE_AUDIO_OUTPUT" />
+          <!-- the red End/power key hangs up: Android's own setting (CallPrivileges.canWriteSecureSettings) -->
+          <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+          <!-- visual voicemail: the carrier's voicemails, not only the app's own (VisualVoicemail) -->
+          <permission name="com.android.voicemail.permission.READ_VOICEMAIL" />
+          <permission name="com.android.voicemail.permission.WRITE_VOICEMAIL" />
+          <!-- requested in the manifest; no feature depends on it, listed so enforce mode boots -->
+          <permission name="android.permission.CALL_PRIVILEGED" />
+      </privapp-permissions>
+  </permissions>
+  ```
+
+  To keep a permission off instead, replace its line with `<deny-permission name="..." />`; leaving it out of the file is not allowed in enforce mode.
+- **Default dialer in the ROM.** Make Shomer Phone the default `android.app.role.DIALER` holder with a framework overlay (`frameworks/base/core/res/res/values/config.xml`):
+
+  ```xml
+  <string name="config_defaultDialer" translatable="false">com.shomer.phone</string>
+  ```
+
+  Android assigns the role on the first boot of a new image and grants the role's runtime permissions with it; the user can still change it in Settings → Apps → Default apps.
+- **Stock dialer.** Only one app should answer `android.telecom.InCallService` as the default. Either drop the stock dialer from `PRODUCT_PACKAGES` or add `overrides: ["Dialer"]` (the stock module name of the build, `Dialer` in AOSP) to the Shomer Phone module so the build leaves it out. The [device checklist](docs/flip2-dpad-checklist.md) keeps the stock dialer available as a fallback during acceptance; remove it only after the checklist passes on the phone.
 - Public contacts use Android's Contacts Provider. Optional access to **private** Shomer Contacts records requires matching release or debug package IDs, the same signing identity, Contacts permission, and explicit opt-in inside Shomer Contacts. Shomer Settings has a separate protected `com.shomer.phone.permission.CALL_SETTINGS` interface. Do not substitute a debug APK or bypass either companion check.
 - For the cover, Phone can post a private ringing notification signal when the user opts in. This APK does not render caller details on another display. A trusted ROM SystemUI consumer and a verified physical cover on the exact firmware are still required; arbitrary secondary displays, including AARE, are not the cover. Test the cover, lid behavior and notification privacy on the actual target phone.
 
