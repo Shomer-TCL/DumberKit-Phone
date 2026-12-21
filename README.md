@@ -44,7 +44,7 @@ The app opens on the call history with the newest call selected, ready for the g
 
 | Key | What it does |
 | --- | --- |
-| **Left soft key** (or **Menu**) | The menu: Contacts, search the call history, voicemail, call recordings, blocked numbers, calls to return, full call history, call statistics, the calls filter, clear the call history, settings, about (on the contacts: sort, filter, new contact) |
+| **Left soft key** (or **Menu**) | The menu: Contacts, search the call history, voicemail, call recordings, blocked numbers, calls to return, full call history, call statistics, the calls filter, clear the call history, settings (on the contacts: sort, filter, new contact) |
 | **Right soft key** | The dialer (during a call: back to the call) |
 | **0–9** | Start dialing a number with that digit |
 | **Call** (green key) | Call the selected call or contact (nothing selected: the dialer; during a call: back to the call) |
