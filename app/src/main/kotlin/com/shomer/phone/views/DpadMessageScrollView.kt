@@ -6,6 +6,7 @@ import android.util.AttributeSet
 import android.view.KeyEvent
 import android.widget.ScrollView
 import android.widget.TextView
+import org.fossify.commons.compose.extensions.FAKE_VERSION_APP_LABEL
 
 /**
  * Root of Commons' plain message dialog. Commons shows a "fake version, get the original from its website" warning in
@@ -16,7 +17,8 @@ class DpadMessageScrollView @JvmOverloads constructor(context: Context, attrs: A
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         val message = findViewById<TextView>(org.fossify.commons.R.id.message)?.text?.toString() ?: return
-        if (!message.contains("fake version", true)) {
+        // Commons' own (never translated) text, matched whole so no other message is ever closed
+        if (message.trim() != FAKE_VERSION_APP_LABEL) {
             return
         }
 
