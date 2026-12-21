@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.0.2] - unreleased
+## [0.1.0] - unreleased
 Shomer port (package com.shomer.phone). The main changes since 1.0.1, from the commit history:
 
 ### Added
