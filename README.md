@@ -66,9 +66,9 @@ The **left soft key** sends *SOFT_LEFT* and the **right soft key** *SOFT_RIGHT*;
 left one opens the menu (phones with a real **Menu** key can use that too). **Call** is the green key, **Back** the
 back arrow. On TCL flips the red **End** key is also the power key; whether it hangs up depends on the system setting and the install's privileges.
 
-The green key outside the app (on the home screen, or in another app that passes it on) opens the call screen
-during a call and the call history otherwise; a ringing call is answered by Android itself. In the dial pad it
-calls the typed number.
+The green key on the home screen opens the call screen during a call and the call history otherwise; a ringing
+call is answered by Android itself. In any other app that doesn't use the key it does nothing (Android passes it on
+as CALL_BUTTON, and the phone only acts when the home screen sent it). In the dial pad it calls the typed number.
 
 ### Call history and contacts
 

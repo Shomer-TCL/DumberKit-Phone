@@ -108,6 +108,7 @@ def main():
     wait_until("deleted keypad digit", lambda ui: has_number(ui, NUMBER))
     print("PASS: installed Phone, opened a synthetic number preview and edited it with keypad keys")
     incoming_call_screens()
+    green_key_only_on_home()
 
 
 CALLER = "5550123"
@@ -175,6 +176,75 @@ def incoming_call_screens():
     key("WAKEUP")
     shell("wm", "dismiss-keyguard")
     print("PASS: an incoming call opened the ringing screen (screen off)")
+
+
+MAIN_ACTIVITY = PACKAGE + "/com.shomer.phone.activities.MainActivity"
+CALL_BUTTON = PACKAGE + "/com.shomer.phone.activities.CallButtonActivity"
+
+
+def home_package():
+    out = shell("cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
+                "-c", "android.intent.category.HOME")
+    return out.splitlines()[-1].split("/")[0].strip()
+
+
+def phone_stays_closed(what, seconds=4):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        resumed = resumed_activity()
+        assert PACKAGE + "/" not in resumed, f"{what} opened Phone: {resumed!r}"
+        time.sleep(0.5)
+
+
+def wait_for_resumed(what, component, seconds=20):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if component in resumed_activity():
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"Timed out waiting for {what}; resumed: {resumed_activity()!r}")
+
+
+def back_home():
+    key("WAKEUP")
+    shell("wm", "dismiss-keyguard")
+    key("HOME")
+    home = home_package()
+    wait_for_resumed("the home screen", home + "/")
+    return home
+
+
+def green_key_only_on_home():
+    """The green Call key (CALL_BUTTON) opens Recent calls only from the home screen; from any other app, or a
+    sender that only claims to be the launcher, nothing opens."""
+    # The emulator's own dialer also answers CALL_BUTTON, which would show a chooser instead.
+    for stock in ("com.android.dialer",):
+        try:
+            shell("pm", "disable-user", "--user", "0", stock)
+        except subprocess.CalledProcessError:
+            pass
+    home = back_home()
+    output = shell("am", "start", "-n", CALL_BUTTON)
+    assert "Error:" not in output, output
+    phone_stays_closed("CALL_BUTTON from the shell")
+    output = shell("am", "start", "-n", CALL_BUTTON,
+                   "--eu", "android.intent.extra.REFERRER", "android-app://com.shomer.launcher",
+                   "--es", "android.intent.extra.REFERRER_NAME", "android-app://com.shomer.launcher")
+    assert "Error:" not in output, output
+    phone_stays_closed("CALL_BUTTON claiming to come from the launcher")
+    print("PASS: CALL_BUTTON from a non-home sender opened nothing")
+
+    start("-a", "android.settings.SETTINGS")
+    wait_for_resumed("Settings", "com.android.settings/")
+    key("CALL")
+    phone_stays_closed("the green key in Settings")
+    print("PASS: the green key in another app opened nothing")
+
+    back_home()
+    key("CALL")
+    wait_for_resumed(f"Recent calls from the green key on the home screen ({home})", MAIN_ACTIVITY)
+    print("PASS: the green key on the home screen opened Recent calls")
+    back_home()
 
 
 if __name__ == "__main__":

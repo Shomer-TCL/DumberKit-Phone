@@ -56,6 +56,12 @@
         <package android:name="com.shomer.contacts.debug" />
         <package android:name="com.shomer.contacts" />
 
+        <!-- CallButtonActivity: which app is the home screen -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+
         <!-- Required for loading contact accounts -->
         <intent>
             <action android:name="android.accounts.AccountAuthenticator" />
@@ -192,7 +198,7 @@
             android:screenOrientation="portrait"
             android:showOnLockScreen="true" />
 
-        <!-- The green Call key outside the phone app: the call screen during a call, else the call history -->
+        <!-- The green Call key on the home screen: the call screen during a call, else the call history (other apps: nothing) -->
         <activity
             android:name=".activities.CallButtonActivity"
             android:excludeFromRecents="true"

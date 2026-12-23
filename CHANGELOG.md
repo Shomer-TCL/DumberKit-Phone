@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.2] - unreleased
+### Fixed
+- The green key in another app (Messages, Settings, ...) no longer opens the call history or the call screen: only
+  the home screen does that
+
 ## [0.1.1] - unreleased
 ### Fixed
 - The TCL menu bar no longer covers the bottom of any screen, the call screen included
