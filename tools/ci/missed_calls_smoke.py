@@ -95,19 +95,22 @@ def kill_phone():
 
 
 def shade(wanted, what):
-    """Open the notification shade and return the middle of the first text there that matches."""
-    shell("cmd", "statusbar", "expand-notifications")
+    """Open the notification shade and return the middle of the first text there that matches, and the screen's width
+    (the emulator starts again at its own size, whatever "wm size" was)."""
     seen = []
-    for attempt in range(8):
+    for attempt in range(10):
+        if attempt % 3 == 0:
+            shell("cmd", "statusbar", "expand-notifications")
         time.sleep(1.5)
         output = shell("CLASSPATH=/data/local/tmp/shomerdump.jar:/system/framework/uiautomator.jar "
                        "app_process /system/bin ShomerDump - 240 320 all 2>&1")
         seen = [line.split("\t") for line in output.splitlines() if line.startswith("text\tcom.android.systemui\t")]
+        width, height = (max((int(line[at]) for line in seen), default=0) for at in (4, 5))
         for _, _, left, top, right, bottom, text in seen:
             if re.fullmatch(wanted, text, re.IGNORECASE) and int(bottom) > int(top) and int(right) > int(left):
-                return (int(left) + int(right)) // 2, (int(top) + int(bottom)) // 2
+                return (int(left) + int(right)) // 2, (int(top) + int(bottom)) // 2, width
         if attempt >= 2:
-            shell("input", "swipe", "120", "270", "120", "150", "300")
+            shell("input", "swipe", str(width // 2), str(height * 3 // 4), str(width // 2), str(height // 2), "300")
     raise AssertionError(f"No {what} in the notification shade: {seen or output[-1500:]}")
 
 
@@ -115,21 +118,21 @@ CARD = r"Missed call|\d+ missed calls"
 
 
 def swipe_card():
-    _, y = shade(CARD, "missed-call card")
-    shell("input", "swipe", "40", str(y), "235", str(y), "150")
+    _, y, width = shade(CARD, "missed-call card")
+    shell("input", "swipe", str(width // 6), str(y), str(width - 5), str(y), "200")
     time.sleep(3)
     shell("cmd", "statusbar", "collapse")
 
 
 def clear_all():
-    x, y = shade("Clear all", "Clear all")
+    x, y, _ = shade("Clear all", "Clear all")
     shell("input", "tap", str(x), str(y))
     time.sleep(3)
     shell("cmd", "statusbar", "collapse")
 
 
 def tap_card():
-    x, y = shade(CARD, "missed-call card")
+    x, y, _ = shade(CARD, "missed-call card")
     shell("input", "tap", str(x), str(y))
 
 
@@ -237,7 +240,7 @@ def history_left_open_is_not_seen():
     expect("notification with the history left open", card, "Missed call")
     reboot()
     expect("notification after the restart", card, "Missed call", 60)
-    x, y = shade("Call back", "Call back")
+    x, y, _ = shade("Call back", "Call back")
     shell("input", "tap", str(x), str(y))
     wait_until("the number in the dialpad", lambda ui: has_number(ui, "5550241"))
     expect("notification after Call back", card, None)
