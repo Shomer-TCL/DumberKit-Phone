@@ -4,6 +4,7 @@ import android.app.Activity
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import com.shomer.phone.helpers.RecentsCache
+import com.shomer.phone.helpers.TclMenuBar
 import com.bumptech.glide.Glide
 import com.google.i18n.phonenumbers.PhoneNumberUtil
 import com.google.i18n.phonenumbers.geocoding.PhoneNumberOfflineGeocoder
@@ -75,6 +76,8 @@ class App : FossifyApp() {
         // Commons warns about launchers losing a recolored icon (restore the "default green", reinstall from Google
         // Play) the first time the theme or icon color is picked; neither fits here, and it hid the theme list behind it
         baseConfig.wasAppIconCustomizationWarningShown = true
+        // no TCL "dead" soft-key strip over the bottom of any screen, the call screen included (see TclMenuBar)
+        TclMenuBar.install(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 // keys only: touches are ignored in every screen of the app

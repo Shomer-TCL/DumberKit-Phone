@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- DecorView tag: the TCL MenuBar layout guard is already on this window (TclMenuBar) -->
+    <item name="tcl_menu_bar_guard" type="id" />
+</resources>

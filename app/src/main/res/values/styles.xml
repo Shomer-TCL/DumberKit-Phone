@@ -1,6 +1,9 @@
 <resources>
 
-    <style name="AppTheme" parent="AppTheme.Base" />
+    <style name="AppTheme" parent="AppTheme.Base">
+        <!-- transparent: a TCL MenuBar that survives TclMenuBar is see-through, not a dead strip over our labels -->
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 
     <style name="DialpadButtonStyle">
         <item name="android:background">@drawable/pill_background</item>
