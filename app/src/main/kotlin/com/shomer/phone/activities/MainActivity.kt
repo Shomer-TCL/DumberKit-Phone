@@ -30,6 +30,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
+import com.shomer.phone.helpers.getAllContactsWithLocal
 import me.grantland.widget.AutofitHelper
 import org.fossify.commons.dialogs.ChangeViewTypeDialog
 import org.fossify.commons.dialogs.ConfirmationDialog
@@ -1531,7 +1532,8 @@ class MainActivity : SimpleActivity() {
             return
         }
         val allowedSources = config.ignoredContactSources.toSet()
-        ContactsHelper(this).getContacts(getAll = true, showOnlyContactsWithNumbers = true) { contacts ->
+        getAllContactsWithLocal { all ->
+            val contacts = all.filterTo(ArrayList()) { it.phoneNumbers.isNotEmpty() }
             if (SMT_PRIVATE !in allowedSources) {
                 runCatching {
                     getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use { cursor ->

@@ -1,8 +1,8 @@
 package com.shomer.phone.dialogs
 
 import androidx.appcompat.app.AlertDialog
+import com.shomer.phone.helpers.getAllContactsWithLocal
 import org.fossify.commons.extensions.*
-import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import org.fossify.commons.models.contacts.ContactSource
@@ -32,7 +32,6 @@ class FilterContactSourcesDialog(val activity: SimpleActivity, private val callb
     }
 
     private fun loadSources() {
-        val contactHelper = ContactsHelper(activity)
         activity.getContactSourcesWithLocal { sources ->
             val snapshot = sources.map { it.copy() }
             activity.runOnUiThread {
@@ -42,8 +41,9 @@ class FilterContactSourcesDialog(val activity: SimpleActivity, private val callb
             }
         }
 
-        contactHelper.getContacts(getAll = true, showOnlyContactsWithNumbers = true) { contacts ->
-            if (!activity.hasPermission(PERMISSION_READ_CONTACTS)) return@getContacts
+        activity.getAllContactsWithLocal { all ->
+            if (!activity.hasPermission(PERMISSION_READ_CONTACTS)) return@getAllContactsWithLocal
+            val contacts = all.filter { it.phoneNumbers.isNotEmpty() }
             val counts = runCatching {
                 contacts.groupingBy { it.source }.eachCount().toMutableMap().apply {
                     activity.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use { cursor ->

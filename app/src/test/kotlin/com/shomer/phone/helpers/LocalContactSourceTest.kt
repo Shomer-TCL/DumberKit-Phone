@@ -3,9 +3,14 @@ package com.shomer.phone.helpers
 import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.SORT_BY_FIRST_NAME
 import org.fossify.commons.models.PhoneNumber
+import org.fossify.commons.models.contacts.Address
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.models.contacts.ContactSource
+import org.fossify.commons.models.contacts.Email
+import org.fossify.commons.models.contacts.Event
 import org.fossify.commons.models.contacts.Group
+import org.fossify.commons.models.contacts.IM
+import org.fossify.commons.models.contacts.Organization
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -95,5 +100,47 @@ class LocalContactSourceTest {
         val row = LocalContactSource.shown(listOf(first, longer), visible, onlyWithNumbers = false, mergeDuplicates = true).single()
         assertEquals(2, row.id)
         assertEquals(family, row.groups)
+    }
+
+    private fun row(rawId: Int, mimetype: String, vararg data: String?, primary: Boolean = false) =
+        LocalContactSource.DetailRow(rawId, "vnd.android.cursor.item/$mimetype", primary, data.toList())
+
+    @Test fun accountLessContactsGetTheDetailsCommonsLeavesOut() {
+        val full = contact(1, "Full", "", number = null)
+        val empty = contact(2, "Empty", "", number = null)
+        LocalContactSource.fillDetails(
+            listOf(full, empty),
+            listOf(
+                row(1, "phone_v2", "(202) 555-0101", "2", null, "+12025550101", primary = true),
+                row(1, "phone_v2", "202-555-0102", "0", "Shop", null),
+                row(1, "email_v2", "full@example.com", "1", null),
+                row(1, "postal-address_v2", "1 Main St, Monsey", "1", null, "1 Main St", "PO 5", "Hill", "Monsey", "NY", "10952", "USA"),
+                row(1, "im", "handle", null, null, null, "-1", "Chat"),
+                row(1, "contact_event", "2001-02-03", "3"),
+                row(1, "note", "Ring twice"),
+                row(1, "nickname", "Fully"),
+                row(1, "organization", "Bakery", null, null, "Baker"),
+                row(1, "website", "example.com"),
+                row(1, "group_membership", "7"),
+                row(1, "group_membership", "8"),
+                row(1, "phone_v2", null, "2"),
+                row(99, "phone_v2", "2025550199", "2"),
+            ),
+            mapOf(7L to "Family"),
+        ) { it.filter(Char::isDigit) }
+
+        assertEquals(listOf(PhoneNumber("(202) 555-0101", 2, "", "+12025550101", true),
+            PhoneNumber("202-555-0102", 0, "Shop", "2025550102", false)), full.phoneNumbers)
+        assertEquals(listOf(Email("full@example.com", 1, "")), full.emails)
+        assertEquals(listOf(Address("1 Main St, Monsey", 1, "", "USA", "NY", "Monsey", "10952", "PO 5", "1 Main St", "Hill")), full.addresses)
+        assertEquals(listOf(IM("handle", -1, "Chat")), full.IMs)
+        assertEquals(listOf(Event("2001-02-03", 3)), full.events)
+        assertEquals("Ring twice", full.notes)
+        assertEquals("Fully", full.nickname)
+        assertEquals(Organization("Bakery", "Baker"), full.organization)
+        assertEquals(listOf("example.com"), full.websites)
+        assertEquals(listOf(Group(7L, "Family")), full.groups)
+        assertTrue(empty.phoneNumbers.isEmpty())
+        assertEquals(listOf(full), LocalContactSource.shown(listOf(full, empty), setOf(""), onlyWithNumbers = true, mergeDuplicates = true))
     }
 }
