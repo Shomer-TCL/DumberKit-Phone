@@ -219,7 +219,11 @@ internal fun Context.getContactSourcesWithLocal(callback: (ArrayList<ContactSour
  * filters and merges the same way with [LocalContactSource.shown]. The callback runs on the
  * main thread, as Commons' does.
  */
-internal fun Context.getVisibleContacts(onlyWithNumbers: Boolean, callback: (ArrayList<Contact>) -> Unit) {
+internal fun Context.getVisibleContacts(
+    onlyWithNumbers: Boolean,
+    mergeDuplicates: Boolean = baseConfig.mergeDuplicateContacts,
+    callback: (ArrayList<Contact>) -> Unit,
+) {
     val app = applicationContext
     ensureBackgroundThread {
         val config = app.baseConfig
@@ -228,7 +232,7 @@ internal fun Context.getVisibleContacts(onlyWithNumbers: Boolean, callback: (Arr
         app.getAllContactsWithLocal(ignored) { all ->
             ensureBackgroundThread {
                 val rows = runCatching {
-                    LocalContactSource.shown(all, visible, onlyWithNumbers, config.mergeDuplicateContacts)
+                    LocalContactSource.shown(all, visible, onlyWithNumbers, mergeDuplicates)
                 }.getOrDefault(ArrayList())
                 Handler(Looper.getMainLooper()).post { callback(rows) }
             }

@@ -39,17 +39,26 @@ class RecentsHelper(private val context: Context) {
     )
 
     private val resolver get() = context.contentResolver
-    private val region by lazy { runCatching {
+    private val homeCountry by lazy { runCatching {
         val phone = context.getSystemService(TelephonyManager::class.java)
-        listOf(phone?.simCountryIso, phone?.networkCountryIso, Locale.getDefault().country)
+        listOf(phone?.simCountryIso, phone?.networkCountryIso)
             .firstOrNull { !it.isNullOrBlank() }.orEmpty().uppercase(Locale.ROOT)
-    }.getOrDefault(Locale.getDefault().country) }
+    }.getOrDefault("") }
+    private val region by lazy { homeCountry.ifBlank { Locale.getDefault().country.uppercase(Locale.ROOT) } }
 
     fun exactNumber(number: String) =
         CallHistoryPolicy.exactNumber(number) { PhoneNumberUtils.formatNumberToE164(it, region) }
 
+    /** For matching a call to a contact, and for hiding the calls of hidden contacts. */
+    private fun nameKey(number: String) = CallHistoryPolicy.nameKey(number, homeCountry, ::exactNumber)
+
+    /** The contacts as last read by [getRecentCalls]. */
+    @Volatile private var latestCallers: CallerNames? = null
+
+    internal fun callerNames(contacts: List<Contact>) = CallerNames(contacts, ::nameKey)
+
     private fun contactsKey(contact: Contact): Set<String> =
-        contact.phoneNumbers.mapNotNull { exactNumber(it.value) }.toSet()
+        contact.phoneNumbers.mapNotNull { nameKey(it.value) }.toSet()
 
     private data class Visibility(val privateContacts: List<Contact>, val hidden: Set<String>, val blocked: ArrayList<org.fossify.commons.models.BlockedNumber>)
 
@@ -63,7 +72,7 @@ class RecentsHelper(private val context: Context) {
     }
 
     private fun allowed(call: RecentCall, visibility: Visibility): Boolean =
-        call.isUnknownNumber || (exactNumber(call.phoneNumber) !in visibility.hidden &&
+        call.isUnknownNumber || (nameKey(call.phoneNumber) !in visibility.hidden &&
             !context.isNumberBlocked(call.phoneNumber, visibility.blocked))
 
     private val projection = arrayOf(Calls._ID, Calls.NUMBER, Calls.CACHED_NAME, Calls.CACHED_PHOTO_URI,
@@ -147,8 +156,11 @@ class RecentsHelper(private val context: Context) {
                 return@ensureBackgroundThread callback(calls)
             }
             try {
-                context.getVisibleContacts(onlyWithNumbers = true) { contacts ->
-                    callback(runCatching { enrich(calls, contacts + privateContacts) }.getOrDefault(calls))
+                // Not merged: a second card with the same name can hold the number that called.
+                context.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { contacts ->
+                    ensureBackgroundThread {
+                        callback(runCatching { enrich(calls, contacts + privateContacts) }.getOrDefault(calls))
+                    }
                 }
             } catch (_: Exception) {
                 callback(calls)
@@ -169,25 +181,26 @@ class RecentsHelper(private val context: Context) {
         }
     }
 
+    /** Names every call from the contacts as they are now, so calls from before an import get their names too. */
     private fun enrich(calls: List<RecentCall>, contacts: List<Contact>): List<RecentCall> {
-        val owners = HashMap<String, MutableList<Contact>>()
-        contacts.forEach { contact ->
-            contactsKey(contact).forEach { owners.getOrPut(it) { ArrayList(1) }.add(contact) }
-        }
+        val callers = callerNames(contacts)
+        latestCallers = callers
+        return named(calls, callers)
+    }
 
-        return calls.map { call ->
+    private fun named(calls: List<RecentCall>, callers: CallerNames): List<RecentCall> =
+        calls.map { call ->
             if (call.isUnknownNumber) return@map call
-            val key = exactNumber(call.phoneNumber) ?: return@map call
-            val match = owners[key]?.singleOrNull() ?: return@map call
-            val exact = match.phoneNumbers.filter { exactNumber(it.value) == key }.singleOrNull()
+            val name = callers.name(call.phoneNumber) ?: return@map call
+            val match = callers.contact(call.phoneNumber) ?: return@map call.copy(name = name, photoUri = "")
+            val entry = callers.entry(match, call.phoneNumber)
             call.copy(
-                name = match.getNameToDisplay(),
+                name = name,
                 photoUri = match.photoUri,
-                specificNumber = exact?.value.orEmpty(),
-                specificType = exact?.let { context.getPhoneNumberTypeText(it.type, it.label) }.orEmpty()
+                specificNumber = entry?.value.orEmpty(),
+                specificType = entry?.let { context.getPhoneNumberTypeText(it.type, it.label) }.orEmpty()
             )
         }
-    }
 
     fun getGroupedRecentCalls(
         previousRecents: List<RecentCall> = emptyList(),
@@ -240,7 +253,9 @@ class RecentsHelper(private val context: Context) {
             index += page.size
             if (page.size < PROVIDER_PAGE) break
         }
-        return (live + archive).sortedByDescending { it.startTS }.drop(offset).take(limit)
+        // Archived calls keep the name they had when saved: name them like the calls still on the phone.
+        val archived = latestCallers?.takeIf { context.hasPermission(PERMISSION_READ_CONTACTS) }?.let { named(archive, it) } ?: archive
+        return (live + archived).sortedByDescending { it.startTS }.drop(offset).take(limit)
     }
 
     fun getHistoryForExport(callback: (Result<List<RecentCall>>) -> Unit) {

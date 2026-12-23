@@ -28,6 +28,29 @@ internal object CallHistoryPolicy {
         return e164(value)?.let { "e164:$it" } ?: ("digits:" + if (value.startsWith('+')) "+$digits" else digits)
     }
 
+    /** Countries that share the +1 numbering plan. */
+    private val PLUS_ONE = setOf("US", "CA", "PR", "AG", "AI", "AS", "BB", "BM", "BS", "DM", "DO", "GD", "GU", "JM", "KN",
+        "KY", "LC", "MP", "MS", "SX", "TC", "TT", "VC", "VG", "VI")
+
+    /**
+     * The key that puts a contact's name on a call: [exactNumber], except that a North American number is the same
+     * with +1, with 1 and with neither, also when the phone has no SIM or network to tell its country.
+     * [homeCountry] is the SIM's or network's country, blank when unknown.
+     */
+    fun nameKey(raw: String, homeCountry: String, exact: (String) -> String?): String? {
+        val value = raw.trim().removePrefix("tel:")
+        val digits = digitsForSearch(value)
+        if (digits != null && (homeCountry.isBlank() || homeCountry.uppercase(java.util.Locale.ROOT) in PLUS_ONE)) {
+            val national = when {
+                digits.length == 11 && digits[0] == '1' -> digits.drop(1)
+                digits.length == 10 && !value.startsWith('+') -> digits
+                else -> null
+            }
+            if (national != null && national[0] >= '2' && national[3] >= '2') return "e164:+1$national"
+        }
+        return exact(raw)
+    }
+
     fun <T> leafMatches(calls: List<T>, children: (T) -> List<T>?, predicate: (T) -> Boolean): List<T> =
         calls.flatMap { children(it) ?: listOf(it) }.filter(predicate)
 

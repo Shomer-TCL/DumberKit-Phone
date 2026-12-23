@@ -125,6 +125,7 @@ def main():
     incoming_call_screens()
     green_key_only_on_home()
     accountless_contacts_show_everywhere()
+    older_calls_get_names_after_an_import()
 
 
 CALLER = "5550123"
@@ -418,6 +419,69 @@ def accountless_contacts_show_everywhere():
     wait_until("the contact saved on speed dial 5", lambda ui: not resource(ui, "select_contact_list") and any(
         FAVORITE_NAME in node.get("text", "") for node in resource(ui, "speed_dial_label")))
     print("PASS: speed dial offers and saves the account-less contact", flush=True)
+
+
+# Calls first, contacts later: (number in the call log, [(contact, its number)], the name the call must then show).
+OLDER_CALLS = (
+    ("+12025550141", [("Olda Plus", "2025550141")], "Olda Plus"),
+    ("2025550142", [("Oldb Bare", "+12025550142")], "Oldb Bare"),
+    ("12025550143", [("Oldc One", "(202) 555-0143")], "Oldc One"),
+    ("(202) 555-0144", [("Oldd Marks", "+1 202-555-0144")], "Oldd Marks"),
+    ("2025550145", [("Olde Twice", "202-555-0145"), ("Olde Twice", "+12025550145")], "Olde Twice"),
+    ("+12025550146", [("Oldf Anna", "2025550146"), ("Oldf Boris", "2025550146")], "Oldf Anna / Oldf Boris"),
+)
+
+
+def recent_names(rows_wanted):
+    """The titles of the newest calls, top to bottom, moving down the list with the D-pad."""
+    names = []
+    for _ in range(3 * rows_wanted):
+        for node in resource(wait_until("the call history", lambda ui: resource(ui, "item_recents_name")), "item_recents_name"):
+            if node.get("text", "") not in names:
+                names.append(node.get("text", ""))
+        if len(names) >= rows_wanted + 2:
+            break
+        key("DPAD_DOWN")
+        time.sleep(0.4)
+    return names
+
+
+def assert_older_calls_named(when):
+    first = OLDER_CALLS[0][2]
+    wait_until(f"the name of an older call {when}", lambda ui: any(
+        first in node.get("text", "") for node in resource(ui, "item_recents_name")), seconds=45)
+    time.sleep(3)
+    names = recent_names(len(OLDER_CALLS))
+    print(f"Recent calls {when}:", names, flush=True)
+    for number, _, wanted in OLDER_CALLS:
+        assert any(wanted in name for name in names), f"{number} lacks the name {wanted!r} {when}: {names}"
+        assert not any(digits(name).endswith(digits(number)[-10:]) for name in names), f"{number} is unnamed {when}: {names}"
+    print(f"PASS: older calls in every number format show their contacts' names {when}", flush=True)
+
+
+def older_calls_get_names_after_an_import():
+    shell("am", "force-stop", PACKAGE)
+    now = int(shell("date", "+%s")) * 1000
+    for age, (number, _, _) in enumerate(OLDER_CALLS, start=1):
+        # As root: the shell user may not write the call log. Newest first in the order above.
+        shell("su", "0", "content", "insert", "--uri", "content://call_log/calls",
+              "--bind", "number:s:" + quoted(number), "--bind", f"date:l:{now - age * 1000}", "--bind", "type:i:1",
+              "--bind", "duration:i:30", "--bind", "presentation:i:1", "--bind", "new:i:0")
+    launcher()
+    wait_until("the older call without a name", lambda ui: any(
+        digits(node.get("text", "")).endswith("2025550141") for node in resource(ui, "item_recents_name")))
+    time.sleep(5)
+    ui = wait_until("the call history still open", lambda ui: resource(ui, "item_recents_name"))
+    assert not shows(ui, OLDER_CALLS[0][2]), "The call has a name before its contact exists"
+
+    # Phone stays open on Recent calls while the contacts arrive.
+    for _, contacts, _ in OLDER_CALLS:
+        for name, number in contacts:
+            add_accountless_contact(name, number)
+    assert_older_calls_named("with the list left open")
+    shell("am", "force-stop", PACKAGE)
+    launcher()
+    assert_older_calls_named("after reopening Phone")
 
 
 if __name__ == "__main__":

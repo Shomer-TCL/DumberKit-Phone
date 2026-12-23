@@ -408,9 +408,6 @@ class RecentsFragment(
 
     private fun findContactByCall(recentCall: RecentCall): Contact? {
         if (recentCall.isUnknownNumber) return null
-        val key = recentsHelper.exactNumber(recentCall.phoneNumber) ?: return null
-        return (activity as? MainActivity)?.cachedContacts?.filter { contact ->
-            contact.phoneNumbers.any { recentsHelper.exactNumber(it.value) == key }
-        }?.singleOrNull()
+        return (activity as? MainActivity)?.cachedCallers?.contact(recentCall.phoneNumber)
     }
 }

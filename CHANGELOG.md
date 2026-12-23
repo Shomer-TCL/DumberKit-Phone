@@ -4,6 +4,8 @@
 ### Fixed
 - Imported contacts (stored without an account) show again in Contacts, Favorites, Recent calls names, speed dial
   and dialpad search. The phone's own contacts storage hid them; "Phone storage" is now also in the contacts filter
+- Calls from before an import get the contact's name too, also in a call history that is open during the import. The
+  number matches with or without +1 and in any punctuation, and a contact saved twice or a shared number still has a name
 
 ## [0.1.2] - unreleased
 ### Fixed

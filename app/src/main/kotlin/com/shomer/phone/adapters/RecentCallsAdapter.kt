@@ -434,11 +434,7 @@ class RecentCallsAdapter(
 
     private fun findContactByCall(recentCall: RecentCall): Contact? {
         if (recentCall.isUnknownNumber) return null
-        val helper = RecentsHelper(activity)
-        val key = helper.exactNumber(recentCall.phoneNumber) ?: return null
-        return (activity as? MainActivity)?.cachedContacts?.filter { contact ->
-            contact.phoneNumbers.any { helper.exactNumber(it.value) == key }
-        }?.singleOrNull()
+        return (activity as? MainActivity)?.cachedCallers?.contact(recentCall.phoneNumber)
     }
 
     private fun launchContactDetailsIntent(contact: Contact?) {

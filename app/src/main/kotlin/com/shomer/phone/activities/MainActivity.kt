@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
@@ -14,6 +15,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.ContactsContract
 import android.telecom.Call
 import android.view.KeyEvent
 import android.view.Menu
@@ -26,6 +28,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -69,6 +72,7 @@ import com.shomer.phone.helpers.CALL_FILTER_ALL
 import com.shomer.phone.helpers.CALL_FILTER_MISSED
 import com.shomer.phone.helpers.AppForeground
 import com.shomer.phone.helpers.CallManager
+import com.shomer.phone.helpers.CallerNames
 import com.shomer.phone.helpers.CallManagerListener
 import com.shomer.phone.helpers.DialpadOpeningHandoff
 import com.shomer.phone.helpers.OpeningDigitKey
@@ -114,8 +118,20 @@ class MainActivity : SimpleActivity() {
     private var allowLeavingList = false
     private val backRowRecovery = BackRowRecovery()
     private val homeShortcutPress = HomeShortcutPress<HomeShortcutTarget>()
-    var cachedContacts: List<Contact> = emptyList()
+    internal var cachedCallers: CallerNames? = null
         private set
+    private val contactsChanged = Runnable {
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@Runnable
+        if (isSearchOpen) getRecentsFragment()?.refreshItems() else refreshItems()
+    }
+    private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        // An import saves many contacts in a row: refresh once it pauses. In the background, onResume refreshes.
+        override fun onChange(selfChange: Boolean) {
+            binding.root.removeCallbacks(contactsChanged)
+            binding.root.postDelayed(contactsChanged, CONTACTS_SETTLE_MS)
+        }
+    }
+    private var observingContacts = false
     private var contactsCacheGeneration = 0L
 
     private val firstRunPreferences by lazy { getSharedPreferences("phone_setup_prompts", MODE_PRIVATE) }
@@ -192,6 +208,11 @@ class MainActivity : SimpleActivity() {
         super.onResume()
         CallManager.addListener(callListener)
         updateCallSoftkey()
+        if (!observingContacts && hasPermission(PERMISSION_READ_CONTACTS)) {
+            observingContacts = runCatching {
+                contentResolver.registerContentObserver(ContactsContract.AUTHORITY_URI, true, contactsObserver)
+            }.isSuccess
+        }
         // the app is on the inner screen, so the flip is open: let the flip sensor learn its "open" value
         FlipWatcher.learnOpen(this)
         // a ringing call hidden with Back comes back when the phone app is opened
@@ -321,6 +342,8 @@ class MainActivity : SimpleActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        contentResolver.unregisterContentObserver(contactsObserver)
+        binding.root.removeCallbacks(contactsChanged)
         EventBus.getDefault().unregister(this)
     }
 
@@ -1142,6 +1165,9 @@ class MainActivity : SimpleActivity() {
     // ---- menu actions ----
 
     companion object {
+        /** How long the contacts must stay unchanged before the lists are read again. */
+        private const val CONTACTS_SETTLE_MS = 1500L
+
         /** The names of the kinds of calls the history can show, in the order of CALL_FILTER_*. */
         val callFilterNames = listOf(
             R.string.port_calls_all, R.string.port_calls_missed, R.string.port_calls_incoming,
@@ -1527,27 +1553,29 @@ class MainActivity : SimpleActivity() {
     fun cacheContacts() {
         val generation = ++contactsCacheGeneration
         if (!hasPermission(PERMISSION_READ_CONTACTS)) {
-            cachedContacts = emptyList()
+            cachedCallers = null
             getRecentsFragment()?.contactsLoaded()
             return
         }
         val allowedSources = config.ignoredContactSources.toSet()
-        getAllContactsWithLocal { all ->
-            val contacts = all.filterTo(ArrayList()) { it.phoneNumbers.isNotEmpty() }
-            if (SMT_PRIVATE !in allowedSources) {
-                runCatching {
-                    getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use { cursor ->
-                        contacts.addAll(MyContactsContentProvider.getContacts(this, cursor))
+        // Contacts the user hid stay out: their names must not show in the call history.
+        getAllContactsWithLocal(HashSet(allowedSources)) { all ->
+            ensureBackgroundThread {
+                val contacts = all.filterTo(ArrayList()) { it.phoneNumbers.isNotEmpty() }
+                if (SMT_PRIVATE !in allowedSources) {
+                    runCatching {
+                        getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use { cursor ->
+                            contacts.addAll(MyContactsContentProvider.getContacts(this, cursor))
+                        }
                     }
-                    contacts.sort()
                 }
-            }
-            val snapshot = contacts.toList()
-            runOnUiThread {
-                if (generation == contactsCacheGeneration && !isFinishing && !isDestroyed &&
-                    hasPermission(PERMISSION_READ_CONTACTS) && config.ignoredContactSources.toSet() == allowedSources) {
-                    cachedContacts = snapshot
-                    getRecentsFragment()?.contactsLoaded()
+                val callers = RecentsHelper(this).callerNames(contacts)
+                runOnUiThread {
+                    if (generation == contactsCacheGeneration && !isFinishing && !isDestroyed &&
+                        hasPermission(PERMISSION_READ_CONTACTS) && config.ignoredContactSources.toSet() == allowedSources) {
+                        cachedCallers = callers
+                        getRecentsFragment()?.contactsLoaded()
+                    }
                 }
             }
         }
