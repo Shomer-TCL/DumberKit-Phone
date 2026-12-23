@@ -14,7 +14,6 @@ import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.normalizeString
 import org.fossify.commons.extensions.underlineText
-import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import org.fossify.commons.helpers.SMT_PRIVATE
@@ -33,6 +32,7 @@ import com.shomer.phone.extensions.launchCreateNewContactIntent
 import com.shomer.phone.extensions.setupWithContacts
 import com.shomer.phone.extensions.startContactDetailsIntent
 import com.shomer.phone.interfaces.RefreshItemsListener
+import com.shomer.phone.helpers.getVisibleContacts
 
 class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerFragment<MyViewPagerFragment.LettersInnerBinding>(context, attributeSet),
     RefreshItemsListener {
@@ -119,7 +119,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
         }
         ensureBackgroundThread {
             try {
-                ContactsHelper(context).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
+                context.getVisibleContacts(onlyWithNumbers = true) { contacts ->
                     val snapshot = runCatching {
                         val private = if (SMT_PRIVATE in hidden) emptyList() else {
                             val cursor = context.getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)

@@ -39,7 +39,6 @@ import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
-import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.NavigationIcon
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
@@ -47,6 +46,7 @@ import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.PhoneNumber
 import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
+import com.shomer.phone.helpers.getVisibleContacts
 
 class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
     private val binding by viewBinding(ActivityManageSpeedDialBinding::inflate)
@@ -169,7 +169,7 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
 
         showContactsState(ContactsState.LOADING)
         try {
-            ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
+            getVisibleContacts(onlyWithNumbers = true) { contacts ->
                 ensureBackgroundThread {
                     val result = runCatching {
                         val privateCursor = getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)

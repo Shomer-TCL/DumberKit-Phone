@@ -13,7 +13,6 @@ import org.fossify.commons.extensions.getColorStateList
 import org.fossify.commons.extensions.getContrastColor
 import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.hasPermission
-import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.Converters
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
@@ -32,6 +31,7 @@ import com.shomer.phone.extensions.handleGenericContactClick
 import com.shomer.phone.extensions.setupWithContacts
 import com.shomer.phone.extensions.startContactDetailsIntent
 import com.shomer.phone.interfaces.RefreshItemsListener
+import com.shomer.phone.helpers.getVisibleContacts
 
 class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerFragment<MyViewPagerFragment.LettersInnerBinding>(context, attributeSet),
     RefreshItemsListener {
@@ -87,7 +87,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
             return
         }
         val ignored = context.baseConfig.ignoredContactSources.toSet()
-        ContactsHelper(context).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
+        context.getVisibleContacts(onlyWithNumbers = true) { contacts ->
             val privateFavorites = if (SMT_PRIVATE !in ignored) {
                 runCatching {
                     val cursor = context.getShomerContactsCursor(favoritesOnly = true, withPhoneNumbersOnly = true)

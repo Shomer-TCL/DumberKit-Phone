@@ -147,7 +147,7 @@ class RecentsHelper(private val context: Context) {
                 return@ensureBackgroundThread callback(calls)
             }
             try {
-                ContactsHelper(context).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
+                context.getVisibleContacts(onlyWithNumbers = true) { contacts ->
                     callback(runCatching { enrich(calls, contacts + privateContacts) }.getOrDefault(calls))
                 }
             } catch (_: Exception) {

@@ -35,7 +35,6 @@ import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
@@ -77,6 +76,7 @@ import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.models.SpeedDial
+import com.shomer.phone.helpers.getVisibleContacts
 
 /**
  * Dialing with the phone's keypad: the digits type the number (no on-screen dialpad, no keyboard), the contacts
@@ -583,8 +583,8 @@ class DialpadActivity : SimpleActivity() {
 
     private fun loadContacts() {
         val request = ++contactLoadGeneration
-        ContactsHelper(this).getContacts(showOnlyContactsWithNumbers = true) { contacts ->
-            if (isFinishing || isDestroyed) return@getContacts
+        getVisibleContacts(onlyWithNumbers = true) { contacts ->
+            if (isFinishing || isDestroyed) return@getVisibleContacts
             runOnUiThread {
                 if (request != contactLoadGeneration || isFinishing || isDestroyed) return@runOnUiThread
                 contactLoad?.cancel()

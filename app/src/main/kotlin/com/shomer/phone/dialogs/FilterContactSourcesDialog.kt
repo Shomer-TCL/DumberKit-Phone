@@ -15,6 +15,7 @@ import com.shomer.phone.helpers.ContactSourceSelection
 import com.shomer.phone.helpers.applyOwnedKeypadWindow
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.focusItem
+import com.shomer.phone.helpers.getContactSourcesWithLocal
 
 class FilterContactSourcesDialog(val activity: SimpleActivity, private val callback: () -> Unit) {
     private val binding by activity.viewBinding(DialogFilterContactSourcesBinding::inflate)
@@ -32,7 +33,7 @@ class FilterContactSourcesDialog(val activity: SimpleActivity, private val callb
 
     private fun loadSources() {
         val contactHelper = ContactsHelper(activity)
-        contactHelper.getContactSources { sources ->
+        activity.getContactSourcesWithLocal { sources ->
             val snapshot = sources.map { it.copy() }
             activity.runOnUiThread {
                 contactSources = ArrayList(snapshot)
