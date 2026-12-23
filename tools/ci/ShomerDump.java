@@ -1,5 +1,8 @@
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
+import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.File;
 
 /**
@@ -15,6 +18,10 @@ public final class ShomerDump {
         wrapper.getMethod("connect").invoke(shell);
         try {
             UiAutomation automation = (UiAutomation) wrapper.getMethod("getUiAutomation").invoke(shell);
+            if (args.length > 3) {
+                printAllWindows(automation);
+                return;
+            }
             AccessibilityNodeInfo root = null;
             for (int i = 0; i < 20 && root == null; i++) {
                 root = automation.getRootInActiveWindow();
@@ -29,5 +36,26 @@ public final class ShomerDump {
         } finally {
             wrapper.getMethod("disconnect").invoke(shell);
         }
+    }
+
+    /** The notification shade is never the active window: print the texts of every window, with their bounds. */
+    private static void printAllWindows(UiAutomation automation) throws Exception {
+        AccessibilityServiceInfo info = automation.getServiceInfo();
+        info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        automation.setServiceInfo(info);
+        Thread.sleep(700);
+        for (AccessibilityWindowInfo window : automation.getWindows()) print(window.getRoot());
+    }
+
+    private static void print(AccessibilityNodeInfo node) {
+        if (node == null) return;
+        CharSequence text = node.getText() != null ? node.getText() : node.getContentDescription();
+        if (text != null && node.isVisibleToUser()) {
+            Rect at = new Rect();
+            node.getBoundsInScreen(at);
+            System.out.println("text\t" + node.getPackageName() + "\t" + at.left + "\t" + at.top + "\t" + at.right
+                    + "\t" + at.bottom + "\t" + text.toString().replace('\n', ' '));
+        }
+        for (int i = 0; i < node.getChildCount(); i++) print(node.getChild(i));
     }
 }

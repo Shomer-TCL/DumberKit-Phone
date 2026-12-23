@@ -7,11 +7,9 @@ import re
 import subprocess
 import time
 import traceback
-import xml.etree.ElementTree as ET
 
-from android_smoke import (CALL_ACTIVITY, DUMP_PATH, PACKAGE, adb, bounds, dump_screen, has_number, key, launcher,
-                           quoted, resource, rows, settle_home, shell, wait_for_call_screen, wait_for_default_dialer,
-                           wait_until)
+from android_smoke import (CALL_ACTIVITY, PACKAGE, adb, has_number, key, launcher, quoted, resource, rows,
+                           settle_home, shell, wait_for_call_screen, wait_for_default_dialer, wait_until)
 
 UNSEEN = "type=3 AND new=1 AND is_read=0"
 CALLS = "content://call_log/calls"
@@ -96,49 +94,42 @@ def kill_phone():
     assert card() is not None, "Killing the process took the notification away"
 
 
-def shade(find, what):
-    """Open the notification shade and return the middle of the node that find picks."""
+def shade(wanted, what):
+    """Open the notification shade and return the middle of the first text there that matches."""
     shell("cmd", "statusbar", "expand-notifications")
-    deadline = time.monotonic() + 30
-    scrolls = 0
-    while time.monotonic() < deadline:
+    seen = []
+    for attempt in range(8):
         time.sleep(1.5)
-        shell("rm", "-f", DUMP_PATH)
-        if "dumped to" not in dump_screen():
-            continue
-        nodes = [node.attrib for node in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node")]
-        for node in nodes:
-            if find(node) and bounds(node):
-                left, top, right, bottom = bounds(node)
-                if bottom > top and right > left:
-                    return (left + right) // 2, (top + bottom) // 2
-        if scrolls < 4:
-            scrolls += 1
-            shell("input", "swipe", "120", "250", "120", "120", "300")
-    print("shade:", [(n.get("resource-id"), n.get("text"), n.get("bounds")) for n in nodes if n.get("text")])
-    raise AssertionError(f"No {what} in the notification shade")
+        output = shell("CLASSPATH=/data/local/tmp/shomerdump.jar:/system/framework/uiautomator.jar "
+                       "app_process /system/bin ShomerDump - 240 320 all 2>&1")
+        seen = [line.split("\t") for line in output.splitlines() if line.startswith("text\tcom.android.systemui\t")]
+        for _, _, left, top, right, bottom, text in seen:
+            if re.fullmatch(wanted, text, re.IGNORECASE) and int(bottom) > int(top) and int(right) > int(left):
+                return (int(left) + int(right)) // 2, (int(top) + int(bottom)) // 2
+        if attempt >= 2:
+            shell("input", "swipe", "120", "270", "120", "150", "300")
+    raise AssertionError(f"No {what} in the notification shade: {seen or output[-1500:]}")
 
 
-def on_card(node):
-    return bool(re.fullmatch(r"Missed call|\d+ missed calls", node.get("text", "")))
+CARD = r"Missed call|\d+ missed calls"
 
 
 def swipe_card():
-    _, y = shade(on_card, "missed-call card")
+    _, y = shade(CARD, "missed-call card")
     shell("input", "swipe", "40", str(y), "235", str(y), "150")
     time.sleep(3)
     shell("cmd", "statusbar", "collapse")
 
 
 def clear_all():
-    x, y = shade(lambda node: node.get("text", "").lower() == "clear all", "Clear all")
+    x, y = shade("Clear all", "Clear all")
     shell("input", "tap", str(x), str(y))
     time.sleep(3)
     shell("cmd", "statusbar", "collapse")
 
 
 def tap_card():
-    x, y = shade(on_card, "missed-call card")
+    x, y = shade(CARD, "missed-call card")
     shell("input", "tap", str(x), str(y))
 
 
@@ -246,7 +237,7 @@ def history_left_open_is_not_seen():
     expect("notification with the history left open", card, "Missed call")
     reboot()
     expect("notification after the restart", card, "Missed call", 60)
-    x, y = shade(lambda node: node.get("text", "").lower() == "call back", "Call back")
+    x, y = shade("Call back", "Call back")
     shell("input", "tap", str(x), str(y))
     wait_until("the number in the dialpad", lambda ui: has_number(ui, "5550241"))
     expect("notification after Call back", card, None)
@@ -256,6 +247,9 @@ def history_left_open_is_not_seen():
 
 
 def main():
+    # An empty history shows no list.
+    root_content("insert", "--uri", CALLS, "--bind", "number:s:5550200", "--bind", "date:l:1000", "--bind", "type:i:1",
+                 "--bind", "duration:i:30", "--bind", "presentation:i:1", "--bind", "new:i:0")
     failed = []
     for scenario in (several_dismissed_then_a_new_call, next_call_counts_from_one_without_a_restart,
                      newer_call_and_dead_process, history_opened_in_the_app, private_calls_and_opening_the_card,
