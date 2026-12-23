@@ -65,6 +65,9 @@ const val MISSED_CALL_ACTION_MESSAGE = PATH + "MISSED_CALL_MESSAGE"
 const val MISSED_CALL_ACTION_OPEN = PATH + "MISSED_CALL_OPEN"
 const val EXTRA_MISSED_NUMBER = "missed_number"
 const val EXTRA_SHOW_MISSED_CALLS = "show_missed_calls"
+
+/** MainActivity opens on the call history tab, with any open search closed (the green Call key, CallButtonActivity). */
+const val EXTRA_OPEN_CALL_HISTORY = "open_call_history"
 const val CALL_LOG_FILTER = "call_log_filter"
 const val QUICK_REPLIES = "quick_replies"
 const val CALL_FILTER_ALL = 0

@@ -192,6 +192,19 @@
             android:screenOrientation="portrait"
             android:showOnLockScreen="true" />
 
+        <!-- The green Call key outside the phone app: the call screen during a call, else the call history -->
+        <activity
+            android:name=".activities.CallButtonActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.CALL_BUTTON" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".activities.DialpadActivity"
             android:configChanges="keyboard|keyboardHidden|navigation"
@@ -200,11 +213,6 @@
             android:parentActivityName=".activities.MainActivity"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="stateHidden">
-
-            <intent-filter>
-                <action android:name="android.intent.action.CALL_BUTTON" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
 
             <intent-filter>
                 <action android:name="android.intent.action.DIAL" />

@@ -3,7 +3,9 @@
 ## [0.1.1] - unreleased
 ### Fixed
 - The TCL menu bar no longer covers the bottom of any screen, the call screen included
-- After dialing, the call screen opens instead of the dialer staying in front
+- After dialing, the call screen opens instead of the dialer staying in front: the call service now has the class
+  name the system's Telecom binds for the default dialer (com.android.incallui.InCallServiceImpl)
+- The green key on the home screen opens the call history, or the call screen during a call, instead of the dial pad
 - An incoming call shows its screen when the phone is locked or the flip is closed, and again once it's answered
   by opening the flip
 

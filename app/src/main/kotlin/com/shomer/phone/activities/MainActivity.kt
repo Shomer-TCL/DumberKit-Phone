@@ -72,6 +72,7 @@ import com.shomer.phone.helpers.CallManagerListener
 import com.shomer.phone.helpers.DialpadOpeningHandoff
 import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.helpers.SoftKeys
+import com.shomer.phone.helpers.EXTRA_OPEN_CALL_HISTORY
 import com.shomer.phone.helpers.EXTRA_SHOW_MISSED_CALLS
 import com.shomer.phone.helpers.FlipWatcher
 import com.shomer.phone.helpers.RecentsHelper
@@ -181,6 +182,8 @@ class MainActivity : SimpleActivity() {
         binding.viewPager.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         binding.viewPager.requestFocus()
         focusListAtStart()
+        // the app starts on the call history anyway (getDefaultTab)
+        intent?.removeExtra(EXTRA_OPEN_CALL_HISTORY)
         showMissedCallsIfAsked(intent)
     }
 
@@ -1386,6 +1389,10 @@ class MainActivity : SimpleActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_CALL_HISTORY, false)) {
+            intent.removeExtra(EXTRA_OPEN_CALL_HISTORY)
+            closeSearch(restoreList = false)
+        }
         showCallHistoryTab()
         showMissedCallsIfAsked(intent)
     }
