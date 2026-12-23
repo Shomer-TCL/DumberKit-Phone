@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.3] - unreleased
+### Fixed
+- Imported contacts (stored without an account) show again in Contacts, Favorites, Recent calls names, speed dial
+  and dialpad search. The phone's own contacts storage hid them; "Phone storage" is now also in the contacts filter
+
 ## [0.1.2] - unreleased
 ### Fixed
 - The green key in another app (Messages, Settings, ...) no longer opens the call history or the call screen: only
