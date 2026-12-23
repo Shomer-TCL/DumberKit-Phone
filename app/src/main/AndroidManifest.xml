@@ -46,7 +46,8 @@
         android:name="android.permission.USE_FINGERPRINT"
         tools:node="remove" />
 
-    <!-- Lets Shomer Settings read and change the call options (CallSettingsProvider) and open speed dial -->
+    <!-- Lets Shomer Settings read and change the call options (CallSettingsProvider) and open speed dial,
+         and the Shomer launcher send its Home holds (HomeShortcutActivity) -->
     <permission
         android:name="${applicationId}.permission.CALL_SETTINGS"
         android:protectionLevel="signature|privileged" />
@@ -138,6 +139,21 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+
+        <!-- The launcher's Home screen: hold 1-9 = that speed dial, hold # = ring / vibrate, as in the dial pad -->
+        <activity
+            android:name=".activities.HomeShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:permission="${applicationId}.permission.CALL_SETTINGS"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="com.shomer.phone.action.SPEED_DIAL" />
+                <action android:name="com.shomer.phone.action.TOGGLE_VIBRATE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".activities.ManageSpeedDialActivity"

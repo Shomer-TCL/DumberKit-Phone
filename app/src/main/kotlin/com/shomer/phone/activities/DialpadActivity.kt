@@ -58,6 +58,8 @@ import com.shomer.phone.helpers.MIN_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.DialpadOpeningHandoff
+import com.shomer.phone.helpers.HomeHoldHandoff
+import com.shomer.phone.helpers.toggleRingerVibrate
 import com.shomer.phone.extensions.parseTelPrefill
 import com.shomer.phone.helpers.DialpadNameKeys
 import com.shomer.phone.helpers.DialpadOpeningHold
@@ -140,6 +142,7 @@ class DialpadActivity : SimpleActivity() {
             openingHold.arm(DialpadOpeningHandoff.shared.claim(
                 intent.getStringExtra(DialpadOpeningHandoff.EXTRA_TOKEN), number, SystemClock.uptimeMillis()
             ))
+            claimHomeHold()
         }
         showNumber()
         binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { previous, current ->
@@ -190,6 +193,22 @@ class DialpadActivity : SimpleActivity() {
         setIntent(intent)
         if (checkDialIntent()) {
             numberChanged()
+        }
+        claimHomeHold()
+    }
+
+    /**
+     * A digit held on the launcher's Home screen (HomeShortcutActivity): type it, then do what holding it alone
+     * does here: 1 calls voicemail, 2-9 the speed dial saved on it; an empty slot leaves the digit typed.
+     */
+    private fun claimHomeHold() {
+        val digit = HomeHoldHandoff.shared.claim(intent.getStringExtra(HomeHoldHandoff.EXTRA_TOKEN), SystemClock.uptimeMillis())
+            ?: return
+        intent.removeExtra(HomeHoldHandoff.EXTRA_TOKEN)
+        setNumber(digit.toString())
+        binding.root.post {
+            if (isFinishing || isDestroyed || number != digit.toString()) return@post
+            if (digit == 1) callVoicemail() else speedDial()
         }
     }
 
@@ -775,37 +794,7 @@ class DialpadActivity : SimpleActivity() {
     }
 
     /** Ringer to vibrate, or from vibrate back to the mode it had before (ring, unless it was silent). */
-    private fun toggleVibrate() {
-        val audioManager = getSystemService(android.media.AudioManager::class.java) ?: return
-        val current = audioManager.ringerMode
-        val target = if (current == android.media.AudioManager.RINGER_MODE_VIBRATE) {
-            config.ringerBeforeVibrate.takeIf { it != android.media.AudioManager.RINGER_MODE_VIBRATE }
-                ?: android.media.AudioManager.RINGER_MODE_NORMAL
-        } else {
-            android.media.AudioManager.RINGER_MODE_VIBRATE
-        }
-        try {
-            audioManager.ringerMode = target
-        } catch (e: SecurityException) {
-            // leaving or entering silent counts as Do Not Disturb: Android asks for that access first
-            toast(R.string.port_vibrate_needs_dnd, android.widget.Toast.LENGTH_LONG)
-            try {
-                startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-            } catch (e: Exception) {
-            }
-            return
-        }
-        if (target == android.media.AudioManager.RINGER_MODE_VIBRATE) {
-            config.ringerBeforeVibrate = current
-        }
-        toast(
-            when (audioManager.ringerMode) {
-                android.media.AudioManager.RINGER_MODE_VIBRATE -> R.string.port_ringer_vibrate
-                android.media.AudioManager.RINGER_MODE_SILENT -> R.string.port_ringer_silent
-                else -> R.string.port_ringer_normal
-            }
-        )
-    }
+    private fun toggleVibrate() = toggleRingerVibrate()
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun callVoicemail() {
@@ -814,6 +803,8 @@ class DialpadActivity : SimpleActivity() {
             callStarted = true
             val telecomManager = getSystemService(android.telecom.TelecomManager::class.java)
             telecomManager.placeCall(Uri.fromParts(android.telecom.PhoneAccount.SCHEME_VOICEMAIL, "", null), Bundle())
+            // the call screen comes up from here too, not only from the call service (see DialerActivity)
+            runCatching { startActivity(CallActivity.getPlacedCallIntent(this)) }
         } catch (e: Exception) {
             callStarted = false
             toast(R.string.port_voicemail_failed)
