@@ -138,11 +138,29 @@ def end_incoming():
     time.sleep(2)
 
 
+def default_dialer():
+    # Android 11's "cmd role" has no get-role-holders; Telecom's shell command reports the holder.
+    try:
+        return shell("telecom", "get-default-dialer")
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def wait_for_default_dialer(seconds=20):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if default_dialer() == PACKAGE:
+            return
+        time.sleep(0.5)
+    roles = [line.strip() for line in shell("dumpsys", "role").splitlines() if "DIALER" in line or "holders" in line]
+    raise AssertionError(f"{PACKAGE} is not the default dialer: {default_dialer()!r}; roles: {roles[:12]}")
+
+
 def incoming_call_screens():
     """A synthetic incoming call on the emulator's simulated modem (no real network) must show the ringing
     screen, with the screen on and unlocked, and with the screen off (as when the flip is closed)."""
     shell("cmd", "role", "add-role-holder", "android.app.role.DIALER", PACKAGE)
-    assert PACKAGE in shell("cmd", "role", "get-role-holders", "android.app.role.DIALER")
+    wait_for_default_dialer()
     key("HOME")
     adb("emu", "gsm", "call", CALLER)
     wait_for_call_screen("the ringing screen with the screen on")
