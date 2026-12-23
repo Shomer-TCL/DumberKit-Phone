@@ -288,6 +288,8 @@
             </intent-filter>
         </receiver>
 
+        <receiver android:name=".receivers.MissedCallDismissReceiver" android:exported="false" />
+
         <receiver
             android:name=".receivers.ScreenOffAdminReceiver"
             android:description="@string/dpad_screen_off_admin_description"

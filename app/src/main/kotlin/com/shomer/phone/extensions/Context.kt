@@ -17,7 +17,6 @@ import org.fossify.commons.extensions.launchActivityIntent
 import org.fossify.commons.extensions.telecomManager
 import org.fossify.commons.helpers.KEY_PHONE
 import org.fossify.commons.helpers.isQPlus
-import org.fossify.commons.helpers.ensureBackgroundThread
 import com.shomer.phone.helpers.Config
 import com.shomer.phone.models.SIMAccount
 
@@ -62,17 +61,11 @@ internal fun Context.hasVerifiedSimPair(): Boolean {
 
 fun Context.areMultipleSIMsAvailable(): Boolean = getAvailableSIMCardLabels().size > 1
 
-fun Context.clearMissedCalls() {
-    ensureBackgroundThread {
-        try {
-            // notification cancellation triggers MissedCallNotifier.clearMissedCalls() which, in turn,
-            // should update the database and reset the cached missed call count in MissedCallNotifier.java
-            // https://android.googlesource.com/platform/packages/services/Telecomm/+/master/src/com/android/server/telecom/ui/MissedCallNotifierImpl.java#170
-            telecomManager.cancelMissedCallsNotification()
-        } catch (ignored: Exception) {
-        }
-    }
-}
+/**
+ * Resets the missed-call count Telecom keeps; it answers with a count of zero. With this app as the default dialer it
+ * leaves the call log alone, so the seen calls must be marked there first. Not for the main thread.
+ */
+fun Context.clearMissedCalls(): Boolean = runCatching { telecomManager.cancelMissedCallsNotification() }.isSuccess
 
 fun Context.canLaunchAccountsConfiguration(): Boolean {
     return Intent(TelecomManager.ACTION_CHANGE_PHONE_ACCOUNTS)

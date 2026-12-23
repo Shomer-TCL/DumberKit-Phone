@@ -37,11 +37,14 @@ import com.shomer.phone.helpers.CALL_FILTER_MISSED
 import com.shomer.phone.helpers.isMissedHistoryType
 import com.shomer.phone.helpers.CALL_FILTER_OUTGOING
 import com.shomer.phone.helpers.CallHistoryPolicy
+import com.shomer.phone.helpers.HistoryViewer
+import com.shomer.phone.helpers.MissedCallNotifier
 import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.helpers.RecentsSearchGeneration
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.interfaces.RefreshItemsListener
 import com.shomer.phone.models.CallLogItem
+import com.shomer.phone.models.HistoryIdentity
 import com.shomer.phone.models.RecentCall
 
 class RecentsFragment(
@@ -374,6 +377,7 @@ class RecentsFragment(
                     hasMoreHistory = !providerUnavailable && calls.sumOf { it.groupedCalls?.size ?: 1 } >= limit
                     allRecentCalls = if (stillAllowed) prepared else emptyList()
                     if (searchQuery == null) gotRecents(allRecentCalls) else updateSearchResult()
+                    acknowledgeShownCalls()
                     callback?.invoke()
                 }
             }
@@ -383,6 +387,16 @@ class RecentsFragment(
         } else {
             recentsHelper.getRecentCalls(queryLimit = limit, onUnavailable = { unavailable = true }, callback = delivered)
         }
+    }
+
+    /** The user is looking at the list, so its missed calls are seen: no card now, and none after a restart. */
+    fun acknowledgeShownCalls() {
+        val owner = activity as? MainActivity ?: return
+        if (!HistoryViewer.isPresent || !owner.isShowing(this) || searchQuery != null ||
+            callFilter !in listOf(CALL_FILTER_ALL, CALL_FILTER_MISSED)) return
+        val newest = allRecentCalls.filterIsInstance<RecentCall>().flatMap { it.groupedCalls ?: listOf(it) }
+            .maxOfOrNull { (it.historyIdentity as? HistoryIdentity.Live)?.rowId ?: 0 } ?: return
+        MissedCallNotifier(owner).historySeen(newest)
     }
 
     /** Rows bound before contacts had finished can be redrawn from the next snapshot. */

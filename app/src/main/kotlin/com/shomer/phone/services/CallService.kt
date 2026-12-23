@@ -12,6 +12,7 @@ import com.shomer.phone.extensions.getStateCompat
 import com.shomer.phone.extensions.isOutgoing
 import com.shomer.phone.extensions.keyguardManager
 import com.shomer.phone.extensions.powerManager
+import com.shomer.phone.helpers.HistoryViewer
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.CallCallerFingerprint
 import com.shomer.phone.helpers.CallNotificationManager
@@ -50,6 +51,7 @@ open class CallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
+        HistoryViewer.callCameOrWent()
         CallManager.onCallAdded(this, call, ::refreshCallSurfaces)
         refreshCallSurfaces()
         startFlipWatcher()
@@ -113,6 +115,7 @@ open class CallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
+        HistoryViewer.callCameOrWent()
         if (!CallManager.onCallRemoved(this, call)) return
         if (!CallManager.hasActiveCall()) {
             if (!CallManager.hasAttachedCalls(this)) releaseCallBinding() else refreshCallSurfaces()

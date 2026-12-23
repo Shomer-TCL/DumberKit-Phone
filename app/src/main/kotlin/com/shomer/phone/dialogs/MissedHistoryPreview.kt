@@ -60,7 +60,7 @@ internal fun MissedCallActionActivity.showMissedHistoryPreview(onShown: () -> Un
                     return@updateItems
                 }
                 list.focusItem(0, waitForLayout = true)
-                onShown() // The caller only acknowledges the original token, never this list's rows.
+                onShown() // The caller only acknowledges the calls its card covers, never this list's newer rows.
             }
         }
     }

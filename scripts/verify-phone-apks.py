@@ -54,7 +54,7 @@ def check(build_tools, apk, debug):
     false, true = "(type 0x12)0x0", "(type 0x12)0xffffffff"
     for name in ("DialerActivity", "CallActivity", "MissedCallActionActivity", "CallBackActionActivity"):
         attr(node("activity", namespace + "activities." + name), "exported", false)
-    for name in ("CallBackLaterReceiver", "CallBackBootReceiver", "CallActionReceiver"):
+    for name in ("CallBackLaterReceiver", "CallBackBootReceiver", "CallActionReceiver", "MissedCallDismissReceiver"):
         attr(node("receiver", namespace + "receivers." + name), "exported", false)
     attr(node("receiver", namespace + "receivers.MissedCallReceiver"),
          "permission", "android.permission.MODIFY_PHONE_STATE")

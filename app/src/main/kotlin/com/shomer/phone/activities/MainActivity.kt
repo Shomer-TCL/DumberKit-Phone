@@ -79,6 +79,7 @@ import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.helpers.SoftKeys
 import com.shomer.phone.helpers.EXTRA_OPEN_CALL_HISTORY
 import com.shomer.phone.helpers.EXTRA_SHOW_MISSED_CALLS
+import com.shomer.phone.helpers.HistoryViewer
 import com.shomer.phone.helpers.FlipWatcher
 import com.shomer.phone.helpers.RecentsHelper
 import com.shomer.phone.helpers.ClearHistoryFeedback
@@ -202,10 +203,12 @@ class MainActivity : SimpleActivity() {
         // the app starts on the call history anyway (getDefaultTab)
         intent?.removeExtra(EXTRA_OPEN_CALL_HISTORY)
         showMissedCallsIfAsked(intent)
+        if (savedInstanceState == null) HistoryViewer.userIsHere()
     }
 
     override fun onResume() {
         super.onResume()
+        if (CallManager.getState() != Call.STATE_RINGING) HistoryViewer.screenCameUp()
         CallManager.addListener(callListener)
         updateCallSoftkey()
         if (!observingContacts && hasPermission(PERMISSION_READ_CONTACTS)) {
@@ -955,6 +958,10 @@ class MainActivity : SimpleActivity() {
         // A held arrow may repeat while the list is just waiting for its next row to lay out.
         // Fresh navigation cancels; repeats don't drop the temporary focus anchor.
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (!HistoryViewer.isPresent) {
+                HistoryViewer.userIsHere()
+                getRecentsFragment()?.acknowledgeShownCalls()
+            }
             if (!isOk(event.keyCode)) cancelOkGesture()
             homeShortcutPress.reset()
             if (event.keyCode != KeyEvent.KEYCODE_BACK) backRowRecovery.reset()
@@ -1385,6 +1392,7 @@ class MainActivity : SimpleActivity() {
                         mainTabsHolder.getTabAt(position)?.select()
                         getAllFragments().forEach { it?.finishActMode() }
                         updateTabFocusability()
+                        if (tab == TAB_CALL_HISTORY) viewPager.post { getRecentsFragment()?.acknowledgeShownCalls() }
                     }
                 })
                 viewPager.onGlobalLayout {
@@ -1416,6 +1424,7 @@ class MainActivity : SimpleActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        HistoryViewer.userIsHere()
         if (intent.getBooleanExtra(EXTRA_OPEN_CALL_HISTORY, false)) {
             intent.removeExtra(EXTRA_OPEN_CALL_HISTORY)
             closeSearch(restoreList = false)
@@ -1514,6 +1523,9 @@ class MainActivity : SimpleActivity() {
     private fun getContactsFragment(): ContactsFragment? = findViewById(R.id.contacts_fragment)
 
     private fun getFavoritesFragment(): FavoritesFragment? = findViewById(R.id.favorites_fragment)
+
+    internal fun isShowing(fragment: MyViewPagerFragment<*>) =
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && getCurrentFragment() === fragment
 
     private fun getRecentsFragment(): RecentsFragment? = findViewById(R.id.recents_fragment)
 

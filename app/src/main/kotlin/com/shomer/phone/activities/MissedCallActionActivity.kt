@@ -9,12 +9,8 @@ import com.shomer.phone.extensions.config
 import org.fossify.commons.extensions.launchSendSMSIntent
 import com.shomer.phone.helpers.*
 
-/** An old shade card can open history, but it never calls/messages another caller or marks newer misses read. */
+/** An old shade card can open history, but it never calls/messages another caller or marks newer misses seen. */
 class MissedCallActionActivity : SimpleActivity() {
-    companion object {
-        internal const val EXTRA_KEEP_MISSED_UNREAD = "com.shomer.phone.KEEP_MISSED_UNREAD"
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) {
@@ -45,17 +41,19 @@ class MissedCallActionActivity : SimpleActivity() {
         ) {
             // Stay inside the existing non-exported notification entry point. Closing the
             // read-only preview returns to the previous screen and keeps the saved tabs intact.
-            if (!showMissedHistoryPreview(onShown = { MissedCallNotifier.dismissExact(this, token) })) finish()
+            if (!showMissedHistoryPreview(onShown = { acknowledge(token) })) finish()
             return
         }
         val opened = actionOpened || runCatching {
             startActivity(Intent(this, MainActivity::class.java).apply {
                 putExtra(EXTRA_SHOW_MISSED_CALLS, true)
-                putExtra(EXTRA_KEEP_MISSED_UNREAD, true)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             })
         }.isSuccess
-        if (opened) MissedCallNotifier.dismissExact(this, token)
+        if (opened) acknowledge(token)
         finish()
     }
+
+    private fun acknowledge(token: String?) =
+        MissedCallNotifier(this).acknowledge(token, MissedCallNotifier.coverOf(intent))
 }

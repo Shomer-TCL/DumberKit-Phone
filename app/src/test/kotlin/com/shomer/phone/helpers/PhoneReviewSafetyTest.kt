@@ -23,15 +23,6 @@ class PhoneReviewSafetyTest {
         assertEquals("5550001234", missedDestination("555-000-1234"))
     }
 
-    @Test fun aggregateMissesRequireAConsistentOrAnchoredSnapshot() {
-        assertTrue(canAcknowledgeMissedSnapshot(3, 3, false, false))
-        assertTrue(canAcknowledgeMissedSnapshot(3, 1, true, true))
-        assertFalse(canAcknowledgeMissedSnapshot(3, 1, false, false))
-        assertFalse(canAcknowledgeMissedSnapshot(3, 3, true, false))
-        assertFalse(canAcknowledgeMissedSnapshot(3, 4, true, true))
-        assertFalse(canAcknowledgeMissedSnapshot(1, 0, false, false))
-    }
-
     @Test fun vcardFullMatchCanRepeatButDoesNotCombineTwoContacts() {
         val a = VcfIdentity.Fields("Name", setOf("111"), setOf("a@example.test"))
         val b = VcfIdentity.Fields("Name", setOf("222"), setOf("b@example.test"))

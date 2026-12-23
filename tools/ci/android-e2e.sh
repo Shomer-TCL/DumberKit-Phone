@@ -65,3 +65,4 @@ javac -source 11 -target 11 -nowarn -cp "$ANDROID_HOME/platforms/android-36/andr
   --output "$dump_out/shomerdump.jar" "$dump_out/ShomerDump.class"
 adb push "$dump_out/shomerdump.jar" /data/local/tmp/shomerdump.jar
 python3 tools/ci/android_smoke.py
+python3 tools/ci/missed_calls_smoke.py
