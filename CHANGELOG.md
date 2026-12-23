@@ -3,7 +3,7 @@
 ## [0.1.2] - unreleased
 ### Fixed
 - The green key in another app (Messages, Settings, ...) no longer opens the call history or the call screen: only
-  the home screen does that
+  the home screen does that, and it no longer brings an open Phone screen (such as the dialpad) back to the front
 
 ## [0.1.1] - unreleased
 ### Fixed

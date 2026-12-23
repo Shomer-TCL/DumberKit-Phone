@@ -198,10 +198,12 @@
             android:screenOrientation="portrait"
             android:showOnLockScreen="true" />
 
-        <!-- The green Call key on the home screen: the call screen during a call, else the call history (other apps: nothing) -->
+        <!-- The green Call key on the home screen: the call screen during a call, else the call history (other apps: nothing).
+             Its own task (empty affinity): from another app it must not bring Phone's open screens to the front. -->
         <activity
             android:name=".activities.CallButtonActivity"
             android:excludeFromRecents="true"
+            android:taskAffinity=""
             android:exported="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
