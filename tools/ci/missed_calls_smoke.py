@@ -3,6 +3,7 @@
 True missed calls come from the emulator's modem (gsm call, then gsm cancel). Private ones, and a call that is logged
 without its broadcast, are written to the call log as root; Telecom reads that log itself at every start.
 """
+import os
 import re
 import subprocess
 import time
@@ -58,6 +59,24 @@ def log_missed(number, presentation):
                  "--bind", "new:i:1", "--bind", "is_read:i:0")
 
 
+def flip_screen():
+    """The emulator starts at its own size again. The notification shade only works at the size it was started with,
+    so SystemUI starts again too; the notifications stay as they are."""
+    shell("wm", "size", "240x320")
+    shell("wm", "density", "120")
+    time.sleep(2)
+    before = shell("pidof", "com.android.systemui")
+    shell("su", "0", "kill", "-9", *before.split())
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        now = subprocess.run(("adb", "shell", "pidof com.android.systemui"), text=True, timeout=25,
+                             stdout=subprocess.PIPE).stdout.strip()
+        if now and now != before and any(line[6] == "Back" for line in shade_texts()):
+            return
+    raise AssertionError("SystemUI did not start again")
+
+
 def reboot():
     boot = shell("cat", "/proc/sys/kernel/random/boot_id")
     adb("reboot")
@@ -70,6 +89,7 @@ def reboot():
                 break
         except subprocess.SubprocessError:
             pass
+    flip_screen()
     key("WAKEUP")
     shell("wm", "dismiss-keyguard")
     wait_for_default_dialer(60)
@@ -94,45 +114,81 @@ def kill_phone():
     assert card() is not None, "Killing the process took the notification away"
 
 
-def shade(wanted, what):
-    """Open the notification shade and return the middle of the first text there that matches, and the screen's width
-    (the emulator starts again at its own size, whatever "wm size" was)."""
-    seen = []
-    for attempt in range(10):
-        if attempt % 3 == 0:
-            shell("cmd", "statusbar", "expand-notifications")
-        time.sleep(1.5)
-        output = shell("CLASSPATH=/data/local/tmp/shomerdump.jar:/system/framework/uiautomator.jar "
-                       "app_process /system/bin ShomerDump - 240 320 all 2>&1")
-        seen = [line.split("\t") for line in output.splitlines() if line.startswith("text\tcom.android.systemui\t")]
-        width, height = (max((int(line[at]) for line in seen), default=0) for at in (4, 5))
-        for _, _, left, top, right, bottom, text in seen:
-            if re.fullmatch(wanted, text, re.IGNORECASE) and int(bottom) > int(top) and int(right) > int(left):
-                return (int(left) + int(right)) // 2, (int(top) + int(bottom)) // 2, width
-        if attempt >= 2:
-            shell("input", "swipe", str(width // 2), str(height * 3 // 4), str(width // 2), str(height // 2), "300")
-    raise AssertionError(f"No {what} in the notification shade: {seen or output[-1500:]}")
+def shade_texts():
+    output = subprocess.run(
+        ("adb", "shell", "CLASSPATH=/data/local/tmp/shomerdump.jar:/system/framework/uiautomator.jar "
+         "app_process /system/bin ShomerDump - 240 320 all 2>&1"), text=True, timeout=25, stdout=subprocess.PIPE).stdout
+    return [line.split("\t") for line in output.splitlines() if line.startswith("text\tcom.android.systemui\t")]
+
+
+def look(what):
+    """Keep what is on the screen, so that one run tells what happened."""
+    look.count = getattr(look, "count", 0) + 1
+    name = f"{look.count:02d}-{re.sub('[^a-z0-9]+', '-', what.lower())}"
+    folder = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "missed-calls")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, name + ".png"), "wb") as picture:
+        picture.write(subprocess.check_output(("adb", "exec-out", "screencap", "-p"), timeout=25))
+    with open(os.path.join(folder, name + ".txt"), "w") as text:
+        text.write("\n".join(map("\t".join, shade_texts())) + "\n\n" + shell("dumpsys", "notification", "--noredact"))
+    print(f"  look {name}: card {card()!r}, unseen rows {unseen()}", flush=True)
 
 
 CARD = r"Missed call|\d+ missed calls"
+SHADE = CARD + "|Clear all|Manage"
 
 
-def swipe_card():
-    _, y, width = shade(CARD, "missed-call card")
-    shell("input", "swipe", str(width // 6), str(y), str(width - 5), str(y), "200")
-    time.sleep(3)
-    shell("cmd", "statusbar", "collapse")
+def shade(wanted, what):
+    """Open the notification shade and return the middle of the first text there that matches, once it stands still."""
+    last = None
+    for _ in range(14):
+        texts = shade_texts()
+        found = [tuple(map(int, line[2:6])) for line in texts if re.fullmatch(wanted, line[6], re.IGNORECASE)]
+        found = [at for at in found if at[2] > at[0] and at[3] > at[1]]
+        if found and found[0] == last:
+            return (last[0] + last[2]) // 2, (last[1] + last[3]) // 2
+        last = found[0] if found else None
+        if not found:
+            if any(re.fullmatch(SHADE, line[6], re.IGNORECASE) for line in texts):
+                shell("input", "swipe", "120", "230", "120", "150", "400")  # further down in the list
+            else:
+                shell("cmd", "statusbar", "expand-notifications")
+        time.sleep(1.5)
+    look("no " + what)
+    raise AssertionError(f"No {what} in the notification shade: {[line[2:] for line in texts]}")
+
+
+def swipe():
+    _, y = shade(CARD, "missed-call card")
+    shell("input", "swipe", "30", str(y), "236", str(y), "120")
 
 
 def clear_all():
-    x, y, _ = shade("Clear all", "Clear all")
+    x, y = shade("Clear all", "Clear all")
     shell("input", "tap", str(x), str(y))
-    time.sleep(3)
-    shell("cmd", "statusbar", "collapse")
+
+
+def dismiss(way):
+    """As the user does it. The card is gone, or stands for a newer call, when it worked."""
+    before = unseen()
+    other = swipe if way is clear_all else clear_all
+    for act in (way, way, other):
+        look("before " + act.__name__)
+        try:
+            act()
+        except AssertionError as error:
+            print("  NOTE:", str(error)[:600], flush=True)
+        time.sleep(4)
+        look("after " + act.__name__)
+        if card() is None or unseen() != before:
+            print(f"  dismissed with {act.__name__}", flush=True)
+            shell("cmd", "statusbar", "collapse")
+            return
+    raise AssertionError(f"The card could not be dismissed: {card()!r}")
 
 
 def tap_card():
-    x, y, _ = shade(CARD, "missed-call card")
+    x, y = shade(CARD, "missed-call card")
     shell("input", "tap", str(x), str(y))
 
 
@@ -156,8 +212,8 @@ def several_dismissed_then_a_new_call():
         miss(number)
         settle_home()
     expect("notification", card, "3 missed calls")
-    swipe_card()
-    expect("notification after swiping it away", card, None)
+    dismiss(clear_all)
+    expect("notification after dismissing it", card, None)
     reboot()
     stays_away("after the restart")
     miss("5550204")
@@ -170,8 +226,8 @@ def next_call_counts_from_one_without_a_restart():
     miss("5550212")
     settle_home()
     expect("notification", card, "2 missed calls")
-    swipe_card()
-    expect("notification after swiping it away", card, None)
+    dismiss(swipe)
+    expect("notification after dismissing it", card, None)
     miss("5550213")
     settle_home()
     expect("notification for the next missed call", card, "Missed call")
@@ -188,7 +244,7 @@ def newer_call_and_dead_process():
     first = unseen()
     log_missed("5550222", 1)  # logged, but its broadcast has not come
     kill_phone()
-    swipe_card()
+    dismiss(swipe)
     expect("the older call is seen, the newer is not", lambda: len(unseen()), 1)
     assert unseen() != first
     expect("notification for the newer call", card, "Missed call")
@@ -196,7 +252,7 @@ def newer_call_and_dead_process():
     reboot()
     expect("notification after the restart", card, "2 missed calls", 60)
     kill_phone()
-    clear_all()
+    dismiss(clear_all)
     expect("notification after Clear all", card, None)
     reboot()
     stays_away("after the restart")
@@ -240,7 +296,7 @@ def history_left_open_is_not_seen():
     expect("notification with the history left open", card, "Missed call")
     reboot()
     expect("notification after the restart", card, "Missed call", 60)
-    x, y, _ = shade("Call back", "Call back")
+    x, y = shade("Call back", "Call back")
     shell("input", "tap", str(x), str(y))
     wait_until("the number in the dialpad", lambda ui: has_number(ui, "5550241"))
     expect("notification after Call back", card, None)

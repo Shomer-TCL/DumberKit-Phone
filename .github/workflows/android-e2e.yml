@@ -43,3 +43,11 @@ jobs:
           ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:testFossDebugUnitTest :app:assembleFossDebug
       - name: Install and exercise the APK on Android 11
         run: bash tools/ci/android-e2e.sh
+      - name: Keep what the missed-call checks saw
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: missed-calls
+          path: ${{ runner.temp }}/missed-calls
+          if-no-files-found: ignore
+          retention-days: 7
