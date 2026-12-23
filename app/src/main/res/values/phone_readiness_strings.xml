@@ -10,11 +10,7 @@
     <string name="port_readiness_channel_off">Call alerts off · OK to fix</string>
     <string name="port_readiness_fullscreen_off">Full-screen alerts off · OK to fix</string>
     <string name="port_readiness_notifications_ready">On</string>
-    <string name="port_readiness_contacts">Contacts access</string>
-    <string name="port_readiness_history">Call history access</string>
     <string name="port_readiness_overlay">Outer-screen caller ID access</string>
-    <string name="port_readiness_contacts_denied">Contacts hidden · OK to allow</string>
-    <string name="port_readiness_history_denied">History and redial off · OK to allow</string>
     <string name="port_readiness_overlay_off">Optional · OK to allow</string>
     <string name="port_readiness_permission_allowed">Allowed</string>
 </resources>

@@ -6,6 +6,8 @@
 - After dialing, the call screen opens instead of the dialer staying in front: the call service now has the class
   name the system's Telecom binds for the default dialer (com.android.incallui.InCallServiceImpl)
 - The green key on the home screen opens the call history, or the call screen during a call, instead of the dial pad
+- Settings no longer show the "Contacts access" and "Call history access" rows (they did nothing useful and
+  tapping one could freeze the phone)
 - An incoming call shows its screen when the phone is locked or the flip is closed, and again once it's answered
   by opening the flip
 

@@ -41,12 +41,10 @@ import com.shomer.phone.dialogs.RecordingsDialog
 import com.shomer.phone.dialogs.VoicemailDialog
 import com.shomer.phone.helpers.*
 import org.fossify.commons.helpers.PERMISSION_RECORD_AUDIO
-import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import org.fossify.commons.helpers.PERMISSION_WRITE_CONTACTS
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.extensions.baseConfig
-import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getCurrentFormattedDateTime
 import org.fossify.commons.extensions.getFontSizeText
@@ -236,24 +234,6 @@ class SettingsActivity : SimpleActivity() {
             }.putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
             openSettingsSafely { startActivity(intent) }
         }
-
-        fun bindPermission(label: android.widget.TextView, row: View, permission: Int, blockedLabel: Int) {
-            val enabled = hasPermission(permission)
-            label.setText(if (enabled) R.string.port_readiness_permission_allowed else blockedLabel)
-            row.setOnClickListener {
-                if (enabled) {
-                    openSettingsSafely { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)) }
-                } else {
-                    handlePermission(permission) { granted ->
-                        if (granted) setupPhoneReadiness()
-                        else openSettingsSafely { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)) }
-                    }
-                }
-            }
-        }
-
-        bindPermission(settingsContactsAccess, settingsContactsAccessHolder, PERMISSION_READ_CONTACTS, R.string.port_readiness_contacts_denied)
-        bindPermission(settingsHistoryAccess, settingsHistoryAccessHolder, PERMISSION_READ_CALL_LOG, R.string.port_readiness_history_denied)
 
         settingsOverlayAccessHolder.beVisibleIf(OuterCallScreen.hasOuterDisplay(activity))
         settingsOverlayAccess.setText(if (Settings.canDrawOverlays(activity)) R.string.port_readiness_permission_allowed else R.string.port_readiness_overlay_off)

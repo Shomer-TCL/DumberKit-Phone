@@ -88,50 +88,6 @@
             </RelativeLayout>
 
             <RelativeLayout
-                android:id="@+id/settings_contacts_access_holder"
-                style="@style/SettingsHolderTextViewStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_contacts_access_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/port_readiness_contacts" />
-
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_contacts_access"
-                    style="@style/SettingsTextValueStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_below="@id/settings_contacts_access_label" />
-
-            </RelativeLayout>
-
-            <RelativeLayout
-                android:id="@+id/settings_history_access_holder"
-                style="@style/SettingsHolderTextViewStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_history_access_label"
-                    style="@style/SettingsTextLabelStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/port_readiness_history" />
-
-                <org.fossify.commons.views.MyTextView
-                    android:id="@+id/settings_history_access"
-                    style="@style/SettingsTextValueStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_below="@id/settings_history_access_label" />
-
-            </RelativeLayout>
-
-            <RelativeLayout
                 android:id="@+id/settings_overlay_access_holder"
                 style="@style/SettingsHolderTextViewStyle"
                 android:layout_width="match_parent"
