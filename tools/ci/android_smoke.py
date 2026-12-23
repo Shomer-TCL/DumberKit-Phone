@@ -40,10 +40,21 @@ def snapshot():
     output = dump_screen()
     if "dumped to" not in output:
         raise subprocess.SubprocessError(output)
-    return [
-        node.attrib for node in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node")
-        if node.get("package") == PACKAGE
-    ]
+    nodes = [node.attrib for node in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node")]
+    close_emulator_home_crash(nodes)
+    return [node for node in nodes if node.get("package") == PACKAGE]
+
+
+def close_emulator_home_crash(nodes):
+    """The AOSP image's own home app (Quickstep) sometimes stops while the emulator starts, and its dialog then
+    covers Phone. Close that one dialog only: a crash dialog about any other app, Phone included, stays and fails."""
+    titles = [node.get("text", "") for node in resource(nodes, "alertTitle") if node.get("package") == "android"]
+    if titles not in (["Quickstep keeps stopping"], ["Quickstep has stopped"], ["Quickstep isn't responding"]):
+        return
+    for button in resource(nodes, "aerr_close"):
+        left, top, right, bottom = bounds(button)
+        print(f"NOTE: closed the emulator's dialog {titles[0]!r}", flush=True)
+        shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
 def resource(nodes, name):
@@ -76,7 +87,10 @@ def wait_until(what, condition, seconds=30):
 
 
 def launcher():
-    start("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+    # By component, as a home app opens it: the icon's intent filter has no DEFAULT category, so an
+    # intent that names only the package never resolves.
+    start("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+          "-n", PACKAGE + "/com.shomer.phone.activities.SplashActivity.Green")
 
 
 def assert_installed():
