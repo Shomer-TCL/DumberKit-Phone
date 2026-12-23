@@ -157,9 +157,6 @@ class DialerActivity : SimpleActivity() {
         if (finalNumber != number.dial && !emergency)
             toast(getString(R.string.port_assisted_dialing_used, finalNumber))
         runCatching { request.onSubmitted?.invoke() }
-        // Bring the call screen up from here, while this app is in front: the call service's own start (when
-        // Telecom hands it the call) can be refused or lost, and then the dial pad stayed on screen during the call.
-        runCatching { startActivity(CallActivity.getPlacedCallIntent(this)) }
         finish()
     }
 

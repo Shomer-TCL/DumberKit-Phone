@@ -803,8 +803,6 @@ class DialpadActivity : SimpleActivity() {
             callStarted = true
             val telecomManager = getSystemService(android.telecom.TelecomManager::class.java)
             telecomManager.placeCall(Uri.fromParts(android.telecom.PhoneAccount.SCHEME_VOICEMAIL, "", null), Bundle())
-            // the call screen comes up from here too, not only from the call service (see DialerActivity)
-            runCatching { startActivity(CallActivity.getPlacedCallIntent(this)) }
         } catch (e: Exception) {
             callStarted = false
             toast(R.string.port_voicemail_failed)
