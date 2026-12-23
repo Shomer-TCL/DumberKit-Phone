@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1] - unreleased
+### Fixed
+- The TCL menu bar no longer covers the bottom of any screen, the call screen included
+- After dialing, the call screen opens instead of the dialer staying in front
+- An incoming call shows its screen when the phone is locked or the flip is closed, and again once it's answered
+  by opening the flip
+
+### Added
+- The home screen launcher can ask for a speed dial (hold 1-9) or the ring/vibrate switch (hold #)
+
 ## [0.1.0] - unreleased
 Shomer port (package com.shomer.phone). The main changes since 1.0.1, from the commit history:
 
