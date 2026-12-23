@@ -250,6 +250,8 @@ def main():
     # An empty history shows no list.
     root_content("insert", "--uri", CALLS, "--bind", "number:s:5550200", "--bind", "date:l:1000", "--bind", "type:i:1",
                  "--bind", "duration:i:30", "--bind", "presentation:i:1", "--bind", "new:i:0")
+    # The notification shade does not open after "wm size" and "wm density" until the next start.
+    reboot()
     failed = []
     for scenario in (several_dismissed_then_a_new_call, next_call_counts_from_one_without_a_restart,
                      newer_call_and_dead_process, history_opened_in_the_app, private_calls_and_opening_the_card,
