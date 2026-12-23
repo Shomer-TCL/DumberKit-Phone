@@ -1,5 +1,6 @@
 """Black-box Android 11 smoke on the ephemeral CI device, not a handset."""
 import os
+import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -109,6 +110,7 @@ def main():
     print("PASS: installed Phone, opened a synthetic number preview and edited it with keypad keys")
     incoming_call_screens()
     green_key_only_on_home()
+    accountless_contacts_show_everywhere()
 
 
 CALLER = "5550123"
@@ -258,6 +260,150 @@ def green_key_only_on_home():
     wait_for_resumed(f"Recent calls from the green key on the home screen ({home})", MAIN_ACTIVITY)
     print("PASS: the green key on the home screen opened Recent calls")
     back_home()
+
+
+# The TCL Flip 2's MediaTek contacts provider keeps a settings row for its own local account and stores
+# account-less raw contacts (every vCard import) under it. Fossify Commons then drops the account-less
+# source, which hid every imported contact here. Recreate that row, then store contacts the way an import does.
+MTK_LOCAL = ("Phone", "Local Phone Account")
+CONTACTS = "content://com.android.contacts/"
+CALLER_NAME = "Caller Imported"
+FAVORITE_NAME, FAVORITE_NUMBER, FAVORITE_KEYS = "Wyze Imported", "2025551001", "9993"
+
+
+def content(*args):
+    return shell("content", *args)
+
+
+def rows(output):
+    return [line for line in output.splitlines() if line.startswith("Row: ")]
+
+
+def quoted(text):
+    assert '"' not in text
+    return '"' + text + '"'
+
+
+def add_mediatek_local_account_row():
+    name, kind = MTK_LOCAL
+    where = quoted(f"account_name='{name}' AND account_type='{kind}'")
+    if not rows(content("query", "--uri", CONTACTS + "settings", "--where", where)):
+        content("insert", "--uri", CONTACTS + "settings",
+                "--bind", "account_name:s:" + name, "--bind", "account_type:s:" + quoted(kind),
+                "--bind", "ungrouped_visible:i:1", "--bind", "should_sync:i:1")
+    assert rows(content("query", "--uri", CONTACTS + "settings", "--where", where)), "No MediaTek local account row"
+
+
+def add_accountless_contact(name, number):
+    content("insert", "--uri", CONTACTS + "raw_contacts", "--bind", "aggregation_mode:i:0")
+    newest = max(int(re.search(r"_id=(\d+)", row).group(1)) for row in rows(
+        content("query", "--uri", CONTACTS + "raw_contacts", "--projection", "_id")))
+    for mimetype, value in (("name", name), ("phone_v2", number)):
+        kind = ("--bind", "data2:i:2") if mimetype == "phone_v2" else ()
+        content("insert", "--uri", CONTACTS + "data", "--bind", f"raw_contact_id:i:{newest}",
+                "--bind", "mimetype:s:vnd.android.cursor.item/" + mimetype,
+                "--bind", "data1:s:" + quoted(value), *kind)
+    stored = rows(content("query", "--uri", CONTACTS + "raw_contacts", "--projection",
+                          "display_name:account_name:account_type", "--where", quoted(f"_id={newest}")))
+    assert len(stored) == 1 and f"display_name={name}" in stored[0] and "account_name=NULL" in stored[0] \
+        and "account_type=NULL" in stored[0], stored
+
+
+def shows(nodes, text):
+    return any(text in node.get("text", "") for node in nodes)
+
+
+def bounds(node):
+    match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
+    return tuple(map(int, match.groups())) if match else None
+
+
+def highlighted(nodes, text):
+    """The row holding this text has the D-pad highlight (not the whole list, which may also hold focus)."""
+    for label in (node for node in nodes if node.get("text", "") == text and bounds(node)):
+        left, top, right, bottom = bounds(label)
+        x, y = (left + right) // 2, (top + bottom) // 2
+        for node in nodes:
+            if (node.get("focused") == "true" or node.get("selected") == "true") and bounds(node):
+                l, t, r, b = bounds(node)
+                if l <= x <= r and t <= y <= b and b - t <= 3 * (bottom - top):
+                    return True
+    return False
+
+
+def choose(text, steps=12):
+    """Move the highlight down to this row with the D-pad, then press OK."""
+    for _ in range(steps):
+        try:
+            if highlighted(snapshot(), text):
+                key("DPAD_CENTER")
+                return
+        except (ET.ParseError, subprocess.SubprocessError):
+            continue
+        key("DPAD_DOWN")
+        time.sleep(0.4)
+    wait_until(f"the D-pad highlight on {text!r}", lambda ui: highlighted(ui, text), seconds=2)
+    key("DPAD_CENTER")
+
+
+def open_page(menu_item, fragment, expected):
+    shell("am", "force-stop", PACKAGE)
+    launcher()
+    wait_until("the call history", lambda ui: resource(ui, "recents_list"))
+    key("MENU")
+    wait_until(f"{menu_item} in the menu", lambda ui: shows(ui, menu_item))
+    choose(menu_item)
+    ui = wait_until(f"{expected} in {menu_item}",
+                    lambda ui: resource(ui, fragment) and not resource(ui, "recents_list") and shows(ui, expected))
+    print(f"PASS: {menu_item} shows the account-less contact {expected!r}", flush=True)
+    return ui
+
+
+def accountless_contacts_show_everywhere():
+    """Contacts stored like a vCard import, with the MediaTek settings row present, must show in every list."""
+    add_mediatek_local_account_row()
+    add_accountless_contact(CALLER_NAME, CALLER)
+    add_accountless_contact(FAVORITE_NAME, FAVORITE_NUMBER)
+    content("update", "--uri", CONTACTS + "contacts", "--bind", "starred:i:1",
+            "--where", quoted(f"display_name='{FAVORITE_NAME}'"))
+    starred = rows(content("query", "--uri", CONTACTS + "contacts", "--projection", "display_name",
+                           "--where", "starred=1"))
+    assert len(starred) == 1 and FAVORITE_NAME in starred[0], starred
+
+    # The synthetic incoming calls above are in the call history; their number now has a name.
+    shell("am", "force-stop", PACKAGE)
+    launcher()
+    wait_until("the caller's name in Recent calls", lambda ui: any(
+        CALLER_NAME in node.get("text", "") for node in resource(ui, "item_recents_name")))
+    print("PASS: Recent calls names the account-less caller", flush=True)
+
+    ui = open_page("Contacts", "contacts_fragment", FAVORITE_NAME)
+    assert shows(ui, CALLER_NAME), "Contacts lacks " + CALLER_NAME
+    ui = open_page("Favorites", "favorites_fragment", FAVORITE_NAME)
+    assert not shows(ui, CALLER_NAME), "Favorites shows a contact that is not a favorite"
+
+    # Dialpad search by name: 9993 spells Wyze and is not part of either number.
+    start("-a", "android.intent.action.DIAL", "-p", PACKAGE)
+    wait_until("the empty dialpad", number_field)
+    for digit in FAVORITE_KEYS:
+        key(digit)
+    wait_until("the contact found by its letters in the dialpad", lambda ui: has_number(ui, FAVORITE_KEYS)
+               and resource(ui, "dialpad_list") and shows(ui, FAVORITE_NAME))
+    print("PASS: dialpad search finds the account-less contact by name", flush=True)
+
+    # Speed dial: pick the contact for an empty slot. The screen is not exported, so open it as root (AOSP image).
+    shell("am", "force-stop", PACKAGE)
+    output = shell("su", "0", "am", "start", "-W", "-n", PACKAGE + "/com.shomer.phone.activities.ManageSpeedDialActivity",
+                   "--ei", "com.shomer.phone.extra.SPEED_DIAL_SLOT", "5")
+    assert "Status: ok" in output and "Error:" not in output, output
+    wait_until("the speed dial source choice", lambda ui: shows(ui, "Choose a contact"))
+    choose("Choose a contact")
+    wait_until("the contacts to pick for speed dial", lambda ui: resource(ui, "select_contact_list")
+               and shows(ui, FAVORITE_NAME) and shows(ui, CALLER_NAME))
+    choose(FAVORITE_NAME)
+    wait_until("the contact saved on speed dial 5", lambda ui: not resource(ui, "select_contact_list") and any(
+        FAVORITE_NAME in node.get("text", "") for node in resource(ui, "speed_dial_label")))
+    print("PASS: speed dial offers and saves the account-less contact", flush=True)
 
 
 if __name__ == "__main__":
