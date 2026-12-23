@@ -39,6 +39,8 @@ import com.shomer.phone.extensions.dumberKitContacts
 import com.shomer.phone.extensions.startActivityOnTop
 import com.shomer.phone.extensions.startCallWithConfirmationCheck
 import com.shomer.phone.activities.MainActivity
+import com.shomer.phone.activities.ManageSpeedDialActivity
+import com.shomer.phone.helpers.SpeedDialCodec
 import com.shomer.phone.dialogs.chooseContactNumber
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.ContactPopupRecipient
@@ -203,6 +205,9 @@ class ContactsAdapter(
                         }
                         add(0, R.id.dpad_toggle_favorite, 3, if (contact.starred == 1) R.string.remove_from_favorites else R.string.add_to_favorites)
                         add(0, R.id.dpad_edit, 4, R.string.edit_contact)
+                        if (hasNumber) {
+                            add(0, R.id.dpad_set_speed_dial, 4, R.string.speed_dial_set_for_contact)
+                        }
                         if (isNougatPlus()) {
                             add(0, R.id.cab_block_unblock_contact, 5, if (blocked) R.string.unblock_contact else R.string.block_contact)
                         }
@@ -224,6 +229,7 @@ class ContactsAdapter(
                             }
                             R.id.dpad_toggle_favorite -> toggleFavorite(contact)
                             R.id.dpad_edit -> editContact(contact)
+                            R.id.dpad_set_speed_dial -> choosePopupNumber(contact) { number -> setSpeedDial(contact, number) }
                             R.id.cab_block_unblock_contact -> runForContact(contact) { tryBlockingUnblocking() }
                             R.id.cab_delete -> runForContact(contact) { askConfirmDelete() }
                         }
@@ -352,6 +358,18 @@ class ContactsAdapter(
             textToHighlight = highlightText
             notifyDataSetChanged()
         }
+    }
+
+    /** The speed dial list opens in "choose a slot" mode; OK on a slot (2-99) saves this number there. */
+    private fun setSpeedDial(contact: Contact, number: String) {
+        val destination = SpeedDialCodec.number(number)
+        if (destination == null) {
+            activity.toast(R.string.speed_dial_number_invalid)
+            return
+        }
+        val phone = contact.phoneNumbers.firstOrNull { SpeedDialCodec.number(it.value) == destination }
+        activity.startActivity(ManageSpeedDialActivity.getAssignIntent(activity, destination, contact.getNameToDisplay(),
+            phone?.type, phone?.label))
     }
 
     /** The popup owns one bound row, not every contact with the same numeric raw ID. */

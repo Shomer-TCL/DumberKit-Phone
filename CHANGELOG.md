@@ -9,6 +9,9 @@
 
 ### Added
 - The home screen launcher can ask for a speed dial (hold 1-9) or the ring/vibrate switch (hold #)
+- Holding an empty speed dial (in the dial pad or on the home screen) offers to set it
+- Speed dial slots can be set from a contact or a typed number; typing a slot number (2-99) on the speed dial list
+  goes to it; "Set speed dial" in a contact's actions saves its number on a chosen slot
 
 ## [0.1.0] - unreleased
 Shomer port (package com.shomer.phone). The main changes since 1.0.1, from the commit history:
