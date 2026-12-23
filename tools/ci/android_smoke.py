@@ -107,6 +107,56 @@ def main():
     key("DEL")
     wait_until("deleted keypad digit", lambda ui: has_number(ui, NUMBER))
     print("PASS: installed Phone, opened a synthetic number preview and edited it with keypad keys")
+    incoming_call_screens()
+
+
+CALLER = "5550123"
+CALL_ACTIVITY = PACKAGE + "/com.shomer.phone.activities.CallActivity"
+
+
+def resumed_activity():
+    for line in shell("dumpsys", "activity", "activities").splitlines():
+        if "mResumedActivity" in line or "topResumedActivity" in line:
+            return line.strip()
+    return ""
+
+
+def wait_for_call_screen(what, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if CALL_ACTIVITY in resumed_activity():
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"Timed out waiting for {what}; resumed: {resumed_activity()!r}")
+
+
+def end_incoming():
+    adb("emu", "gsm", "cancel", CALLER)
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and "mCallState=0" not in shell("dumpsys", "telephony.registry"):
+        time.sleep(0.5)
+    time.sleep(2)
+
+
+def incoming_call_screens():
+    """A synthetic incoming call on the emulator's simulated modem (no real network) must show the ringing
+    screen, with the screen on and unlocked, and with the screen off (as when the flip is closed)."""
+    shell("cmd", "role", "add-role-holder", "android.app.role.DIALER", PACKAGE)
+    assert PACKAGE in shell("cmd", "role", "get-role-holders", "android.app.role.DIALER")
+    key("HOME")
+    adb("emu", "gsm", "call", CALLER)
+    wait_for_call_screen("the ringing screen with the screen on")
+    end_incoming()
+    print("PASS: an incoming call opened the ringing screen (screen on)")
+    key("HOME")
+    key("SLEEP")
+    time.sleep(2)
+    adb("emu", "gsm", "call", CALLER)
+    wait_for_call_screen("the ringing screen with the screen off")
+    end_incoming()
+    key("WAKEUP")
+    shell("wm", "dismiss-keyguard")
+    print("PASS: an incoming call opened the ringing screen (screen off)")
 
 
 if __name__ == "__main__":

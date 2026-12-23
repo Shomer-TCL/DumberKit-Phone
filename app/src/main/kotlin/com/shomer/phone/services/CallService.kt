@@ -34,6 +34,7 @@ class CallService : InCallService() {
     private var surfacedCall: Call? = null
     private var attemptedOpenRinging = false
     private var attemptedOpenSetup = false
+    private var attemptedOpenAnswered = false
     private var outerSurface: Triple<Call, Int, CallCallerFingerprint>? = null
     private var outerGeneration = 0L
     private val outerMain = android.os.Handler(android.os.Looper.getMainLooper())
@@ -64,13 +65,17 @@ class CallService : InCallService() {
             surfacedCall = primary
             attemptedOpenRinging = false
             attemptedOpenSetup = false
+            attemptedOpenAnswered = false
         }
         val deviceLocked = !powerManager.isInteractive || keyguardManager.isKeyguardLocked
         val directIncomingWhileUnlocked = ringing && !deviceLocked && config.alwaysShowFullscreen
         callNotificationManager.setupNotification(lowPriority = directIncomingWhileUnlocked)
         if (primary != null) {
+            // Locked or with the screen off (the flip closed) the ringing screen is opened directly too: the
+            // full-screen notification is only fired by the system UI, and the flip's own system UI isn't known to
+            // do it. The call screen shows over the lock screen and turns the display on (CallActivity).
             if (ringing && !attemptedOpenRinging &&
-                (directIncomingWhileUnlocked || !callNotificationManager.canShowFullScreen())
+                (directIncomingWhileUnlocked || deviceLocked || !callNotificationManager.canShowFullScreen())
             ) {
                 attemptedOpenRinging = true
                 openInCallScreen()
@@ -79,6 +84,11 @@ class CallService : InCallService() {
             ) {
                 attemptedOpenSetup = true
                 openInCallScreen()
+            } else if (attemptedOpenRinging && !attemptedOpenAnswered && state == Call.STATE_ACTIVE) {
+                // A ringing call was answered (by opening the flip, a key or the notification): once per call,
+                // bring the call screen to the front if the start while it rang never showed it.
+                attemptedOpenAnswered = true
+                if (!CallActivity.isShown) openInCallScreen()
             }
         }
         updateOuterScreen()
@@ -146,6 +156,7 @@ class CallService : InCallService() {
         surfacedCall = null
         attemptedOpenRinging = false
         attemptedOpenSetup = false
+        attemptedOpenAnswered = false
         outerSurface = null
         stopFlipWatcher()
     }

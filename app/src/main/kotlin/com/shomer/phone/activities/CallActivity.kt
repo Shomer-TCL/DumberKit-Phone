@@ -62,6 +62,23 @@ class CallActivity : SimpleActivity() {
         private const val ACTION_ROUTE = 4
         private const val ACTION_MUTE = 5
         private const val EXTRA_DTMF_HELP = "com.shomer.phone.IN_CALL_DTMF_HELP"
+        private const val EXTRA_AWAIT_PLACED_CALL = "com.shomer.phone.AWAIT_PLACED_CALL"
+        private const val AWAIT_PLACED_CALL_MS = 6_000L
+        private const val AWAIT_POLL_MS = 150L
+
+        /** The call screen is resumed: the call service needn't bring it to the front again. */
+        @Volatile
+        internal var isShown = false
+            private set
+
+        /**
+         * Opened by the dialer itself right after Telecom took a call it placed. The dialer is in front, so Android
+         * always lets it open this screen; the call service's own start can be refused or lost, which left the
+         * dial pad on screen during the call. Until Telecom hands the call to the call service this screen waits
+         * for it (at most [AWAIT_PLACED_CALL_MS]) instead of closing at once.
+         */
+        fun getPlacedCallIntent(context: Context): Intent =
+            getStartIntent(context).putExtra(EXTRA_AWAIT_PLACED_CALL, true)
 
         fun getStartIntent(context: Context, showDialpad: Boolean = false): Intent {
             val openAppIntent = Intent(context, CallActivity::class.java)
@@ -142,9 +159,14 @@ class CallActivity : SimpleActivity() {
         setContentView(binding.root)
 
         if (CallManager.getPhoneState() == NoCall) {
-            finish()
+            if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_AWAIT_PLACED_CALL, false)) {
+                awaitPlacedCall()
+            } else {
+                finish()
+            }
             return
         }
+        intent.removeExtra(EXTRA_AWAIT_PLACED_CALL)
 
         setupEdgeToEdge(
             padTopSystem = listOf(binding.callHolder),
@@ -166,9 +188,35 @@ class CallActivity : SimpleActivity() {
         FlipScreenFallback.markUserActivity()
     }
 
+    private var awaitingPlacedCall = false
+    private val awaitHandler = Handler(Looper.getMainLooper())
+
+    /** The dialer opened this screen before Telecom handed its call over: wait for it, then build the screen. */
+    private fun awaitPlacedCall() {
+        awaitingPlacedCall = true
+        addLockScreenFlags()
+        val deadline = SystemClock.uptimeMillis() + AWAIT_PLACED_CALL_MS
+        awaitHandler.post(object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                if (CallManager.getPhoneState() != NoCall) {
+                    intent.removeExtra(EXTRA_AWAIT_PLACED_CALL)
+                    recreate()
+                    return
+                }
+                if (SystemClock.uptimeMillis() >= deadline) {
+                    finish()
+                    return
+                }
+                awaitHandler.postDelayed(this, AWAIT_POLL_MS)
+            }
+        })
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (awaitingPlacedCall) return
         handleLaunchAction(intent)
         updateState()
     }
@@ -215,12 +263,15 @@ class CallActivity : SimpleActivity() {
         super.onResume()
         resumedAt = SystemClock.uptimeMillis()
         isScreenResumed = true
+        if (awaitingPlacedCall) return
+        isShown = true
         updateState()
     }
 
     override fun onPause() {
         super.onPause()
         isScreenResumed = false
+        isShown = false
         optionPress.reset()
         dismissCallDialogs()
         simPrompted = null
@@ -234,6 +285,7 @@ class CallActivity : SimpleActivity() {
     }
 
     override fun onDestroy() {
+        awaitHandler.removeCallbacksAndMessages(null)
         dismissCallDialogs()
         callDurationHandler.removeCallbacksAndMessages(null)
         pendingFinish = null
