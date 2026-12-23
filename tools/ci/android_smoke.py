@@ -214,6 +214,19 @@ def back_home():
     return home
 
 
+def settle_home(seconds=30):
+    """Home, and still home a few seconds later: a call screen that is just closing can bring Phone's
+    previous screen back to the front after HOME."""
+    deadline = time.monotonic() + seconds
+    while True:
+        home = back_home()
+        time.sleep(3)
+        if home + "/" in resumed_activity() and PACKAGE + "/" not in resumed_activity():
+            return home
+        if time.monotonic() > deadline:
+            raise AssertionError(f"The home screen did not stay in front; resumed: {resumed_activity()!r}")
+
+
 def green_key_only_on_home():
     """The green Call key (CALL_BUTTON) opens Recent calls only from the home screen; from any other app, or a
     sender that only claims to be the launcher, nothing opens."""
@@ -223,7 +236,7 @@ def green_key_only_on_home():
             shell("pm", "disable-user", "--user", "0", stock)
         except subprocess.CalledProcessError:
             pass
-    home = back_home()
+    home = settle_home()
     output = shell("am", "start", "-n", CALL_BUTTON)
     assert "Error:" not in output, output
     phone_stays_closed("CALL_BUTTON from the shell")
@@ -240,7 +253,7 @@ def green_key_only_on_home():
     phone_stays_closed("the green key in Settings")
     print("PASS: the green key in another app opened nothing")
 
-    back_home()
+    settle_home()
     key("CALL")
     wait_for_resumed(f"Recent calls from the green key on the home screen ({home})", MAIN_ACTIVITY)
     print("PASS: the green key on the home screen opened Recent calls")
