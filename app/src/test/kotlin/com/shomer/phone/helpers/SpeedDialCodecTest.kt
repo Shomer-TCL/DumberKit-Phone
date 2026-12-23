@@ -33,4 +33,18 @@ class SpeedDialCodecTest {
         assertNull(SpeedDialCodec.update("{broken", listOf(SpeedDial(2, "123", "A"))))
         assertNull(SpeedDialCodec.update("", listOf(SpeedDial(2, "*31#", "Code"))))
     }
+
+    @Test fun twoDigitSlotsUpTo99AreStoredAndOldSingleDigitSlotsStillRead() {
+        val old = """[{"id":2,"number":"5551234","displayName":"Mom"},{"id":9,"number":"5559876"}]"""
+        val updated = SpeedDialCodec.update(old, listOf(SpeedDial(22, "5550022", "Office"), SpeedDial(99, "5550099", "")))!!
+        val result = SpeedDialCodec.decode(updated)
+        assertFalse(result.needsReview)
+        assertEquals("5551234", result.values.first { it.id == 2 }.number)
+        assertEquals("5559876", result.values.first { it.id == 9 }.number)
+        assertEquals("5550022", result.values.first { it.id == 22 }.number)
+        assertEquals("5550099", result.values.first { it.id == 99 }.number)
+        assertNull(SpeedDialCodec.update(old, listOf(SpeedDial(100, "5550100", ""))))
+        assertNull(SpeedDialCodec.update(old, listOf(SpeedDial(1, "5550001", ""))))
+        assertTrue(SpeedDialCodec.decode("""[{"id":100,"number":"5550100"}]""").needsReview)
+    }
 }

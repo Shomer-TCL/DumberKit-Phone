@@ -12,7 +12,7 @@ import com.shomer.phone.helpers.toggleRingerVibrate
  * Shomer's own signed or privileged apps can send them):
  * - [ACTION_SPEED_DIAL] with [EXTRA_DIGIT] 1-9: the dial pad opens with the digit typed and does what holding it
  *   alone does there (1 voicemail, 2-9 the speed dial saved on it, with its confirmation and SIM choice; an empty
- *   slot leaves the digit typed);
+ *   slot asks "Speed dial N is empty. Set it now?");
  * - [ACTION_TOGGLE_VIBRATE]: ring / vibrate, with the dial pad's toast.
  */
 class HomeShortcutActivity : Activity() {

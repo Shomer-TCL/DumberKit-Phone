@@ -4,4 +4,17 @@
     <string name="speed_dial_contacts_permission">Press OK on a speed dial slot to allow contacts access.</string>
     <string name="speed_dial_contacts_empty">No contacts with phone numbers are available.</string>
     <string name="speed_dial_contacts_unavailable">Could not load contacts. Press OK on a slot to retry.</string>
+    <string name="speed_dial_keypad_hint">OK sets a slot. Type a slot number (2-99) to go to it. Hold 1 calls voicemail.</string>
+    <string name="speed_dial_empty_title">Speed dial %1$d is empty</string>
+    <string name="speed_dial_empty_message">Set it now?</string>
+    <string name="speed_dial_set">Set</string>
+    <string name="speed_dial_set_how">Set speed dial</string>
+    <string name="speed_dial_from_contact">Choose a contact</string>
+    <string name="speed_dial_type_number">Type a number</string>
+    <string name="speed_dial_number_invalid">This number can\'t be a speed dial.</string>
+    <string name="speed_dial_set_for_contact">Set speed dial</string>
+    <string name="speed_dial_choose_slot_for">Choose a slot for %1$s and press OK. Type a slot number (2-99) to go to it.</string>
+    <string name="speed_dial_replace_confirm">Replace %1$s?</string>
+    <string name="speed_dial_replace">Replace</string>
+    <string name="speed_dial_saved_on">Saved on speed dial %1$d</string>
 </resources>

@@ -53,8 +53,8 @@ import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.startAddContactIntent
 import com.shomer.phone.extensions.startCallWithConfirmationCheck
 import com.shomer.phone.helpers.showStatusBar
-import com.shomer.phone.helpers.MAX_SPEED_DIAL_CODE
-import com.shomer.phone.helpers.MIN_SPEED_DIAL_CODE
+import com.shomer.phone.helpers.SpeedDialCode
+import com.shomer.phone.helpers.applyOwnedKeypadWindow
 import com.shomer.phone.helpers.DIALPAD_TONE_LENGTH_MS
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.DialpadOpeningHandoff
@@ -199,7 +199,7 @@ class DialpadActivity : SimpleActivity() {
 
     /**
      * A digit held on the launcher's Home screen (HomeShortcutActivity): type it, then do what holding it alone
-     * does here: 1 calls voicemail, 2-9 the speed dial saved on it; an empty slot leaves the digit typed.
+     * does here: 1 calls voicemail, 2-9 the speed dial saved on it; an empty slot offers to set it.
      */
     private fun claimHomeHold() {
         val digit = HomeHoldHandoff.shared.claim(intent.getStringExtra(HomeHoldHandoff.EXTRA_TOKEN), SystemClock.uptimeMillis())
@@ -208,7 +208,7 @@ class DialpadActivity : SimpleActivity() {
         setNumber(digit.toString())
         binding.root.post {
             if (isFinishing || isDestroyed || number != digit.toString()) return@post
-            if (digit == 1) callVoicemail() else speedDial()
+            holdSpeedDial()
         }
     }
 
@@ -357,9 +357,9 @@ class DialpadActivity : SimpleActivity() {
     private fun handleDigitHold(keyCode: Int): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_0 -> {
-                // hold 0: + for international numbers, unless the number is a speed dial
+                // hold 0: + for international numbers, unless it ends a two-digit speed dial code (10, 20 ... 90)
                 stopTone()
-                if (!speedDial() && number.endsWith("0")) setNumber(number.dropLast(1) + "+")
+                if (!holdSpeedDial() && number.endsWith("0")) setNumber(number.dropLast(1) + "+")
             }
 
             KeyEvent.KEYCODE_STAR -> {
@@ -379,8 +379,8 @@ class DialpadActivity : SimpleActivity() {
 
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
                 stopTone()
-                // hold 1 alone: voicemail; hold the last digit of a configured speed dial
-                if (number == "1") callVoicemail() else speedDial()
+                // hold 1 alone: voicemail; hold a digit alone: that slot; one typed digit, then hold one: the two-digit slot
+                holdSpeedDial()
             }
 
             else -> return false
@@ -881,18 +881,44 @@ class DialpadActivity : SimpleActivity() {
         setNumber("")
     }
 
-    /** Hold the last digit of a quick dial code (2 to 99, typed alone): call the number saved on it. */
-    private fun speedDial(): Boolean {
-        val code = number.toIntOrNull()
-        if (number.length <= 2 && !number.startsWith("0") && code != null && code in MIN_SPEED_DIAL_CODE..MAX_SPEED_DIAL_CODE) {
-            val speedDial = speedDialValues.firstOrNull { it.id == code }
-            if (speedDial?.isValid() == true) {
-                // Preserve the displayed shortcut if the user backs out of confirmation or SIM selection.
-                initCall(speedDial.number, speedDial.getName(this))
-                return true
-            }
+    /**
+     * Hold the last digit of a quick dial code: the held key's own press already typed its digit, so the code is the
+     * whole dial pad text (hold 2 alone -> "2"; 2 typed then 2 held -> "22"). 1 is the voicemail; a saved slot (2 to
+     * 99) is called; an empty one offers to set it. False when the text is no code, so other holds can apply.
+     */
+    private fun holdSpeedDial(): Boolean = when (val hold = SpeedDialCode.onHold(number) { slot ->
+        speedDialValues.firstOrNull { it.id == slot }?.isValid() == true
+    }) {
+        SpeedDialCode.Hold.Voicemail -> {
+            callVoicemail()
+            true
         }
-        return false
+        is SpeedDialCode.Hold.Dial -> {
+            val speedDial = speedDialValues.first { it.id == hold.slot }
+            // Preserve the displayed shortcut if the user backs out of confirmation or SIM selection.
+            initCall(speedDial.number, speedDial.getName(this))
+            true
+        }
+        is SpeedDialCode.Hold.OfferToSet -> {
+            offerToSetSpeedDial(hold.slot)
+            true
+        }
+        SpeedDialCode.Hold.None -> false
+    }
+
+    /** An empty slot was held: ask whether to set it now (Set opens it in the speed dial list, Cancel keeps the digits). */
+    private fun offerToSetSpeedDial(slot: Int) {
+        if (isFinishing || isDestroyed) return
+        val dialog = getAlertDialogBuilder()
+            .setTitle(getString(R.string.speed_dial_empty_title, slot))
+            .setMessage(R.string.speed_dial_empty_message)
+            .setPositiveButton(R.string.speed_dial_set) { _, _ ->
+                startActivity(ManageSpeedDialActivity.getSlotIntent(this, slot))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        dialog.applyOwnedKeypadWindow(this)
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.requestFocusFromTouch()
     }
 
     private companion object {

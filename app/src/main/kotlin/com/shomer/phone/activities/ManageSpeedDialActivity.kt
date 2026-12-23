@@ -1,6 +1,9 @@
 package com.shomer.phone.activities
 
+import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
+import android.text.InputType
 import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.lifecycleScope
@@ -14,11 +17,15 @@ import com.shomer.phone.R
 import com.shomer.phone.adapters.SpeedDialAdapter
 import com.shomer.phone.databinding.ActivityManageSpeedDialBinding
 import com.shomer.phone.dialogs.DpadRadioGroupDialog
+import com.shomer.phone.dialogs.DpadTextInputDialog
 import com.shomer.phone.dialogs.SelectContactDialog
 import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.openSettingsSafely
 import com.shomer.phone.helpers.SpeedDialCodec
 import com.shomer.phone.helpers.SpeedDialInteraction
+import com.shomer.phone.helpers.SpeedDialSlotJump
+import com.shomer.phone.helpers.MIN_SPEED_DIAL_CODE
+import com.shomer.phone.helpers.MAX_SPEED_DIAL_CODE
 import com.shomer.phone.helpers.SpeedDialInteraction.ContactsState
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.focusItem
@@ -53,6 +60,11 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
     private var speedDialValues = mutableListOf<SpeedDial>()
     private var storageNeedsReview = false
     private var writing = false
+    private val slotJump = SpeedDialSlotJump()
+    // a contact picked while the contacts were still loading opens once they are in
+    private var pendingContactSlot: Int? = null
+    // opened from a contact's "Set speed dial": OK on a slot saves this number there
+    private var assigning: SpeedDial? = null
 
     override fun focusedActionIdentity(view: View?): Any? {
         val list = binding.speedDialList
@@ -65,6 +77,12 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
             if (!isOk(event.keyCode)) cancelOkGesture()
             interaction.leaveReturnSlot()
             binding.root.cancelDpadFocusRetry()
+        }
+        if (event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                slotJump.digit(event.keyCode - KeyEvent.KEYCODE_0, SystemClock.uptimeMillis())?.let { focusSlot(it) }
+            }
+            return true
         }
         val delta = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> -1
@@ -90,6 +108,29 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
             editSlot((it as SpeedDial).id)
         }
         updateTextColors(binding.manageSpeedDialHolder)
+        // only this app's own screens may hand over a contact to save; Shomer Settings (the alias) opens the list
+        val ownLaunch = intent.component?.className == ManageSpeedDialActivity::class.java.name
+        assigning = if (ownLaunch) assignmentFrom(intent) else null
+        if (savedInstanceState == null) {
+            intent.getIntExtra(EXTRA_SLOT, 0).takeIf { it in MIN_SPEED_DIAL_CODE..MAX_SPEED_DIAL_CODE }?.let { slot ->
+                binding.speedDialList.post {
+                    focusSlot(slot) { if (assigning == null) editSlot(slot) }
+                }
+            }
+        }
+    }
+
+    private fun assignmentFrom(intent: Intent): SpeedDial? {
+        val number = SpeedDialCodec.number(intent.getStringExtra(EXTRA_ASSIGN_NUMBER)) ?: return null
+        val type = intent.getIntExtra(EXTRA_ASSIGN_TYPE, -1).takeIf { it >= 0 }
+        return SpeedDial(0, number, intent.getStringExtra(EXTRA_ASSIGN_NAME).orEmpty(), type,
+            intent.getStringExtra(EXTRA_ASSIGN_LABEL)?.takeIf { type != null })
+    }
+
+    private fun focusSlot(slot: Int, onFinished: () -> Unit = {}) {
+        val position = speedDialValues.indexOfFirst { it.id == slot }
+        if (position < 0) return
+        binding.speedDialList.focusItem(position, onFinished = onFinished)
     }
 
     override fun onStart() {
@@ -150,14 +191,26 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
             if (!started || isFinishing || isDestroyed || !interaction.isCurrentLoad(request)) return@runOnUiThread
             allContacts = contacts.orEmpty()
             showContactsState(SpeedDialInteraction.contactState(hasPermission(PERMISSION_READ_CONTACTS), contacts?.size))
+            val pending = pendingContactSlot
+            pendingContactSlot = null
+            if (pending != null && contactsState == ContactsState.READY && hasWindowFocus() && !writing) {
+                speedDialValues.firstOrNull { it.id == pending }?.let(::pickContact)
+            }
         }
     }
 
     private fun showContactsState(state: ContactsState) {
         contactsState = state
+        val status = binding.manageSpeedDialStatus
+        val assignment = assigning
+        if (assignment != null) {
+            status.visibility = View.VISIBLE
+            status.text = getString(R.string.speed_dial_choose_slot_for, assignment.displayName.ifBlank { assignment.number })
+            return
+        }
         val label = contactStateLabel(state) ?: if (storageNeedsReview) R.string.speed_dial_storage_review else null
-        binding.manageSpeedDialStatus.visibility = if (label == null) View.GONE else View.VISIBLE
-        if (label != null) binding.manageSpeedDialStatus.setText(label)
+        status.visibility = if (label == null) View.GONE else View.VISIBLE
+        if (label != null) status.setText(label)
     }
 
     private fun contactStateLabel(state: ContactsState): Int? = when (state) {
@@ -171,18 +224,68 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
     private fun editSlot(slotId: Int) {
         if (!started || writing || isFinishing || isDestroyed) return
         val slot = speedDialValues.firstOrNull { it.id == slotId } ?: return
+        assigning?.let { assignment ->
+            assignTo(slot, assignment)
+            return
+        }
         if (!slot.isValid()) {
-            pickContact(slot)
+            chooseSource(slot)
             return
         }
         interaction.rememberSlot(slotId)
         getAlertDialogBuilder()
             .setTitle(getString(R.string.speed_dial_slot_title, slotId))
             .setMessage(slot.managementSummary(this))
-            .setPositiveButton(R.string.speed_dial_edit_number) { _, _ -> pickContact(slot) }
+            .setPositiveButton(R.string.speed_dial_edit_number) { _, _ -> chooseSource(slot) }
             .setNeutralButton(R.string.speed_dial_clear_number) { _, _ -> clearSlots(listOf(slotId)) }
             .setNegativeButton(android.R.string.cancel, null)
             .show().getButton(android.content.DialogInterface.BUTTON_NEGATIVE).requestFocusFromTouch()
+    }
+
+    /** Opened from a contact: save its number on the chosen slot, asking first if the slot already has one. */
+    private fun assignTo(slot: SpeedDial, assignment: SpeedDial) {
+        val save = { writeSlots(listOf(assignment.copy(id = slot.id))) }
+        if (!slot.isValid()) {
+            save()
+            return
+        }
+        interaction.rememberSlot(slot.id)
+        getAlertDialogBuilder()
+            .setTitle(getString(R.string.speed_dial_slot_title, slot.id))
+            .setMessage(getString(R.string.speed_dial_replace_confirm, slot.managementSummary(this)))
+            .setPositiveButton(R.string.speed_dial_replace) { _, _ -> save() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show().getButton(android.content.DialogInterface.BUTTON_NEGATIVE).requestFocusFromTouch()
+    }
+
+    /** Set a slot from a contact or from a number typed with the keypad. */
+    private fun chooseSource(slot: SpeedDial) {
+        interaction.rememberSlot(slot.id)
+        val items = arrayListOf(
+            RadioItem(SOURCE_CONTACT, getString(R.string.speed_dial_from_contact), SOURCE_CONTACT),
+            RadioItem(SOURCE_NUMBER, getString(R.string.speed_dial_type_number), SOURCE_NUMBER)
+        )
+        DpadRadioGroupDialog(this, items, titleId = R.string.speed_dial_set_how,
+            cancelCallback = { scheduleSlotFocusRestore() }) { choice ->
+            if (!started || isFinishing || isDestroyed) return@DpadRadioGroupDialog
+            if (choice == SOURCE_NUMBER) typeNumber(slot) else pickContact(slot)
+        }
+    }
+
+    private fun typeNumber(slot: SpeedDial) {
+        interaction.rememberSlot(slot.id)
+        val current = slot.number.takeIf { slot.isValid() && slot.displayName.isBlank() }.orEmpty()
+        DpadTextInputDialog(this, R.string.speed_dial_type_number, text = current, inputType = InputType.TYPE_CLASS_PHONE,
+            onDiscard = { scheduleSlotFocusRestore() }) { typed ->
+            if (!started || isFinishing || isDestroyed) return@DpadTextInputDialog
+            val destination = SpeedDialCodec.number(typed)
+            if (destination == null) {
+                toast(R.string.speed_dial_number_invalid)
+                scheduleSlotFocusRestore()
+            } else {
+                writeSlots(listOf(SpeedDial(slot.id, destination, "")))
+            }
+        }
     }
 
     private fun pickContact(slot: SpeedDial) {
@@ -191,6 +294,10 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
         val state = contactsState
         if (state != ContactsState.READY) {
             contactStateLabel(state)?.let { toast(it) }
+            if (state == ContactsState.LOADING) {
+                interaction.rememberSlot(slotId)
+                pendingContactSlot = slotId
+            }
             if (state == ContactsState.PERMISSION_NEEDED && !permissionRequestPending) {
                 interaction.rememberSlot(slotId)
                 permissionRequestPending = true
@@ -299,7 +406,35 @@ class ManageSpeedDialActivity : SimpleActivity(), RemoveSpeedDialListener {
                 }
             }
             showContactsState(contactsState)
+            if (assigning != null) {
+                val slot = changes.first().id
+                toast(getString(R.string.speed_dial_saved_on, slot))
+                finish()
+                return@launch
+            }
             scheduleSlotFocusRestore()
         }
+    }
+
+    companion object {
+        private const val EXTRA_SLOT = "com.shomer.phone.extra.SPEED_DIAL_SLOT"
+        private const val EXTRA_ASSIGN_NUMBER = "com.shomer.phone.extra.SPEED_DIAL_NUMBER"
+        private const val EXTRA_ASSIGN_NAME = "com.shomer.phone.extra.SPEED_DIAL_NAME"
+        private const val EXTRA_ASSIGN_TYPE = "com.shomer.phone.extra.SPEED_DIAL_TYPE"
+        private const val EXTRA_ASSIGN_LABEL = "com.shomer.phone.extra.SPEED_DIAL_LABEL"
+        private const val SOURCE_CONTACT = 0
+        private const val SOURCE_NUMBER = 1
+
+        /** The speed dial list, on [slot], with its "set it" choices open (an empty slot held in the dial pad). */
+        fun getSlotIntent(context: Context, slot: Int): Intent =
+            Intent(context, ManageSpeedDialActivity::class.java).putExtra(EXTRA_SLOT, slot)
+
+        /** The speed dial list in "choose a slot" mode: OK on a slot saves this contact number there. */
+        fun getAssignIntent(context: Context, number: String, name: String, type: Int?, label: String?): Intent =
+            Intent(context, ManageSpeedDialActivity::class.java)
+                .putExtra(EXTRA_ASSIGN_NUMBER, number)
+                .putExtra(EXTRA_ASSIGN_NAME, name)
+                .putExtra(EXTRA_ASSIGN_TYPE, type ?: -1)
+                .putExtra(EXTRA_ASSIGN_LABEL, label)
     }
 }
