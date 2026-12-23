@@ -286,8 +286,10 @@
             </intent-filter>
         </receiver>
 
+        <!-- The class name must equal the stock Telecom's incall_default_class (see InCallServiceImpl.kt):
+             as the ROM's system dialer, Telecom binds only <package>/com.android.incallui.InCallServiceImpl -->
         <service
-            android:name=".services.CallService"
+            android:name="com.android.incallui.InCallServiceImpl"
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.BIND_INCALL_SERVICE">

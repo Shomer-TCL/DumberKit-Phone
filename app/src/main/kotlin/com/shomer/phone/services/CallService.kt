@@ -27,7 +27,7 @@ import com.shomer.phone.models.Events
 import org.greenrobot.eventbus.EventBus
 import org.fossify.commons.extensions.getSharedPrefs
 
-class CallService : InCallService() {
+open class CallService : InCallService() {
     private val callNotificationManager by lazy { CallNotificationManager(this) }
     private var flipWatcher: FlipWatcher? = null
 
