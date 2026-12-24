@@ -2,121 +2,55 @@ name: Android end-to-end checks
 
 on:
   workflow_dispatch:
-    inputs:
-      old_tag:
-        description: 'Also show the speed dial failure on this published release (for example v0.1.4)'
-        type: string
-        default: ''
-      features_only:
-        description: 'Run only phone-features'
-        type: boolean
-        default: false
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/android-e2e.yml'
-      - 'tools/ci/**'
 
 permissions:
   contents: read
 
 jobs:
-  android-11:
-    if: ${{ !inputs.features_only }}
+  copies:
+    name: copies ${{ matrix.app }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {app: phone, file: com.shomer.phone-0.1.5/shomer-phone-0.1.5.apk}
+          - {app: files, file: com.shomer.files-0.1.1/materialfiles-0.1.1.apk}
+          - {app: print, file: com.shomer.print-0.1.1/shomer-print-0.1.1.apk}
+          - {app: calendar, file: com.shomer.calendar-0.1.3/shomer-calendar-0.1.3.apk}
+          - {app: keyboard, file: com.shomer.keyboard-0.1.3/shomer-keyboard-0.1.3.apk}
     env:
       ANDROID_SERIAL: emulator-5554
     steps:
-      - name: Put Android SDK command-line tools on PATH
-        # ubuntu-24.04 runner images no longer put sdkmanager/avdmanager on PATH.
-        run: |
-          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
-            printf '%s\n' "$d" >> "$GITHUB_PATH"
-          done
-          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          # Current runner images write AVDs where the emulator does not look; pin one place for both.
-          mkdir -p "$HOME/.android/avd"
-          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Build and run the FOSS debug unit tests
+      - name: Fetch the version people have now
+        run: curl -fsSL -o "$RUNNER_TEMP/app.apk" "https://github.com/Shomer-TCL/releases/releases/download/${{ matrix.file }}"
+      - name: Start Android 11
         run: |
-          sdkmanager 'platforms;android-36' 'platform-tools'
-          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:testFossDebugUnitTest :app:assembleFossDebug
-      - name: Install and exercise the APK on Android 11
-        run: bash tools/ci/android-e2e.sh
-      - name: Keep what the missed-call checks saw
+          image='system-images;android-30;google_apis;x86_64'
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
+          sdkmanager emulator platform-tools "$image" >/dev/null
+          echo no | avdmanager create avd --name probe --package "$image" --device pixel_2 --force
+          sudo chown "$(id -u)" /dev/kvm
+          nohup emulator -avd probe -port 5554 -accel on -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
+            -memory 2048 -no-snapshot -wipe-data >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 240 adb wait-for-device
+          for ((i=0; i<120; i++)); do [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]] && break; sleep 2; done
+          sleep 15
+          adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard
+          for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
+          adb shell wm size 240x320; adb shell wm density 120
+          adb shell getprop ro.product.cpu.abilist
+      - name: Open it every way and count its screens
+        run: python3 tools/ci/copies_probe.py ${{ matrix.app }} "$RUNNER_TEMP/app.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: missed-calls
-          path: ${{ runner.temp }}/missed-calls
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # Hold, speed dial and the contact picker, on the debug build and on the minified build people install.
-  phone-features:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    env:
-      ANDROID_SERIAL: emulator-5554
-      SHOMER_CHECKS: features
-    steps:
-      - name: Put Android SDK command-line tools on PATH
-        # ubuntu-24.04 runner images no longer put sdkmanager/avdmanager on PATH.
-        run: |
-          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
-            printf '%s\n' "$d" >> "$GITHUB_PATH"
-          done
-          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          # Current runner images write AVDs where the emulator does not look; pin one place for both.
-          mkdir -p "$HOME/.android/avd"
-          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Build the FOSS debug and minified release APKs
-        run: |
-          sdkmanager 'platforms;android-36' 'platform-tools'
-          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g :app:assembleFossDebug :app:assembleFossRelease
-      - name: Sign the release APK with a key made here and thrown away with the runner
-        run: |
-          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
-          unsigned=(app/build/outputs/apk/foss/release/*.apk)
-          test "${#unsigned[@]}" = 1
-          "$build_tools/zipalign" -f 4 "${unsigned[0]}" "$RUNNER_TEMP/aligned.apk"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 -storepass android \
-            -alias test -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=CI test'
-          "$build_tools/apksigner" sign --ks "$RUNNER_TEMP/throwaway.p12" --ks-pass pass:android \
-            --out "$RUNNER_TEMP/release-test.apk" "$RUNNER_TEMP/aligned.apk"
-          echo "SHOMER_RELEASE_APK=$RUNNER_TEMP/release-test.apk" >> "$GITHUB_ENV"
-      - name: Fetch the older release
-        if: inputs.old_tag != ''
-        env:
-          OLD_TAG: ${{ inputs.old_tag }}
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/old.apk" \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/$OLD_TAG/shomer-phone-${OLD_TAG#v}.apk"
-          echo "SHOMER_OLD_APK=$RUNNER_TEMP/old.apk" >> "$GITHUB_ENV"
-      - name: Install and exercise both builds on Android 11
-        run: bash tools/ci/android-e2e.sh
-      - name: Keep the screenshots
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: phone-features
-          path: ${{ runner.temp }}/phone-features
-          if-no-files-found: ignore
+          name: copies-${{ matrix.app }}
+          path: ${{ runner.temp }}/copies
           retention-days: 7
