@@ -1,0 +1,210 @@
+"""Phone-only same-task regression checks, on a fresh disposable Android 11 emulator."""
+import itertools
+import os
+import re
+import subprocess
+import time
+
+from android_smoke import (PACKAGE, adb, shell, key, back_home, wait_for_resumed,
+                           resumed_activity, wait_for_default_dialer, wait_until,
+                           has_number, shows, number_field, snapshot, CALLER,
+                           wait_for_call_screen, end_incoming)
+
+MAIN = "MainActivity"
+DIAL = "DialpadActivity"
+SETTINGS = "SettingsActivity"
+CALL = "CallActivity"
+ROOT = "com.shomer.phone.activities."
+LAUNCH = PACKAGE + "/" + ROOT + "SplashActivity.Green"
+SCREENS = os.path.join(os.environ["RUNNER_TEMP"], "phone-copies")
+os.makedirs(SCREENS, exist_ok=True)
+
+def shot(name):
+    with open(os.path.join(SCREENS, name + ".png"), "wb") as f:
+        f.write(subprocess.check_output(("adb", "exec-out", "screencap", "-p"), timeout=30))
+
+def tasks():
+    found = {}
+    for line in shell("dumpsys", "activity", "activities").splitlines():
+        m = re.search(r"^\s*\* Hist\s+#\d+: ActivityRecord\{\S+ \S+ (\S+/\S+) t(\d+)( f\})?", line)
+        if m and m.group(1).startswith(PACKAGE + "/") and not m.group(3):
+            name = m.group(1).split("/", 1)[1].split(".")[-1]
+            found.setdefault(m.group(2), []).insert(0, name)
+    return found
+
+def top():
+    line = resumed_activity()
+    if PACKAGE + "/" not in line:
+        return ""
+    return line.split(PACKAGE + "/", 1)[1].split()[0].split(".")[-1].rstrip("}")
+
+def wait_top(expected, seconds=20):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if top() in expected:
+            return top()
+        time.sleep(.25)
+    raise AssertionError(f"Expected {expected}, found {resumed_activity()}")
+
+def start(*args, root=False):
+    command = ("su", "0", "am", "start", "-W") if root else ("am", "start", "-W")
+    output = shell(*command, *args)
+    assert "Status: ok" in output and "Error:" not in output and "Exception" not in output, output
+
+def distinct():
+    records = tasks()
+    assert records, "No Phone task visible"
+    duplicates = [(task, name, screens) for task, screens in records.items()
+                  for name in (MAIN, DIAL, SETTINGS) if screens.count(name) > 1]
+    assert not duplicates, f"Duplicate screens: {duplicates}"
+    return records
+
+def enter(way):
+    if way == "+KEYCODE_5":
+        key("5")
+        wait_top({DIAL})
+        return
+    previous = top()
+    back_home()
+    if way in ("icon", "open"):
+        flags = "0x10200000" if way == "icon" else "0x10000000"
+        start("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-f", flags, "-n", LAUNCH)
+        # Android may resume the previous foreground screen instead of invoking Splash.
+        wait_top({MAIN, previous} - {""})
+    elif way == "call-key":
+        key("CALL")  # from the actual current home app, not an adb-shell spoof
+        wait_top({MAIN})
+    elif way == "missed-card":
+        start("-a", "com.shomer.phone.action.MISSED_CALL_OPEN", "-n",
+              PACKAGE + "/" + ROOT + "MissedCallActionActivity", root=True)
+        wait_top({MAIN})
+    elif way == "call-log":
+        start("-a", "android.intent.action.VIEW", "-t", "vnd.android.cursor.dir/calls", "-p", PACKAGE)
+        wait_top({MAIN})
+    elif way == "hold-3-at-home":
+        start("-a", "com.shomer.phone.action.SPEED_DIAL", "--ei", "com.shomer.phone.extra.DIGIT", "3",
+              "-p", PACKAGE, root=True)
+        wait_top({DIAL})
+    elif way == "settings":
+        start("-a", "android.intent.action.APPLICATION_PREFERENCES", "-p", PACKAGE)
+        wait_top({SETTINGS})
+    else:
+        if way == "tel-link":
+            start("-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE",
+                  "-d", "tel:5551234", "-p", PACKAGE)
+        else:
+            data = () if way == "dial-app" else ("-d", "tel:" + way[-1])
+            start("-a", "android.intent.action.DIAL", *data, "-p", PACKAGE)
+        wait_top({DIAL})
+
+WAYS = ["icon", "open", "dial-app", "dial-5", "dial-7", "tel-link", "call-key", "missed-card", "call-log",
+        "hold-3-at-home", "settings"]
+MIXES = ["icon +KEYCODE_5 icon", "icon +KEYCODE_5 open", "icon +KEYCODE_5 dial-7", "icon +KEYCODE_5 call-key",
+         "icon +KEYCODE_5 missed-card", "dial-5 dial-7 dial-app tel-link", "dial-app icon dial-app icon",
+         "icon open missed-card call-key icon", "missed-card open dial-5 icon"]
+ORDERS = [[x] for x in WAYS] + [list(x) for x in itertools.product(WAYS, repeat=2)]
+ORDERS += [x.split() for x in MIXES] + [list(x) for x in itertools.permutations(["icon", "open", "dial-app"])]
+assert len(ORDERS) == 147
+
+def reset():
+    back_home()
+    shell("am", "force-stop", PACKAGE)
+
+def verify_orders():
+    failures = []
+    for i, order in enumerate(ORDERS, 1):
+        try:
+            reset()
+            for way in order:
+                enter(way)
+                time.sleep(.4)
+                distinct()
+            if len(order) != 2:
+                shot(f"order-{i:03d}")
+            print(f"PASS {i}/147: {' > '.join(order)}: {tasks()}", flush=True)
+        except Exception as error:
+            shot(f"failed-order-{i:03d}")
+            failures.append((order, str(error)))
+            print(f"FAIL {i}/147: {order}: {error}; {tasks()}", flush=True)
+    assert not failures, f"{len(failures)} failed orders: {failures}"
+
+def draft_checks():
+    reset()
+    enter("icon")
+    key("5")
+    wait_until("initial keypad digit", lambda ui: has_number(ui, "5"))
+    key("6")
+    wait_until("edited draft", lambda ui: has_number(ui, "56"))
+    enter("settings")
+    enter("dial-app")
+    wait_until("draft after Settings and blank keypad entry", lambda ui: has_number(ui, "56"))
+    distinct()
+    enter("dial-7")
+    wait_until("replacement confirmation", lambda ui: shows(ui, "Replace the unfinished number?"))
+    key("BACK")
+    wait_until("cancel keeps existing draft", lambda ui: has_number(ui, "56"))
+    shot("draft-retained")
+    enter("dial-7")
+    wait_until("replacement confirmation again", lambda ui: shows(ui, "Replace the unfinished number?"))
+    # Direction keys navigate the dialog and OK activates only the focused Replace button.
+    from android_smoke import highlighted
+    for _ in range(6):
+        if highlighted(snapshot(), "Replace") or highlighted(snapshot(), "REPLACE"):
+            break
+        key("TAB")
+    else:
+        raise AssertionError("Replace never received keypad focus")
+    key("DPAD_CENTER")
+    wait_until("explicitly accepted new number", lambda ui: has_number(ui, "7"))
+    shot("replacement-accepted")
+    key("8")
+    wait_until("new locally edited draft", lambda ui: has_number(ui, "78"))
+    adb("emu", "gsm", "call", CALLER)
+    wait_for_call_screen("incoming call over unfinished keypad")
+    shot("incoming-over-draft")
+    end_incoming()
+    enter("dial-app")
+    wait_until("draft after interrupted call", lambda ui: has_number(ui, "78"))
+    distinct()
+    shot("call-ended-draft")
+    # Do not equate force-stop with process death. Android may restore a task's saved record or create a new one.
+    before = tasks()
+    back_home()
+    shell("am", "kill", PACKAGE)
+    enter("dial-app")
+    current = tasks()
+    ui = wait_until("passive keypad after background process kill", lambda ui: bool(number_field(ui)))
+    if has_number(ui, "78"):
+        print("PASS: Android restored the keypad draft after background kill")
+    else:
+        print(f"NOTE: Android reopened a fresh keypad after background kill; before={before}, after={current}. "
+              "No process-death persistence beyond restored activity state is promised.")
+    distinct()
+
+def external_back():
+    reset()
+    fixture = PACKAGE + "/com.shomer.phone.testing.DialCallerActivity"
+    start("-n", fixture)
+    wait_until("external task dial preview", lambda ui: has_number(ui, "77"))
+    records = tasks()
+    assert any("DialCallerActivity" in stack and DIAL in stack for stack in records.values()), records
+    for _ in range(3):
+        key("BACK")
+        time.sleep(.4)
+    wait_for_resumed("external task caller after Back", fixture)
+    shot("external-caller-back")
+
+def main():
+    shell("cmd", "role", "add-role-holder", "android.app.role.DIALER", PACKAGE)
+    wait_for_default_dialer()
+    # The emulator's own dialer otherwise also answers the green key.
+    try:
+        shell("pm", "disable-user", "--user", "0", "com.android.dialer")
+    except subprocess.CalledProcessError:
+        pass
+    draft_checks()
+    external_back()
+    verify_orders()
+
+if __name__ == "__main__":
+    main()

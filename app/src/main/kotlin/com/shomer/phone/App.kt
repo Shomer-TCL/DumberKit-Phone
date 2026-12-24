@@ -4,6 +4,7 @@ import android.app.Activity
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import com.shomer.phone.helpers.RecentsCache
+import com.shomer.phone.helpers.PhoneTaskScreens
 import com.shomer.phone.helpers.TclMenuBar
 import com.bumptech.glide.Glide
 import com.google.i18n.phonenumbers.PhoneNumberUtil
@@ -80,6 +81,7 @@ class App : FossifyApp() {
         TclMenuBar.install(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
+                PhoneTaskScreens.resumed(activity)
                 // keys only: touches are ignored in every screen of the app
                 activity.ignoreTouches()
                 // Commons' screens we can't change directly: clear focus highlight and a focused first row
@@ -91,12 +93,12 @@ class App : FossifyApp() {
                 }
             }
 
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) { PhoneTaskScreens.created(activity) }
             override fun onActivityStarted(activity: Activity) {}
             override fun onActivityPaused(activity: Activity) {}
             override fun onActivityStopped(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-            override fun onActivityDestroyed(activity: Activity) {}
+            override fun onActivityDestroyed(activity: Activity) { PhoneTaskScreens.destroyed(activity) }
         })
     }
 

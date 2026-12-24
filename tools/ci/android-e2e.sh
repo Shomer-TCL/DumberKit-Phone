@@ -72,6 +72,9 @@ if [[ ${SHOMER_CHECKS:-smoke} == features ]]; then
     SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py old "$SHOMER_OLD_APK" || failed=1
   fi
   [[ $failed == 0 ]]
+elif [[ ${SHOMER_CHECKS:-smoke} == copies ]]; then
+  adb install -g "${apks[0]}"
+  python3 tools/ci/phone_copies.py
 else
   adb install "${apks[0]}"
   python3 tools/ci/android_smoke.py

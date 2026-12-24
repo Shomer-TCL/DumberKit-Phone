@@ -2,6 +2,11 @@
 <!-- Debug builds only: a pretend phone line for the emulator check, for calls that Android reports as not holdable. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <activity
+            android:name="com.shomer.phone.testing.DialCallerActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:taskAffinity="${applicationId}.ci.external" />
         <service
             android:name="com.shomer.phone.testing.FakeLineService"
             android:exported="true"

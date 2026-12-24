@@ -85,6 +85,7 @@
 
         <activity
             android:name=".activities.MainActivity"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation"
             android:exported="true">
 
@@ -177,6 +178,7 @@
 
         <activity
             android:name=".activities.SettingsActivity"
+            android:launchMode="singleTop"
             android:configChanges="orientation|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:label="@string/settings"
@@ -215,6 +217,7 @@
 
         <activity
             android:name=".activities.DialpadActivity"
+            android:launchMode="singleTop"
             android:configChanges="keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:label="@string/dialpad"
