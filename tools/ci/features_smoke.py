@@ -3,6 +3,7 @@
 debug and release run the same checks; debug adds calls that Android reports as not holdable, from the pretend line that
 only debug builds have. old shows the speed dial failure of a release before 0.1.5.
 """
+import json
 import os
 import re
 import subprocess
@@ -119,19 +120,39 @@ def type_number(slot, number):
     key("DPAD_CENTER")
 
 
+def number_keyboard():
+    """The event file of an input device that has the number keys (codes 2 to 11)."""
+    listing = shell("su", "0", "getevent", "-p")
+    for part in re.split(r"add device \d+: ", listing)[1:]:
+        keys = re.search(r"KEY \(0001\):((?:\s+[0-9a-f]{4}\b)+)", part)
+        if keys and {f"{code:04x}" for code in range(2, 12)} <= set(keys.group(1).split()):
+            return part.split()[0]
+    print("No input device with number keys, so a USB-style one is plugged in for the press. Listed:\n" + listing, flush=True)
+    return None
+
+
+# A plain HID keyboard: one byte of modifiers, one spare, six keys
+HID_KEYBOARD = [5, 1, 9, 6, 161, 1, 5, 7, 25, 224, 41, 231, 21, 0, 37, 1, 117, 1, 149, 8, 129, 2, 149, 1, 117, 8, 129, 1,
+                149, 6, 117, 8, 21, 0, 37, 101, 5, 7, 25, 0, 41, 101, 129, 0, 192]
+
+
 def hold_key(digit):
-    """A real press held down for longer than a long press, through the emulator's keyboard device."""
-    name = None
-    for line in shell("su", "0", "getevent", "-p").splitlines():
-        device = re.search(r"add device \d+: (\S+)", line)
-        name = device.group(1) if device else name
-        if "name:" in line and "qwerty" in line:
-            break
-    else:
-        raise AssertionError("The emulator has no keyboard device")
-    code = 11 if digit == "0" else int(digit) + 1
-    shell("su", "0", "sh", "-c", f"'sendevent {name} 1 {code} 1; sendevent {name} 0 0 0; sleep 1.5; "
-                                 f"sendevent {name} 1 {code} 0; sendevent {name} 0 0 0'")
+    """A real press held down for longer than a long press, on an input device: "input keyevent" lets go at once."""
+    device = number_keyboard()
+    if device:
+        code = 11 if digit == "0" else int(digit) + 1
+        shell("su", "0", "sh", "-c", f"'sendevent {device} 1 {code} 1; sendevent {device} 0 0 0; sleep 1.5; "
+                                     f"sendevent {device} 1 {code} 0; sendevent {device} 0 0 0'")
+        return
+    usage = 39 if digit == "0" else 29 + int(digit)
+    steps = ({"command": "register", "name": "CI keypad", "vid": 6353, "pid": 11297, "descriptor": HID_KEYBOARD},
+             {"command": "delay", "duration": 4000},  # Android opens it and the dialpad settles
+             {"command": "report", "report": [0, 0, usage, 0, 0, 0, 0, 0]},
+             {"command": "delay", "duration": 1500},
+             {"command": "report", "report": [0] * 8},
+             {"command": "delay", "duration": 1500})
+    subprocess.run(("adb", "shell", "hid", "-"), input="\n".join(json.dumps({"id": 1, **step}) for step in steps),
+                   text=True, check=True, timeout=40)
 
 
 def modem():
@@ -295,7 +316,18 @@ def call_running(ui):
     return resource(ui, "call_dpad_diamond") and re.search(r"\d\d:\d\d", node(ui, "call_status_label").get("text", ""))
 
 
+def dimmed():
+    """Ten seconds without a key lower the call screen's light; the next key then only brings it back."""
+    windows = shell("dumpsys", "window", "windows").split("Window #")
+    return any("CallActivity" in window.splitlines()[0] and re.search(r"sbrt=0?\.05", window) for window in windows if window)
+
+
 def menu_row(text):
+    if dimmed():
+        print("the call screen is dimmed: one key to wake it first", flush=True)
+        key("SOFT_LEFT")
+        time.sleep(0.5)
+        assert not dimmed(), "A key did not bring the light back"
     key("SOFT_LEFT")
     return wait_until(f"{text!r} in the menu", lambda ui: any(n.get("text") == text for n in ui))
 

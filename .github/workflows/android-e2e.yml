@@ -7,6 +7,10 @@ on:
         description: 'Also show the speed dial failure on this published release (for example v0.1.4)'
         type: string
         default: ''
+      features_only:
+        description: 'Run only phone-features'
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
   push:
@@ -20,6 +24,7 @@ permissions:
 
 jobs:
   android-11:
+    if: ${{ !inputs.features_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

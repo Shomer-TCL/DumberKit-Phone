@@ -135,7 +135,8 @@ CALL_ACTIVITY = PACKAGE + "/com.shomer.phone.activities.CallActivity"
 def resumed_activity():
     for line in shell("dumpsys", "activity", "activities").splitlines():
         if "mResumedActivity" in line or "topResumedActivity" in line:
-            return line.strip()
+            # Android shortens "com.shomer.phone/com.shomer.phone.X" to "com.shomer.phone/.X"
+            return line.strip().replace("com.shomer.phone/.", "com.shomer.phone/com.shomer.phone.")
     return ""
 
 
