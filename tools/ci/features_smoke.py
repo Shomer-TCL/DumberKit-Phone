@@ -434,14 +434,14 @@ def hold_not_reported():
             time.sleep(1.5)
             assert not message_showing(), "A message shows before the hold request"
             key("DPAD_RIGHT")
-            # a refusal is told at once; without any answer the app waits 6 seconds
-            wait_for_message(f"hold-{mode}-toast", 10 if mode == "ignore" else 4)
+            # Android tells the app nothing about a refusal, so in both cases it waits 6 seconds for the hold
+            wait_for_message(f"hold-{mode}-toast", 10)
             time.sleep(4)
             wait_until("the call still running", lambda ui: call_running(ui) and not on_hold(ui))
             menu_row("Hold call")
             shot(f"hold-{mode}-menu")
             choose("Hold call")
-            wait_for_message(f"hold-{mode}-again", 10 if mode == "ignore" else 4)
+            wait_for_message(f"hold-{mode}-again", 10)
             wait_until("the call still running", lambda ui: call_running(ui) and not on_hold(ui))
             line("end")
             time.sleep(6)

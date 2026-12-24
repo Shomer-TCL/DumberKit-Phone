@@ -1291,12 +1291,6 @@ class CallActivity : SimpleActivity() {
         if (sessionCall !== primary) bindPrimary(primary)
         renderCallerIdentityIfChanged(primary)
         acknowledgeControls()
-        if (controlPending == primary to ACTION_HOLD && CallManager.isHoldRefused(primary)) {
-            controlPending = null
-            controlPendingValue = null
-            callDurationHandler.removeCallbacks(controlTimeout)
-            if (isScreenResumed) toast(R.string.port_hold_refused)
-        }
         maybeAnswerAfterEnd()
         binding.callRemoteHoldLabel.beVisibleIf(CallManager.isRemotelyHeld())
         checkCalledSIMCard(primary)

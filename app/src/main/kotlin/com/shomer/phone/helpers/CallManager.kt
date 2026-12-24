@@ -61,7 +61,6 @@ class CallManager {
                     when (event) {
                         Connection.EVENT_CALL_REMOTELY_HELD -> remotelyHeldCalls.add(call)
                         Connection.EVENT_CALL_REMOTELY_UNHELD -> remotelyHeldCalls.remove(call)
-                        EVENT_CALL_HOLD_FAILED -> holdRefusedCalls.add(call)
                         else -> return
                     }
                     changed()
@@ -75,10 +74,10 @@ class CallManager {
 
         private val remotelyHeldCalls = mutableSetOf<Call>()
 
-        /** Connection.EVENT_CALL_HOLD_FAILED, which the SDK has only since Android 12; the phone sends it before that. */
-        private const val EVENT_CALL_HOLD_FAILED = "android.telecom.event.CALL_HOLD_FAILED"
-
-        /** Calls whose last hold request was turned down, or never answered. */
+        /**
+         * Calls that were not held in time after the last request. Whether the line refused or never answered can't be
+         * told apart: Telecom keeps the CALL_HOLD_FAILED event for itself and gives it to no in-call app.
+         */
         private val holdRefusedCalls = mutableSetOf<Call>()
 
         fun isRemotelyHeld() = call?.let { it in remotelyHeldCalls } == true
@@ -257,9 +256,7 @@ class CallManager {
 
         fun canToggleHold(): Boolean = holdStatus() == CallControlPolicy.Hold.READY
 
-        fun isHoldRefused(target: Call): Boolean = target in holdRefusedCalls
-
-        /** The phone gave no answer to a hold request in time. */
+        /** The call was not held in time after a request. */
         fun markHoldRefused(target: Call) {
             if (isLiveAttached(target) && target.getStateCompat() == Call.STATE_ACTIVE) holdRefusedCalls.add(target)
         }
