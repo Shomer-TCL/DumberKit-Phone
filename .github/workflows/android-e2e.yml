@@ -10,7 +10,7 @@ jobs:
   copies:
     name: copies ${{ matrix.app }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -26,12 +26,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Put the Android tools on PATH for every step
+        run: |
+          for d in cmdline-tools/latest/bin platform-tools emulator; do echo "$ANDROID_HOME/$d" >> "$GITHUB_PATH"; done
       - name: Fetch the version people have now
         run: curl -fsSL -o "$RUNNER_TEMP/app.apk" "https://github.com/Shomer-TCL/releases/releases/download/${{ matrix.file }}"
       - name: Start Android 11
         run: |
           image='system-images;android-30;google_apis;x86_64'
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
           sdkmanager emulator platform-tools "$image" >/dev/null
@@ -46,8 +48,11 @@ jobs:
           for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
           adb shell wm size 240x320; adb shell wm density 120
           adb shell getprop ro.product.cpu.abilist
+          [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]
       - name: Open it every way and count its screens
-        run: python3 tools/ci/copies_probe.py ${{ matrix.app }} "$RUNNER_TEMP/app.apk"
+        run: |
+          command -v adb; adb get-state
+          python3 tools/ci/copies_probe.py ${{ matrix.app }} "$RUNNER_TEMP/app.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

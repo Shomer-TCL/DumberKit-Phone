@@ -39,7 +39,7 @@ APPS = {
             "hold-3-at-home": f"root -a com.shomer.phone.action.SPEED_DIAL --ei com.shomer.phone.extra.DIGIT 3 -p {PHONE}",
             "settings": f"-a android.intent.action.APPLICATION_PREFERENCES -p {PHONE}",
         },
-        mixes=["icon +5 icon", "icon +5 open", "icon +5 dial-7", "icon +5 call-key", "icon +5 missed-card",
+        mixes=["icon +KEYCODE_5 icon", "icon +KEYCODE_5 open", "icon +KEYCODE_5 dial-7", "icon +KEYCODE_5 call-key", "icon +KEYCODE_5 missed-card",
                "dial-5 dial-7 dial-app tel-link", "dial-app icon dial-app icon", "icon open missed-card call-key icon",
                "missed-card open dial-5 icon"]),
     "files": dict(
@@ -112,7 +112,8 @@ def top():
     for line in sh("dumpsys activity activities").splitlines():
         if "mResumedActivity" in line:
             seen = re.search(r" (\S+/[^\s}]+)", line)
-            return seen.group(1) if seen else ""
+            if seen:
+                return seen.group(1)
     return ""
 
 
@@ -129,13 +130,13 @@ def enter(way):
     sh("input keyevent HOME")
     time.sleep(0.8)
     args = WAYS[way]
-    line = "am start -W " + args
+    line = "am start " + args
     if args.startswith("root "):
-        line = "su 0 am start -W " + args[5:]
+        line = "su 0 am start " + args[5:]
     out = sh(line, check=False)
     if "Error" in out or "Exception" in out:
         print(f"  ! {way}: {out.strip()[:300]}", flush=True)
-    time.sleep(1.2)
+    time.sleep(2)
 
 
 def run(steps, picture=False):
@@ -157,13 +158,21 @@ def run(steps, picture=False):
     return copies
 
 
-print(subprocess.run(("adb", "install", "-r", "-g", APK), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout)
+installed = subprocess.run(("adb", "install", "-r", "-g", APK), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+print(installed)
+assert "Success" in installed
 print(sh(f"dumpsys package {PKG} | grep -m2 version"))
 if APP == "phone":
     print(sh(f"cmd role add-role-holder android.app.role.DIALER {PKG}", check=False))
 if APP == "files":
     sh(f"appops set {PKG} MANAGE_EXTERNAL_STORAGE allow", check=False)
 sh(f"mkdir -p {DL}; echo hello > {DL}/a.txt; echo x > {DL}/a.zip; echo %PDF-1.4 > {DL}/a.pdf")
+
+enter("icon")
+time.sleep(6)
+shot("first-opening")
+print("on top:", top())
+assert tasks(), "the icon opened no screen, so counting would say nothing"
 
 orders = [[way] for way in WAYS] + [list(pair) for pair in itertools.product(WAYS, repeat=2)]
 orders += [mix.split() for mix in app["mixes"]]
