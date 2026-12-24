@@ -8,7 +8,7 @@ import time
 from android_smoke import (PACKAGE, adb, shell, key, back_home, wait_for_resumed,
                            resumed_activity, wait_for_default_dialer, wait_until,
                            has_number, shows, number_field, snapshot, CALLER,
-                           wait_for_call_screen, end_incoming)
+                           wait_for_call_screen, end_incoming, dump_screen, DUMP_PATH, default_dialer)
 
 MAIN = "MainActivity"
 DIAL = "DialpadActivity"
@@ -22,6 +22,27 @@ os.makedirs(SCREENS, exist_ok=True)
 def shot(name):
     with open(os.path.join(SCREENS, name + ".png"), "wb") as f:
         f.write(subprocess.check_output(("adb", "exec-out", "screencap", "-p"), timeout=30))
+
+def evidence(name):
+    # Gather the actual window (including the Android permission/role UI), not only Phone nodes.
+    try:
+        shot(name)
+    except Exception as error:
+        print(f"Screenshot capture failed: {error}", flush=True)
+    try:
+        shell("rm", "-f", DUMP_PATH)
+        print(f"SCREEN {name}: {dump_screen()}", flush=True)
+        raw = adb("exec-out", "cat", DUMP_PATH)
+        with open(os.path.join(SCREENS, name + ".xml"), "w") as f:
+            f.write(raw)
+        import xml.etree.ElementTree as ET
+        for n in ET.fromstring(raw).iter("node"):
+            if n.get("text") or n.get("resource-id"):
+                print("NODE:", n.get("package"), n.get("resource-id"), repr(n.get("text", "")[:120]), flush=True)
+    except Exception as error:
+        print(f"UI capture failed: {error}", flush=True)
+    print("Resumed:", resumed_activity(), "default dialer:", default_dialer(), "Phone tasks:", tasks(), flush=True)
+
 
 def tasks():
     found = {}
@@ -44,11 +65,13 @@ def wait_top(expected, seconds=20):
         if top() in expected:
             return top()
         time.sleep(.25)
+    evidence("wait-surface-failed")
     raise AssertionError(f"Expected {expected}, found {resumed_activity()}")
 
 def start(*args, root=False):
     command = ("su", "0", "am", "start", "-W") if root else ("am", "start", "-W")
     output = shell(*command, *args)
+    print("START:", " ".join(args), output, flush=True)
     assert "Status: ok" in output and "Error:" not in output and "Exception" not in output, output
 
 def distinct():
@@ -202,9 +225,23 @@ def main():
         shell("pm", "disable-user", "--user", "0", "com.android.dialer")
     except subprocess.CalledProcessError:
         pass
-    draft_checks()
-    external_back()
-    verify_orders()
+    # First launcher entry on the fresh installation, before any explicit ACTION_DIAL initialization.
+    # Splash is never accepted as success, and the setup state is recorded separately.
+    try:
+        back_home()
+        start("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+              "-f", "0x10200000", "-n", LAUNCH)
+        wait_top({MAIN}, seconds=45)
+        evidence("initial-launcher-main")
+        distinct()
+        print("PASS: genuinely fresh launcher entry reached Main", flush=True)
+        # The next test force-stops Phone and independently reopens its launcher.
+        draft_checks()
+        external_back()
+        verify_orders()
+    except Exception:
+        evidence("preflight-or-suite-failed")
+        raise
 
 if __name__ == "__main__":
     main()
