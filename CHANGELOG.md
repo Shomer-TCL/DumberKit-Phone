@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4] - unreleased
+### Fixed
+- Missed calls that were dismissed (Clear all or a swipe), opened from the notification, or looked at in the call
+  history no longer come back after a restart, neither as a notification nor as a dot on the app. Calls nobody has
+  seen still do. The next missed call counts from one again
+- The missed-call notification goes away when the call history is opened
+
 ## [0.1.3] - unreleased
 ### Fixed
 - Imported contacts (stored without an account) show again in Contacts, Favorites, Recent calls names, speed dial
