@@ -135,16 +135,20 @@ def look(what):
 
 
 CARD = r"Missed call|\d+ missed calls"
-SHADE = CARD + "|Clear all|Manage"
+SHADE = r"\w{3}, \w{3} \d+"  # the date at the top of the open shade
 
 
 def shade(wanted, what):
     """Open the notification shade and return the middle of the first text there that matches, once it stands still."""
+    shell("cmd", "statusbar", "collapse")  # so that it opens at its top
+    time.sleep(1.5)
     last = None
-    for _ in range(14):
+    for _ in range(16):
         texts = shade_texts()
         found = [tuple(map(int, line[2:6])) for line in texts if re.fullmatch(wanted, line[6], re.IGNORECASE)]
-        found = [at for at in found if at[2] > at[0] and at[3] > at[1]]
+        # Icons of notifications further down cover the lowest line of the list, but not its end (Clear all).
+        lowest = 270 if what == "Clear all" else 238
+        found = [at for at in found if at[2] > at[0] and at[3] > at[1] and at[3] <= lowest]
         if found and found[0] == last:
             return (last[0] + last[2]) // 2, (last[1] + last[3]) // 2
         last = found[0] if found else None
