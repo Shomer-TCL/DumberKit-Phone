@@ -6,6 +6,7 @@ only debug builds have. old shows the speed dial failure of a release before 0.1
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -392,6 +393,23 @@ def line_call(number, mode):
     answer(number)
 
 
+def message_showing():
+    """The short message is a light box over the dark call screen: look at both its ends, where it has no text."""
+    raw = subprocess.check_output(("adb", "exec-out", "screencap"), timeout=25)
+    width, height = struct.unpack("<II", raw[:8])
+    assert (width, height) == (240, 320), (width, height)
+    pixels = raw[len(raw) - width * height * 4:]
+    row = pixels[202 * width * 4:203 * width * 4]
+    return all(min(row[x * 4:x * 4 + 3]) > 170 for x in (13, 16, 19, 221, 224, 227))
+
+
+def wait_for_message(name, seconds):
+    deadline = time.monotonic() + seconds
+    while not message_showing():
+        assert time.monotonic() < deadline, f"No message within {seconds} s after the hold request ({name})"
+    shot(name)
+
+
 def hold_not_reported():
     line("register")
     user = shell("dumpsys", "user").split("serialNo=")[1].split()[0].rstrip(",")
@@ -414,16 +432,16 @@ def hold_not_reported():
             line_call(FIRST, mode)
             wait_until("the running call", call_running)
             time.sleep(1.5)
+            assert not message_showing(), "A message shows before the hold request"
             key("DPAD_RIGHT")
-            time.sleep(7 if mode == "ignore" else 1)
-            shot(f"hold-{mode}-toast")
-            time.sleep(2)
+            # a refusal is told at once; without any answer the app waits 6 seconds
+            wait_for_message(f"hold-{mode}-toast", 10 if mode == "ignore" else 4)
+            time.sleep(4)
             wait_until("the call still running", lambda ui: call_running(ui) and not on_hold(ui))
             menu_row("Hold call")
             shot(f"hold-{mode}-menu")
             choose("Hold call")
-            time.sleep(7 if mode == "ignore" else 1)
-            shot(f"hold-{mode}-again")
+            wait_for_message(f"hold-{mode}-again", 10 if mode == "ignore" else 4)
             wait_until("the call still running", lambda ui: call_running(ui) and not on_hold(ui))
             line("end")
             time.sleep(6)
