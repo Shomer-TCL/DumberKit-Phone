@@ -213,19 +213,56 @@ def draft_checks():
     wait_until("draft after interrupted call", lambda ui: has_number(ui, "78"))
     distinct()
     shot("call-ended-draft")
-    # Do not equate force-stop with process death. Android may restore a task's saved record or create a new one.
+    # Actual background process death, not force-stop. The original task record remains visible.
     before = tasks()
-    back_home()
-    shell("am", "kill", PACKAGE)
+    assert sum(names.count(DIAL) for names in before.values()) == 1, before
+    kill_background()
     enter("dial-app")
-    current = tasks()
-    ui = wait_until("passive keypad after background process kill", lambda ui: bool(number_field(ui)))
-    if has_number(ui, "78"):
-        print("PASS: Android restored the keypad draft after background kill")
-    else:
-        print(f"NOTE: Android reopened a fresh keypad after background kill; before={before}, after={current}. "
-              "No process-death persistence beyond restored activity state is promised.")
+    wait_until("restored original draft after implicit DIAL and background process kill",
+               lambda ui: has_number(ui, "78"))
+    after = distinct()
+    assert any(task in before and DIAL in names for task, names in after.items()), (before, after)
+    shot("implicit-process-death-draft")
+    print(f"PASS: implicit DIAL reused the saved original task after process death: {after}", flush=True)
+
+def kill_background():
+    def pid():
+        return subprocess.run(("adb", "shell", "pidof", PACKAGE), text=True, timeout=25,
+                              stdout=subprocess.PIPE).stdout.strip()
+    before = pid()
+    assert before, "Phone must have a live process before simulating background death"
+    back_home()
+    # Wait for the normal stop/state-save transition before a background kill; no task is cleared.
+    time.sleep(1)
+    shell("am", "kill", PACKAGE)
+    until = time.monotonic() + 10
+    while pid() and time.monotonic() < until:
+        time.sleep(.25)
+    assert not pid(), f"Background kill did not actually remove Phone process {before}"
+    print("PASS: background process was killed, not force-stopped", flush=True)
+
+def external_role_routes():
+    # All role-eligibility routes must resolve to the new transient implicit entry.
+    for args in (("-a", "android.intent.action.DIAL"),
+                 ("-a", "android.intent.action.DIAL", "-d", "tel:77"),
+                 ("-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE", "-d", "tel:77")):
+        result = shell("cmd", "package", "resolve-activity", "--brief", *args, "-p", PACKAGE)
+        assert "DialEntryActivity" in result, (args, result)
+    # Legacy direct callers still get a passive preview; they own their task flags.
+    reset()
+    start("-a", "android.intent.action.DIAL", "-d", "tel:77", "-n", PACKAGE + "/" + ROOT + DIAL)
+    wait_until("legacy explicit dial preview", lambda ui: has_number(ui, "77"))
+    key("8")
+    wait_until("legacy edited number", lambda ui: has_number(ui, "778"))
+    kill_background()
+    # An explicit caller can request non-clearing reorder itself. We claim this behavior only
+    # for that opt-in flag, not arbitrary old explicit starts with no task flags.
+    start("-a", "android.intent.action.DIAL", "-f", "0x20000", "-n", PACKAGE + "/" + ROOT + DIAL)
+    wait_until("legacy explicit reorder restored draft", lambda ui: has_number(ui, "778"))
     distinct()
+    shot("explicit-opt-in-process-death")
+    print("PASS: legacy explicit DIAL, caller-requested REORDER_TO_FRONT, restored original draft", flush=True)
+
 
 def external_back():
     reset()
@@ -260,6 +297,7 @@ def main():
         print("PASS: genuinely fresh launcher entry reached Main", flush=True)
         # The next test force-stops Phone and independently reopens its launcher.
         draft_checks()
+        external_role_routes()
         external_back()
         verify_orders()
     except Exception:

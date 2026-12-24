@@ -1265,8 +1265,7 @@ class MainActivity : SimpleActivity() {
         (drawable as LayerDrawable).findDrawableByLayerId(R.id.shortcut_dialpad_background).applyColorFilter(appIconColor)
         val bmp = drawable.convertToBitmap()
 
-        val intent = Intent(this, DialpadActivity::class.java)
-        intent.action = Intent.ACTION_VIEW
+        val intent = Intent(Intent.ACTION_DIAL).setClass(this, DialEntryActivity::class.java)
         return ShortcutInfo.Builder(this, "launch_dialpad")
             .setShortLabel(newEvent)
             .setLongLabel(newEvent)
@@ -1438,6 +1437,7 @@ class MainActivity : SimpleActivity() {
 
     private fun launchDialpad(number: String = "", openingHoldToken: String? = null) {
         Intent(applicationContext, DialpadActivity::class.java).apply {
+            if (canReorderDialpad(this@MainActivity)) addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             if (number.isNotEmpty()) {
                 action = Intent.ACTION_DIAL
                 data = Uri.fromParts("tel", number, null)

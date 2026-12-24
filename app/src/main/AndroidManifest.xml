@@ -223,8 +223,16 @@
             android:label="@string/dialpad"
             android:parentActivityName=".activities.MainActivity"
             android:screenOrientation="portrait"
-            android:windowSoftInputMode="stateHidden">
+            android:windowSoftInputMode="stateHidden" />
 
+        <!-- The public implicit entry first joins the caller's selected task, then reorders only its
+             existing keypad. Keep the old explicit DialpadActivity component for compatibility. -->
+        <activity
+            android:name=".activities.DialEntryActivity"
+            android:exported="true"
+            android:noHistory="true"
+            android:label="@string/dialpad"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.DIAL" />
                 <category android:name="android.intent.category.DEFAULT" />

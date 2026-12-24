@@ -24,7 +24,9 @@ class MissedCallActionActivity : SimpleActivity() {
                     val number = MissedCallNotifier.takeDestination(token) ?: return@runCatching false
                     // Callback is a preview, not an immediate placeCall from a persisted card.
                     startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
-                        .setClass(this, DialpadActivity::class.java))
+                        .setClass(this, DialpadActivity::class.java).apply {
+                            if (canReorderDialpad(this@MissedCallActionActivity)) addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        })
                     true
                 }
                 MISSED_CALL_ACTION_MESSAGE -> {

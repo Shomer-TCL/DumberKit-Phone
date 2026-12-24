@@ -24,7 +24,10 @@ class HomeShortcutActivity : Activity() {
                     val token = HomeHoldHandoff.shared.offer(intent.getIntExtra(EXTRA_DIGIT, -1), SystemClock.uptimeMillis())
                     if (token != null) {
                         runCatching {
-                            startActivity(Intent(this, DialpadActivity::class.java).putExtra(HomeHoldHandoff.EXTRA_TOKEN, token))
+                            startActivity(Intent(this, DialpadActivity::class.java).apply {
+                                putExtra(HomeHoldHandoff.EXTRA_TOKEN, token)
+                                if (canReorderDialpad(this@HomeShortcutActivity)) addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                            })
                         }
                     }
                 }
