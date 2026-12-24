@@ -45,7 +45,11 @@ class CallManager {
                     onChanged()
                 }
 
-                override fun onStateChanged(call: Call, state: Int) = changed()
+                override fun onStateChanged(call: Call, state: Int) {
+                    if (isCurrent() && state == Call.STATE_HOLDING) holdRefusedCalls.remove(call)
+                    changed()
+                }
+
                 override fun onDetailsChanged(call: Call, details: Call.Details) = changed()
                 override fun onParentChanged(call: Call, parent: Call?) = changed()
                 override fun onChildrenChanged(call: Call, children: MutableList<Call>) = changed()
@@ -248,8 +252,7 @@ class CallManager {
 
         private fun holdStatus(target: Call): CallControlPolicy.Hold {
             val holdable = target.hasCapability(Call.Details.CAPABILITY_HOLD)
-            return CallControlPolicy.hold(target.getStateCompat(), holdable, !holdable && isEmergency(target),
-                target in holdRefusedCalls)
+            return CallControlPolicy.hold(target.getStateCompat(), holdable, !holdable && isEmergency(target))
         }
 
         fun canToggleHold(): Boolean = holdStatus() == CallControlPolicy.Hold.READY

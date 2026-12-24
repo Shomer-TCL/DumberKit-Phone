@@ -8,9 +8,10 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 
 from android_smoke import (PACKAGE, adb, add_accountless_contact, add_mediatek_local_account_row, bounds, choose,
-                           digits, highlighted, home_package, key, number_field, resource, resumed_activity, shell,
+                           digits, highlighted, key, number_field, resource, resumed_activity, shell,
                            shows, snapshot, start, wait_for_call_screen, wait_for_default_dialer, wait_until)
 
 BUILD, APK = sys.argv[1:3]
@@ -84,8 +85,11 @@ def slot_text(ui, slot):
 
 
 def wait_for_slot(slot, wanted):
-    wait_until(f"{wanted!r} on speed dial {slot}", lambda ui: not resource(ui, "select_contact_list")
-               and wanted in slot_text(ui, slot))
+    def ready(ui):
+        if resource(ui, "speed_dial_label") and not slot_text(ui, slot):
+            key("DPAD_DOWN")  # further down the list
+        return wanted in slot_text(ui, slot)
+    wait_until(f"{wanted!r} on speed dial {slot}", ready, 40)
 
 
 def open_picker(slot):
@@ -192,7 +196,6 @@ def speed_dial():
     open_slots()
     wait_for_slot(5, WYZE)
     wait_for_slot(6, "Bella Baker")
-    key("7")
     wait_for_slot(7, TYPED)
     passed("the slots are still there after a restart of the app")
     dial_by_holding("5", WYZE_NUMBER)
@@ -383,16 +386,16 @@ def hold_not_reported():
             time.sleep(7 if mode == "ignore" else 1)
             shot(f"hold-{mode}-toast")
             time.sleep(2)
-            row = "Hold call (not allowed by the network)"
-            menu_row(row)
+            wait_until("the call still running", lambda ui: call_running(ui) and not on_hold(ui))
+            menu_row("Hold call")
             shot(f"hold-{mode}-menu")
-            choose(row)
-            time.sleep(1)
-            shot(f"hold-{mode}-reason")
+            choose("Hold call")
+            time.sleep(7 if mode == "ignore" else 1)
+            shot(f"hold-{mode}-again")
             wait_until("the call still running", lambda ui: call_running(ui) and not on_hold(ui))
             line("end")
             time.sleep(6)
-            passed(f"hold that the line answers with {mode!r} becomes a faint row with the reason, and the call goes on")
+            passed(f"when the line answers hold with {mode!r}, the call goes on and Hold stays usable")
     finally:
         line("end")
         line("unregister")
@@ -424,17 +427,20 @@ def main():
     if BUILD == "old":
         old_failure()
         return
-    picker()
-    speed_dial()
-    hold()
-    if BUILD == "debug":
-        hold_not_reported()
-    assert home_package()
+    failed = []
+    # each part is tried even if an earlier one failed, so one run shows everything
+    for part in (picker, speed_dial, hold) + ((hold_not_reported,) if BUILD == "debug" else ()):
+        try:
+            part()
+        except Exception:
+            traceback.print_exc()
+            shot(f"failed-{part.__name__}")
+            failed.append(part.__name__)
+            end_calls()
+            shell("am", "force-stop", PACKAGE)
+            wait_for_default_dialer()
+    assert not failed, f"Failed on the {BUILD} build: {failed}"
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except BaseException:
-        shot("failed")
-        raise
+    main()

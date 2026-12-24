@@ -4,19 +4,18 @@ import android.telecom.Call
 
 internal object CallControlPolicy {
     /** What Hold can do for a call, and if nothing, why. */
-    enum class Hold { READY, NOT_CONNECTED, EMERGENCY, REFUSED }
+    enum class Hold { READY, NOT_CONNECTED, EMERGENCY }
 
     /**
      * Several carriers' settings (Verizon and the brands on its network) make Android report that a call can't be
-     * held, although Android still passes a hold request on to the network. So a missing capability alone hides
-     * nothing: Hold is offered until the network has turned it down for this call. A held call can always be resumed.
+     * held, although Android still passes a hold request on to the network. So a missing capability hides nothing:
+     * a running call can always be asked to hold, again too after a request that failed.
      */
-    fun hold(state: Int, reportedHoldable: Boolean, emergency: Boolean, refused: Boolean): Hold = when {
+    fun hold(state: Int, reportedHoldable: Boolean, emergency: Boolean): Hold = when {
         state == Call.STATE_HOLDING -> Hold.READY
         state != Call.STATE_ACTIVE -> Hold.NOT_CONNECTED
         reportedHoldable -> Hold.READY
         emergency -> Hold.EMERGENCY
-        refused -> Hold.REFUSED
         else -> Hold.READY
     }
 

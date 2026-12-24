@@ -107,11 +107,10 @@ class CallActivity : SimpleActivity() {
         controlPending = null
         controlPendingValue = null
         val holdUnanswered = controlPendingAction == ACTION_HOLD && target != null &&
-            target.getStateCompat() == Call.STATE_ACTIVE && !target.hasCapability(Call.Details.CAPABILITY_HOLD)
-        if (holdUnanswered) CallManager.markHoldRefused(target!!)
+            target.getStateCompat() == Call.STATE_ACTIVE
+        if (holdUnanswered) CallManager.markHoldRefused(target)
         if (target != null && sessionCall === target && isScreenResumed && !isFinishing) {
             toast(if (holdUnanswered) R.string.port_hold_refused else R.string.port_call_action_not_confirmed)
-            if (holdUnanswered) updateState()
         }
     }
     private var autoRecordStarted = false
@@ -443,7 +442,6 @@ class CallActivity : SimpleActivity() {
         when (CallManager.holdStatus()) {
             CallControlPolicy.Hold.NOT_CONNECTED -> toast(R.string.port_hold_not_connected)
             CallControlPolicy.Hold.EMERGENCY -> toast(R.string.port_hold_emergency)
-            CallControlPolicy.Hold.REFUSED -> toast(R.string.port_hold_refused)
             CallControlPolicy.Hold.READY -> Unit
         }
     }
@@ -533,7 +531,6 @@ class CallActivity : SimpleActivity() {
                 CallControlPolicy.Hold.READY -> getString(holdLabel)
                 CallControlPolicy.Hold.NOT_CONNECTED -> getString(R.string.port_hold_row_not_connected, getString(holdLabel))
                 CallControlPolicy.Hold.EMERGENCY -> getString(R.string.port_hold_row_emergency, getString(holdLabel))
-                CallControlPolicy.Hold.REFUSED -> getString(R.string.port_hold_row_refused, getString(holdLabel))
             }
             callRecord -> "${getString(R.string.port_record_call)}: ${onOff(callRecord)}"
             else -> row.contentDescription ?: ""

@@ -64,12 +64,14 @@ javac -source 11 -target 11 -nowarn -cp "$ANDROID_HOME/platforms/android-36/andr
   --output "$dump_out/shomerdump.jar" "$dump_out/ShomerDump.class"
 adb push "$dump_out/shomerdump.jar" /data/local/tmp/shomerdump.jar
 if [[ ${SHOMER_CHECKS:-smoke} == features ]]; then
+  failed=0
   # each of these installs the build it checks: debug, minified release, and an older release when one is given
-  SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/features_smoke.py debug "${apks[0]}"
-  SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py release "$SHOMER_RELEASE_APK"
+  SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/features_smoke.py debug "${apks[0]}" || failed=1
+  SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py release "$SHOMER_RELEASE_APK" || failed=1
   if [[ -n ${SHOMER_OLD_APK:-} ]]; then
-    SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py old "$SHOMER_OLD_APK"
+    SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py old "$SHOMER_OLD_APK" || failed=1
   fi
+  [[ $failed == 0 ]]
 else
   adb install "${apks[0]}"
   python3 tools/ci/android_smoke.py

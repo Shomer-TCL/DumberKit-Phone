@@ -6,20 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CallControlPolicyTest {
-    private fun hold(state: Int, holdable: Boolean = false, emergency: Boolean = false, refused: Boolean = false) =
-        CallControlPolicy.hold(state, holdable, emergency, refused)
+    private fun hold(state: Int, holdable: Boolean = false, emergency: Boolean = false) =
+        CallControlPolicy.hold(state, holdable, emergency)
 
     @Test fun holdIsOfferedOnAConnectedCallEvenWhenTheCarrierSettingsDontReportIt() {
         assertEquals(Hold.READY, hold(Call.STATE_ACTIVE, holdable = true))
         assertEquals(Hold.READY, hold(Call.STATE_ACTIVE))
-        assertEquals(Hold.REFUSED, hold(Call.STATE_ACTIVE, refused = true))
-        assertEquals(Hold.READY, hold(Call.STATE_ACTIVE, holdable = true, refused = true))
         assertEquals(Hold.EMERGENCY, hold(Call.STATE_ACTIVE, emergency = true))
     }
 
     @Test fun aHeldCallCanAlwaysBeResumedAndOtherStatesCantBeHeld() {
         for (holdable in listOf(true, false)) {
-            assertEquals(Hold.READY, hold(Call.STATE_HOLDING, holdable, emergency = true, refused = true))
+            assertEquals(Hold.READY, hold(Call.STATE_HOLDING, holdable, emergency = true))
             for (state in listOf(Call.STATE_RINGING, Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_DISCONNECTED))
                 assertEquals(Hold.NOT_CONNECTED, hold(state, holdable))
         }

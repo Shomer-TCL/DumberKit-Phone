@@ -3,8 +3,7 @@
 ## [0.1.5] - unreleased
 ### Fixed
 - Hold call / Resume call is always in the call's Options menu and on the right arrow, also when the carrier's settings
-  report that calls can't be held. The phone then asks the line; if it does not hold the call, the row turns faint and
-  says so
+  report that calls can't be held. The phone then asks the line, and says so if the call was not put on hold
 - Speed dial saves again, by contact and by typed number. The released app stored it under shortened field names that
   it could not read back
 - Choosing a contact is a full-screen list made for the keypad: more rows, longer names, no A-B-C index, the first row
