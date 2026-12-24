@@ -24,11 +24,6 @@ internal object PhoneTaskScreens {
             !it.isFinishing && !it.isDestroyed }
     }
 
-    fun hasLiveMainInTask(activity: Activity): Boolean {
-        val task = activity.taskId
-        return task >= 0 && live.any { it is MainActivity && it.taskId == task && !it.isDestroyed && !it.isFinishing }
-    }
-
     fun resumed(activity: Activity) {
         if (activity is MainActivity || activity is SettingsActivity) {
             previous(activity).forEach { it.finish() }

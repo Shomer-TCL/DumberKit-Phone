@@ -4,11 +4,12 @@ import os
 import re
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 
 from android_smoke import (PACKAGE, adb, shell, key, back_home, wait_for_resumed,
                            resumed_activity, wait_for_default_dialer, wait_until,
                            has_number, shows, number_field, snapshot, CALLER,
-                           wait_for_call_screen, end_incoming, dump_screen, DUMP_PATH, default_dialer)
+                           wait_for_call_screen, end_incoming, dump_screen, DUMP_PATH, default_dialer, resource)
 
 MAIN = "MainActivity"
 DIAL = "DialpadActivity"
@@ -18,6 +19,19 @@ ROOT = "com.shomer.phone.activities."
 LAUNCH = PACKAGE + "/" + ROOT + "SplashActivity.Green"
 SCREENS = os.path.join(os.environ["RUNNER_TEMP"], "phone-copies")
 os.makedirs(SCREENS, exist_ok=True)
+
+# A launcher alias retains its own component in dumpsys, even though Android instantiates MainActivity.
+# Only aliases whose manifest target is exactly MainActivity are normalized; a real Splash is not Main.
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+MANIFEST = ET.parse(os.path.join(os.path.dirname(__file__), "../../app/src/main/AndroidManifest.xml"))
+def full_class(name):
+    return "com.shomer.phone" + name if name.startswith(".") else name
+MAIN_ALIASES = {full_class(alias.get(ANDROID + "name")) for alias in MANIFEST.findall("./application/activity-alias")
+                if full_class(alias.get(ANDROID + "targetActivity")) == ROOT + MAIN}
+
+def screen_name(component):
+    name = full_class(component.split("/", 1)[-1].rstrip("}"))
+    return MAIN if name in MAIN_ALIASES else name.rsplit(".", 1)[-1]
 
 def shot(name):
     with open(os.path.join(SCREENS, name + ".png"), "wb") as f:
@@ -49,7 +63,7 @@ def tasks():
     for line in shell("dumpsys", "activity", "activities").splitlines():
         m = re.search(r"^\s*\* Hist\s+#\d+: ActivityRecord\{\S+ \S+ (\S+/\S+) t(\d+)( f\})?", line)
         if m and m.group(1).startswith(PACKAGE + "/") and not m.group(3):
-            name = m.group(1).split("/", 1)[1].split(".")[-1]
+            name = screen_name(m.group(1))
             found.setdefault(m.group(2), []).insert(0, name)
     return found
 
@@ -57,13 +71,22 @@ def top():
     line = resumed_activity()
     if PACKAGE + "/" not in line:
         return ""
-    return line.split(PACKAGE + "/", 1)[1].split()[0].split(".")[-1].rstrip("}")
+    return screen_name(line.split(PACKAGE + "/", 1)[1].split()[0])
 
 def wait_top(expected, seconds=20):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
-        if top() in expected:
-            return top()
+        current = top()
+        if current in expected:
+            if current != MAIN:
+                return current
+            # The alias is an identity hint, not permission to accept an actual splash, setup, or stale window.
+            try:
+                ui = snapshot()
+                if resource(ui, "main_coordinator") and resource(ui, "main_title") and resource(ui, "main_softkeys"):
+                    return MAIN
+            except (ET.ParseError, subprocess.SubprocessError):
+                pass
         time.sleep(.25)
     evidence("wait-surface-failed")
     raise AssertionError(f"Expected {expected}, found {resumed_activity()}")
@@ -231,7 +254,7 @@ def main():
         back_home()
         start("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
               "-f", "0x10200000", "-n", LAUNCH)
-        wait_top({MAIN}, seconds=45)
+        wait_top({MAIN})
         evidence("initial-launcher-main")
         distinct()
         print("PASS: genuinely fresh launcher entry reached Main", flush=True)
