@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- %1$s is "Hold call" -->
+    <string name="port_hold_row_refused">%1$s (not allowed by the network)</string>
+    <string name="port_hold_row_emergency">%1$s (not for emergency calls)</string>
+    <string name="port_hold_row_not_connected">%1$s (once connected)</string>
+    <string name="port_hold_refused">The network did not put this call on hold.</string>
+    <string name="port_hold_emergency">An emergency call can\'t be put on hold.</string>
+    <string name="port_hold_not_connected">You can hold the call once it is connected.</string>
+</resources>

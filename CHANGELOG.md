@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.5] - unreleased
+### Fixed
+- Hold call / Resume call is always in the call's Options menu and on the right arrow, also when the carrier's settings
+  report that calls can't be held. The phone then asks the line; if it does not hold the call, the row turns faint and
+  says so
+- Speed dial saves again, by contact and by typed number. The released app stored it under shortened field names that
+  it could not read back
+- Choosing a contact is a full-screen list made for the keypad: more rows, longer names, no A-B-C index, the first row
+  highlighted, number keys search at once, Up opens a letter search, Select and Cancel on the soft keys
+### Changed
+- A SIM remembered for a number in an earlier version is asked for once more
+
 ## [0.1.4] - unreleased
 ### Fixed
 - Missed calls that were dismissed (Clear all or a swipe), opened from the notification, or looked at in the call

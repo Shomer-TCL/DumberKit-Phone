@@ -1,289 +1,319 @@
 package com.shomer.phone.dialogs
 
 import android.content.Context
-import android.content.DialogInterface
-import android.graphics.Color
 import android.os.SystemClock
-import android.view.View
-import android.view.ViewTreeObserver
+import android.text.TextUtils
 import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.ImageView
+import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
-import androidx.appcompat.app.AlertDialog
-import org.fossify.commons.extensions.*
-import org.fossify.commons.models.contacts.Contact
-import org.fossify.commons.views.MySearchMenu
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import androidx.core.view.updatePadding
+import androidx.core.widget.doAfterTextChanged
+import androidx.recyclerview.widget.RecyclerView
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
-import com.shomer.phone.adapters.ContactsAdapter
 import com.shomer.phone.databinding.DialogSelectContactBinding
-import com.shomer.phone.extensions.setupWithContacts
+import com.shomer.phone.databinding.ItemPickContactBinding
+import com.shomer.phone.helpers.ContactPickerEntry
 import com.shomer.phone.helpers.ContactPickerQuery
 import com.shomer.phone.helpers.HomeShortcutPress
 import com.shomer.phone.helpers.OpeningDigitKey
 import com.shomer.phone.helpers.SoftKeys
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.applyOwnedKeypadWindow
-import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.focusedAdapterPosition
+import com.shomer.phone.helpers.isDpadDarkTheme
+import org.fossify.commons.extensions.getProperBackgroundColor
+import org.fossify.commons.extensions.getProperTextColor
+import org.fossify.commons.models.contacts.Contact
 
+/**
+ * Picks one contact with the keys alone, on the whole screen. The first row is focused at once; the number keys search
+ * without opening a keyboard (they spell names and find numbers), Up from the first row opens the search field for
+ * letters, OK or the left softkey picks, the right softkey leaves. Back clears a search first.
+ */
 class SelectContactDialog(
     val activity: SimpleActivity,
-    val contacts: List<Contact>,
+    contacts: List<Contact>,
     private val onDismiss: () -> Unit = {},
     val callback: (selectedContact: Contact) -> Unit
 ) {
-    private val binding by activity.viewBinding(DialogSelectContactBinding::inflate)
+    private enum class KeyAction { CHOOSE, FIRST_RESULT, CANCEL }
 
-    private var dialog: AlertDialog? = null
-    private enum class KeyAction { ENTER_RESULTS, ENTER_SEARCH, CHOOSE_CONTACT, BACK }
-    private data class KeyTarget(val action: KeyAction, val origin: View, val revision: Long, val position: Int = -1)
-    private val focusKey = HomeShortcutPress<KeyTarget>()
-    private var focusRevision = 0L
-    private val windowFocus = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
-        if (!focused) invalidateFocus()
+    /** What a pressed key will do on its release, if nothing has moved since. */
+    private data class KeyTarget(val action: KeyAction, val origin: View?, val contact: Contact?)
+
+    private class Row(val contact: Contact, val name: String, val number: String, val entry: ContactPickerEntry)
+
+    private val binding = DialogSelectContactBinding.inflate(activity.layoutInflater)
+    private val list get() = binding.selectContactList
+    private val field get() = binding.contactSearchField
+    private val adapter = PickerAdapter()
+    private val releaseKey = HomeShortcutPress<KeyTarget>()
+    private val textColor = activity.getProperTextColor()
+    private val dialog = ComponentDialog(activity, R.style.AppTheme)
+
+    private val allRows = contacts.map { contact ->
+        val name = contact.getNameToDisplay()
+        val numbers = contact.phoneNumbers.map { it.value }
+        Row(contact, name, numbers.firstOrNull().orEmpty().takeIf { it != name }.orEmpty(),
+            ContactPickerEntry(name, contact.nickname, numbers))
     }
-    private val searchInput get() = binding.contactSearchView.binding.topToolbarSearch
-    private val searchIcon get() = binding.root.findViewById<ImageView>(R.id.top_toolbar_search_icon)
 
     init {
-        binding.apply {
-            letterFastscroller.textColor = activity.getProperTextColor().getColorStateList()
-            letterFastscrollerThumb.setupWithFastScroller(letterFastscroller)
-            letterFastscrollerThumb.textColor = activity.getProperPrimaryColor().getContrastColor()
-            letterFastscrollerThumb.thumbColor = activity.getProperPrimaryColor().getColorStateList()
-
-            setupLetterFastScroller(contacts)
-            configureSearchView()
-
-            selectContactList.adapter = ContactsAdapter(activity, contacts.toMutableList(), selectContactList, allowLongClick = false, itemClick = {
-                val contact = it as Contact
-                val adapter = selectContactList.adapter as? ContactsAdapter
-                if (!selectContactList.hasPendingAdapterUpdates() && adapter?.contacts?.any { current -> current === contact } == true) {
-                    chooseContact(contact)
-                }
-            })
-            checkPlaceholderVisibility(contacts)
-        }
-
-        activity.getAlertDialogBuilder()
-            .setNegativeButton(R.string.cancel, null)
-            .setOnKeyListener { _, _, event -> handleFocusKeys(event) }
-            .apply {
-                activity.setupDialogStuff(binding.root, this, R.string.choose_contact) { alertDialog ->
-                    dialog = alertDialog
-                    alertDialog.applyOwnedKeypadWindow(activity)
-                    val observer = alertDialog.window?.decorView?.viewTreeObserver
-                    observer?.addOnWindowFocusChangeListener(windowFocus)
-                    alertDialog.setOnDismissListener {
-                        if (observer?.isAlive == true) observer.removeOnWindowFocusChangeListener(windowFocus)
-                        invalidateFocus()
-                        onDismiss()
-                    }
-                    val revision = focusRevision
-                    binding.root.post {
-                        if (revision == focusRevision && alertDialog.isShowing &&
-                            !binding.contactSearchView.isSearchOpen && !searchIcon.isFocused) {
-                            restoreClosedSearchFocus()
-                        }
-                    }
-                    alertDialog.onBackPressedDispatcher.addCallback(alertDialog) {
-                        if (binding.contactSearchView.isSearchOpen) {
-                            binding.contactSearchView.closeSearch()
-                        } else {
-                            isEnabled = false
-                            alertDialog.onBackPressedDispatcher.onBackPressed()
-                        }
-                    }
-                }
-            }
+        setupViews()
+        setupWindow()
+        filter("")
+        dialog.show()
+        list.post { if (dialog.isShowing) focusFirstRow() }
     }
 
-    private fun setupLetterFastScroller(contacts: List<Contact>) {
-        binding.letterFastscroller.setupWithContacts(binding.selectContactList, contacts)
-    }
-
-    private fun configureSearchView() = with(binding.contactSearchView) {
-        updateHintText(context.getString(R.string.search_contacts))
-        binding.topToolbarSearch.imeOptions = EditorInfo.IME_ACTION_DONE
-        binding.topToolbarSearch.setOnEditorActionListener { _, actionId, event ->
-            if (event != null) {
-                handleFocusKeys(event)
-            } else if (actionId == EditorInfo.IME_ACTION_DONE && isSearchOpen) {
-                moveToFirstResult()
+    private fun setupViews() = binding.apply {
+        val background = activity.getProperBackgroundColor()
+        root.setBackgroundColor(background)
+        contactsEmptyPlaceholder.setTextColor(textColor)
+        contactsEmptyPlaceholder.applyDpadFocusHighlight()
+        contactSearchField.apply {
+            setTextColor(textColor)
+            setHintTextColor(textColor and 0x00FFFFFF or HINT_ALPHA)
+            compoundDrawablesRelative[0]?.mutate()?.setTint(textColor)
+            applyDpadFocusHighlight()
+            setOnClickListener { openSearch() }
+            doAfterTextChanged { filter(it.toString()) }
+            setOnEditorActionListener { _, actionId, event ->
+                // A key event comes through the dialog's own key handling.
+                if (event == null && actionId == EditorInfo.IME_ACTION_DONE) focusFirstResult()
                 true
+            }
+        }
+        selectContactList.itemAnimator = null
+        selectContactList.adapter = adapter
+        SoftKeys.setLabels(selectContactSoftkeys.root, R.string.port_softkey_select, R.string.port_softkey_cancel)
+    }
+
+    private fun setupWindow() = dialog.apply {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
+        setContentView(binding.root)
+        window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            WindowCompat.setDecorFitsSystemWindows(this, false)
+            @Suppress("DEPRECATION")
+            statusBarColor = activity.getProperBackgroundColor()
+            WindowInsetsControllerCompat(this, decorView).isAppearanceLightStatusBars = !activity.isDpadDarkTheme()
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            view.updatePadding(bars.left, bars.top, bars.right, bars.bottom)
+            // The keyboard has the two keys to itself while it is open.
+            binding.selectContactSoftkeys.root.isVisible = !insets.isVisible(WindowInsetsCompat.Type.ime())
+            WindowInsetsCompat.CONSUMED
+        }
+        applyOwnedKeypadWindow(activity)
+        setOnKeyListener { _, _, event -> handleKey(event) }
+        setOnDismissListener { onDismiss() }
+        onBackPressedDispatcher.addCallback(this) {
+            if (field.text.isNotEmpty() || field.isFocused) {
+                leaveSearch()
+                field.setText("")
+                focusFirstRow()
             } else {
-                false
+                dialog.dismiss()
             }
         }
-
-        toggleHideOnScroll(true)
-        setupMenu()
-        searchIcon.isFocusable = true
-        searchIcon.applyDpadFocusHighlight()
-        setSearchViewListeners()
-        updateSearchViewUi()
     }
 
-    private fun MySearchMenu.updateSearchViewUi() {
-        requireToolbar().beInvisible()
-        updateColors()
-        setBackgroundColor(Color.TRANSPARENT)
-        binding.searchBarContainer.setBackgroundColor(Color.TRANSPARENT)
-    }
+    // ---- keys ----
 
-    private fun MySearchMenu.setSearchViewListeners() {
-        onSearchOpenListener = {
-            invalidateFocus()
-            updateSearchViewLeftIcon(R.drawable.ic_cross_vector)
-        }
-        onSearchClosedListener = {
-            invalidateFocus()
-            binding.topToolbarSearch.clearFocus()
-            activity.hideKeyboard(binding.topToolbarSearch)
-            updateSearchViewLeftIcon(R.drawable.ic_search_vector)
-            filterContactListBySearchQuery("")
-            val revision = focusRevision
-            this@SelectContactDialog.binding.root.post {
-                if (focusRevision == revision && dialog?.isShowing == true && !isSearchOpen) {
-                    restoreClosedSearchFocus()
-                }
-            }
-        }
-
-        onSearchTextChangedListener = { text ->
-            filterContactListBySearchQuery(text)
-        }
-    }
-
-    private fun invalidateFocus() {
-        focusRevision++
-        binding.root.cancelDpadFocusRetry()
-    }
-
-    private fun targetFor(keyCode: Int): KeyTarget? {
-        val window = dialog?.window ?: return null
-        if (SoftKeys.isLeft(keyCode)) return KeyTarget(KeyAction.BACK, window.decorView, focusRevision)
-        val origin = window.currentFocus ?: return null
-        val list = binding.selectContactList
-        val position = list.focusedAdapterPosition()
-        val confirm = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER ||
-            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-        val down = keyCode == KeyEvent.KEYCODE_DPAD_DOWN
-        return when {
-            origin === searchInput && (confirm || down) ->
-                KeyTarget(KeyAction.ENTER_RESULTS, origin, focusRevision)
-            origin === searchIcon && down && (list.adapter?.itemCount ?: 0) > 0 ->
-                KeyTarget(KeyAction.ENTER_RESULTS, origin, focusRevision)
-            position == 0 && keyCode == KeyEvent.KEYCODE_DPAD_UP && !list.hasPendingAdapterUpdates() ->
-                KeyTarget(KeyAction.ENTER_SEARCH, origin, focusRevision, position)
-            confirm && position >= 0 && !list.hasPendingAdapterUpdates() ->
-                KeyTarget(KeyAction.CHOOSE_CONTACT, origin, focusRevision, position)
-            else -> null
-        }
-    }
-
-    private fun handleFocusKeys(event: KeyEvent): Boolean {
+    private fun handleKey(event: KeyEvent): Boolean {
         val key = OpeningDigitKey.from(event)
-        val active = dialog?.window?.decorView?.hasWindowFocus() == true
-        if (event.action == KeyEvent.ACTION_UP && focusKey.owns(key)) {
+        val active = dialog.window?.decorView?.hasWindowFocus() == true
+        if (event.action == KeyEvent.ACTION_UP && releaseKey.owns(key)) {
             val target = targetFor(event.keyCode)
-            if (target != null && focusKey.release(key, event.eventTime, SystemClock.uptimeMillis(),
-                    target, active, event.isCanceled)) {
-                when (target.action) {
-                    KeyAction.ENTER_RESULTS -> moveToFirstResult()
-                    KeyAction.ENTER_SEARCH -> if (binding.contactSearchView.isSearchOpen) {
-                        searchInput.requestFocus()
-                    } else focusClosedSearch()
-                    KeyAction.CHOOSE_CONTACT -> (binding.selectContactList.adapter as? ContactsAdapter)
-                        ?.contacts?.getOrNull(target.position)?.let(::chooseContact)
-                    KeyAction.BACK -> dialog?.onBackPressedDispatcher?.onBackPressed()
-                }
-            } else focusKey.reset()
+            if (target != null && releaseKey.release(key, event.eventTime, SystemClock.uptimeMillis(),
+                    target, active, event.isCanceled)) act(target)
+            else releaseKey.reset()
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            focusKey.reset()
-            invalidateFocus()
+            releaseKey.reset()
             targetFor(event.keyCode)?.let {
-                focusKey.arm(key, event.eventTime, it, active, event.isCanceled)
+                releaseKey.arm(key, event.eventTime, it, active, event.isCanceled)
                 return true
             }
-        } else if (focusKey.owns(key)) {
-            return true
         }
-
-        // Left is owned by this picker so an orphan release cannot reach the generic softkey handler.
-        if (SoftKeys.isLeft(event.keyCode)) return true
-
-        // A rebind can temporarily remove the adapter position while the old row still has focus.
-        // Do not let framework fall back to that row's recycled click listener.
-        val confirm = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-            event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-        val list = binding.selectContactList
-        return confirm && dialog?.window?.currentFocus?.let { list.findContainingItemView(it) } != null
+        // The rest of an owned press, and a release whose press went to the window before this one.
+        if (SoftKeys.isLeft(event.keyCode) || SoftKeys.isRight(event.keyCode) ||
+            event.keyCode == KeyEvent.KEYCODE_MENU) return true
+        return if (field.isFocused) handleFieldKey(event) else handleListKey(event)
     }
 
-    private fun chooseContact(contact: Contact) {
-        if (dialog?.isShowing != true || activity.isFinishing || activity.isDestroyed) return
+    private fun targetFor(keyCode: Int): KeyTarget? {
+        val origin = dialog.window?.currentFocus
+        val pick = isConfirm(keyCode) || SoftKeys.isLeft(keyCode) || keyCode == KeyEvent.KEYCODE_MENU
+        return when {
+            SoftKeys.isRight(keyCode) -> KeyTarget(KeyAction.CANCEL, null, null)
+            !pick -> null
+            origin === field -> KeyTarget(KeyAction.FIRST_RESULT, origin, null)
+            else -> KeyTarget(KeyAction.CHOOSE, origin, adapter.rows.getOrNull(list.focusedAdapterPosition())?.contact)
+        }
+    }
+
+    private fun act(target: KeyTarget) {
+        when (target.action) {
+            KeyAction.CANCEL -> dialog.dismiss()
+            KeyAction.FIRST_RESULT -> focusFirstResult()
+            KeyAction.CHOOSE -> target.contact?.let(::choose) ?: focusFirstRow()
+        }
+    }
+
+    private fun handleFieldKey(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return event.keyCode == KeyEvent.KEYCODE_DPAD_UP
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) focusFirstResult()
+        return true
+    }
+
+    private fun handleListKey(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val first = down && event.repeatCount == 0
+        return when (event.keyCode) {
+            // Holding Up stops at the first row; the next press opens the search.
+            KeyEvent.KEYCODE_DPAD_UP -> (list.focusedAdapterPosition() <= 0).also { if (it && first) openSearch() }
+            // Past the last row there is nothing to go to.
+            KeyEvent.KEYCODE_DPAD_DOWN -> list.focusedAdapterPosition().let {
+                if (it < 0 && first) focusFirstRow()
+                it < 0 || it == adapter.itemCount - 1
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+            KeyEvent.KEYCODE_DEL -> true.also { if (down) search(field.text.toString().dropLast(1)) }
+            else -> {
+                val typed = event.unicodeChar.takeIf { it > 0 }?.toChar()?.takeIf(Char::isLetterOrDigit)
+                    ?: return isConfirm(event.keyCode)
+                if (first) {
+                    // Digits spell on the keypad; they can't continue letters typed in the search field.
+                    val before = field.text.toString()
+                    search(if (typed.isDigit() == before.all(Char::isDigit)) before + typed
+                        else if (typed.isDigit()) typed.toString() else before.filterNot(Char::isDigit) + typed)
+                }
+                true
+            }
+        }
+    }
+
+    private fun isConfirm(keyCode: Int) = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+        keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    private fun choose(contact: Contact) {
+        if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return
+        // The caller must know the contact before it hears that the picker is gone.
         callback(contact)
-        dialog?.dismiss()
+        dialog.dismiss()
     }
 
-    private fun moveToFirstResult() {
-        // Empty results leave the editor focused so the next keypad digit can refine the search.
-        val list = binding.selectContactList
-        if ((list.adapter?.itemCount ?: 0) == 0) return
-        val keyboard = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        keyboard?.hideSoftInputFromWindow(searchInput.windowToken, 0)
-        list.focusItem(0, waitForLayout = list.isLayoutRequested)
+    // ---- search ----
+
+    /** From the list: the text changes and the focus stays on the list, on the best match. */
+    private fun search(text: String) {
+        if (text == field.text.toString()) return
+        field.setText(text)
+        focusFirstRow()
     }
 
-    private fun restoreClosedSearchFocus() {
-        val list = binding.selectContactList
-        if (!list.focusItem(0, waitForLayout = list.isLayoutRequested)) focusClosedSearch()
+    private fun filter(text: String) {
+        val query = ContactPickerQuery(text)
+        adapter.rows = allRows.mapNotNull { row -> query.rank(row.entry)?.let { it to row } }
+            .sortedBy { it.first }.map { it.second }
+        list.scrollToPosition(0)
+        binding.contactsEmptyPlaceholder.apply {
+            setText(if (text.isBlank()) R.string.no_contacts_found else R.string.no_items_found)
+            isVisible = adapter.rows.isEmpty()
+        }
+        list.isVisible = adapter.rows.isNotEmpty()
     }
 
-    private fun focusClosedSearch() {
-        if (!searchIcon.isShown || !searchIcon.requestFocusFromTouch()) {
-            dialog?.getButton(DialogInterface.BUTTON_NEGATIVE)?.requestFocusFromTouch()
+    private fun openSearch() {
+        field.isFocusableInTouchMode = true
+        field.requestFocus()
+        field.setSelection(field.text.length)
+        field.post {
+            if (field.isFocused) keyboard()?.showSoftInput(field, 0)
         }
     }
 
-    private fun updateSearchViewLeftIcon(iconResId: Int) = with(binding.root.findViewById<ImageView>(R.id.top_toolbar_search_icon)) {
-        post {
-            setImageResource(iconResId)
+    private fun leaveSearch() {
+        keyboard()?.hideSoftInputFromWindow(field.windowToken, 0)
+        field.isFocusable = false
+    }
+
+    private fun keyboard() = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+
+    /** From the search field. With nothing found it stays there, so the search can be changed. */
+    private fun focusFirstResult() {
+        if (adapter.rows.isEmpty()) return
+        leaveSearch()
+        focusFirstRow()
+    }
+
+    private fun focusFirstRow() {
+        if (adapter.rows.isEmpty()) binding.contactsEmptyPlaceholder.requestFocusFromTouch()
+        else list.focusItem(0, waitForLayout = true)
+    }
+
+    private inner class PickerAdapter : RecyclerView.Adapter<PickerRow>() {
+        var rows: List<Row> = emptyList()
+            set(value) {
+                if (field == value) return
+                field = value
+                @Suppress("NotifyDataSetChanged")
+                notifyDataSetChanged()
+            }
+
+        override fun getItemCount() = rows.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            PickerRow(ItemPickContactBinding.inflate(LayoutInflater.from(parent.context), parent, false))
+
+        override fun onBindViewHolder(holder: PickerRow, position: Int) = holder.show(rows[position])
+    }
+
+    private inner class PickerRow(private val item: ItemPickContactBinding) : RecyclerView.ViewHolder(item.root) {
+        init {
+            item.root.applyDpadFocusHighlight()
+            item.root.setOnClickListener { adapter.rows.getOrNull(bindingAdapterPosition)?.contact?.let(::choose) }
+            // A long name slides by while its row has the focus.
+            item.root.setOnFocusChangeListener { _, focused -> item.pickContactName.slide(focused) }
+        }
+
+        fun show(row: Row) = item.run {
+            pickContactName.setTextColor(textColor)
+            pickContactNumber.setTextColor(textColor)
+            pickContactName.text = row.name
+            pickContactName.slide(root.isFocused)
+            pickContactNumber.text = row.number
+            pickContactNumber.isVisible = row.number.isNotEmpty()
+        }
+
+        private fun android.widget.TextView.slide(on: Boolean) {
+            ellipsize = if (on) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
+            isSelected = on
         }
     }
 
-    private fun filterContactListBySearchQuery(query: String) {
-        invalidateFocus()
-        val adapter = binding.selectContactList.adapter as? ContactsAdapter
-        val search = ContactPickerQuery(query)
-        val contactsToShow = if (query.isBlank()) contacts else contacts.filter { contact ->
-            search.matches(contact.getNameToDisplay(), contact.nickname, contact.phoneNumbers.asSequence().map { it.value })
-        }
-        checkPlaceholderVisibility(contactsToShow)
-
-        if (adapter?.contacts != contactsToShow) {
-            adapter?.updateItems(contactsToShow)
-            setupLetterFastScroller(contactsToShow)
-
-            if (contactsToShow.isNotEmpty()) binding.selectContactList.scrollToPosition(0)
-        }
-    }
-
-    private fun checkPlaceholderVisibility(contacts: List<Contact>) = with(binding) {
-        contactsEmptyPlaceholder.beVisibleIf(contacts.isEmpty())
-
-        contactsEmptyPlaceholder.setText(
-            if (contactSearchView.isSearchOpen) R.string.no_items_found else R.string.no_contacts_found
-        )
-
-        letterFastscroller.beVisibleIf(contactsEmptyPlaceholder.isGone())
-        letterFastscrollerThumb.beVisibleIf(contactsEmptyPlaceholder.isGone())
+    private companion object {
+        const val HINT_ALPHA = 0x99000000.toInt()
     }
 }

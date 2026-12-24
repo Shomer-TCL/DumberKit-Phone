@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="port_softkey_select">Select</string>
+    <string name="port_softkey_cancel">Cancel</string>
+    <string name="port_picker_hint">Type to find a contact</string>
+</resources>

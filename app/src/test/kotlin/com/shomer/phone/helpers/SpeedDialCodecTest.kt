@@ -47,4 +47,12 @@ class SpeedDialCodecTest {
         assertNull(SpeedDialCodec.update(old, listOf(SpeedDial(1, "5550001", ""))))
         assertTrue(SpeedDialCodec.decode("""[{"id":100,"number":"5550100"}]""").needsReview)
     }
+
+    /** The stored names are a file format: the minified release build must write exactly these too. */
+    @Test fun rowsAreStoredUnderFixedNames() {
+        assertEquals("""[{"id":5,"number":"5551234","displayName":"Mom","type":2,"label":"Mobile"}]""",
+            SpeedDialCodec.update("", listOf(SpeedDial(5, "5551234", "Mom", 2, "Mobile"))))
+        assertEquals("""[{"id":6,"number":"5551235","displayName":""}]""",
+            SpeedDialCodec.update("", listOf(SpeedDial(6, "5551235", ""))))
+    }
 }

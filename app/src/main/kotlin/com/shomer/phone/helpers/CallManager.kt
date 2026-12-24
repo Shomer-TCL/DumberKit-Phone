@@ -1,6 +1,7 @@
 package com.shomer.phone.helpers
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.telecom.Call
@@ -8,6 +9,8 @@ import android.telecom.CallAudioState
 import android.telecom.Connection
 import android.telecom.InCallService
 import android.telecom.VideoProfile
+import android.telephony.PhoneNumberUtils
+import android.telephony.TelephonyManager
 import com.shomer.phone.extensions.getStateCompat
 import com.shomer.phone.extensions.hasCapability
 import com.shomer.phone.extensions.isConference
@@ -54,6 +57,7 @@ class CallManager {
                     when (event) {
                         Connection.EVENT_CALL_REMOTELY_HELD -> remotelyHeldCalls.add(call)
                         Connection.EVENT_CALL_REMOTELY_UNHELD -> remotelyHeldCalls.remove(call)
+                        EVENT_CALL_HOLD_FAILED -> holdRefusedCalls.add(call)
                         else -> return
                     }
                     changed()
@@ -67,6 +71,12 @@ class CallManager {
 
         private val remotelyHeldCalls = mutableSetOf<Call>()
 
+        /** Connection.EVENT_CALL_HOLD_FAILED, which the SDK has only since Android 12; the phone sends it before that. */
+        private const val EVENT_CALL_HOLD_FAILED = "android.telecom.event.CALL_HOLD_FAILED"
+
+        /** Calls whose last hold request was turned down, or never answered. */
+        private val holdRefusedCalls = mutableSetOf<Call>()
+
         fun isRemotelyHeld() = call?.let { it in remotelyHeldCalls } == true
 
         fun onCallRemoved(owner: InCallService, call: Call): Boolean {
@@ -74,6 +84,7 @@ class CallManager {
             val callback = callbacks.remove(call) ?: return false
             call.unregisterCallback(callback)
             remotelyHeldCalls.remove(call)
+            holdRefusedCalls.remove(call)
             cancelSleepTimer(call)
             calls.removeAll { it === call }
             for (listener in listeners) listener.onCallRemoved(call)
@@ -95,6 +106,7 @@ class CallManager {
             callbacks.clear()
             calls.clear()
             remotelyHeldCalls.clear()
+            holdRefusedCalls.clear()
             sleepTimers.clear()
             sleepTimerHandler.removeCallbacksAndMessages(null)
             inCallService = null
@@ -216,7 +228,7 @@ class CallManager {
         fun canAnswerWithoutEnding(target: Call): Boolean {
             if (!isPrimaryLive(target) || target.getStateCompat() != Call.STATE_RINGING) return false
             val others = rankedCalls().filterNot { it === target }.map {
-                it.getStateCompat() to it.hasCapability(Call.Details.CAPABILITY_HOLD)
+                it.getStateCompat() to survivesOtherCall(it, target)
             }
             return CallTopology.canAnswerWithoutEnding(others)
         }
@@ -232,14 +244,46 @@ class CallManager {
                 else target.disconnect()
             }
 
-        fun canToggleHold(): Boolean = call?.let(::canToggleHold) == true
+        internal fun holdStatus(): CallControlPolicy.Hold = call?.let(::holdStatus) ?: CallControlPolicy.Hold.NOT_CONNECTED
 
-        private fun canToggleHold(target: Call): Boolean =
-            CallControlPolicy.canToggleHold(target.getStateCompat(), target.hasCapability(Call.Details.CAPABILITY_HOLD))
+        private fun holdStatus(target: Call): CallControlPolicy.Hold {
+            val holdable = target.hasCapability(Call.Details.CAPABILITY_HOLD)
+            return CallControlPolicy.hold(target.getStateCompat(), holdable, !holdable && isEmergency(target),
+                target in holdRefusedCalls)
+        }
+
+        fun canToggleHold(): Boolean = holdStatus() == CallControlPolicy.Hold.READY
+
+        fun isHoldRefused(target: Call): Boolean = target in holdRefusedCalls
+
+        /** The phone gave no answer to a hold request in time. */
+        fun markHoldRefused(target: Call) {
+            if (isLiveAttached(target) && target.getStateCompat() == Call.STATE_ACTIVE) holdRefusedCalls.add(target)
+        }
+
+        private fun survivesOtherCall(target: Call, other: Call): Boolean {
+            val holdable = target.hasCapability(Call.Details.CAPABILITY_HOLD)
+            val account = target.details?.accountHandle
+            return CallControlPolicy.survivesOtherCall(holdable, account != null && account == other.details?.accountHandle,
+                !holdable && isEmergency(target), target in holdRefusedCalls)
+        }
+
+        private fun isEmergency(target: Call): Boolean {
+            val details = target.details ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                details.hasProperty(Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL)) return true
+            val number = details.handle?.takeIf { it.scheme == "tel" }?.schemeSpecificPart ?: return false
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                    inCallService?.getSystemService(TelephonyManager::class.java)?.isEmergencyNumber(number) == true
+                else @Suppress("DEPRECATION") PhoneNumberUtils.isEmergencyNumber(number)
+            }.getOrDefault(false)
+        }
 
         /** True means the request was sent, not that Telecom has changed the call state. */
         fun toggleHold(): Boolean {
-            val target = call?.takeIf(::canToggleHold) ?: return false
+            val target = call?.takeIf { holdStatus(it) == CallControlPolicy.Hold.READY } ?: return false
+            holdRefusedCalls.remove(target)
             return requestCallControl {
                 if (target.getStateCompat() == Call.STATE_HOLDING) target.unhold() else target.hold()
             }
@@ -249,7 +293,7 @@ class CallManager {
 
         private fun swapTarget(primary: Call): Call? = rankedCalls().firstOrNull {
             it !== primary && CallControlPolicy.canSwap(primary.getStateCompat(), it.getStateCompat(),
-                it.hasCapability(Call.Details.CAPABILITY_HOLD))
+                survivesOtherCall(primary, it))
         }
 
         fun swap(): Boolean {

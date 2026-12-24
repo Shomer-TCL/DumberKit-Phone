@@ -5,7 +5,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-PACKAGE = "com.shomer.phone.debug"
+PACKAGE = os.environ.get("SHOMER_PACKAGE", "com.shomer.phone.debug")
 DUMP_PATH = "/data/local/tmp/shomer-e2e.xml"
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 

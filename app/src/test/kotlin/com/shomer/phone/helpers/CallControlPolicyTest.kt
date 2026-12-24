@@ -1,20 +1,41 @@
 package com.shomer.phone.helpers
 
 import android.telecom.Call
+import com.shomer.phone.helpers.CallControlPolicy.Hold
 import org.junit.Assert.*
 import org.junit.Test
 
 class CallControlPolicyTest {
-    @Test fun holdAndResumeRequireCurrentCapabilityAndSuitableState() {
-        assertTrue(CallControlPolicy.canToggleHold(Call.STATE_ACTIVE, true))
-        assertTrue(CallControlPolicy.canToggleHold(Call.STATE_HOLDING, true))
-        assertFalse(CallControlPolicy.canToggleHold(Call.STATE_ACTIVE, false))
-        assertFalse(CallControlPolicy.canToggleHold(Call.STATE_HOLDING, false))
-        assertFalse(CallControlPolicy.canToggleHold(Call.STATE_RINGING, true))
-        assertFalse(CallControlPolicy.canToggleHold(Call.STATE_DISCONNECTED, true))
+    private fun hold(state: Int, holdable: Boolean = false, emergency: Boolean = false, refused: Boolean = false) =
+        CallControlPolicy.hold(state, holdable, emergency, refused)
+
+    @Test fun holdIsOfferedOnAConnectedCallEvenWhenTheCarrierSettingsDontReportIt() {
+        assertEquals(Hold.READY, hold(Call.STATE_ACTIVE, holdable = true))
+        assertEquals(Hold.READY, hold(Call.STATE_ACTIVE))
+        assertEquals(Hold.REFUSED, hold(Call.STATE_ACTIVE, refused = true))
+        assertEquals(Hold.READY, hold(Call.STATE_ACTIVE, holdable = true, refused = true))
+        assertEquals(Hold.EMERGENCY, hold(Call.STATE_ACTIVE, emergency = true))
     }
 
-    @Test fun swapRequiresAnActiveCallAndAResumableHeldCall() {
+    @Test fun aHeldCallCanAlwaysBeResumedAndOtherStatesCantBeHeld() {
+        for (holdable in listOf(true, false)) {
+            assertEquals(Hold.READY, hold(Call.STATE_HOLDING, holdable, emergency = true, refused = true))
+            for (state in listOf(Call.STATE_RINGING, Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_DISCONNECTED))
+                assertEquals(Hold.NOT_CONNECTED, hold(state, holdable))
+        }
+    }
+
+    @Test fun anotherCallNeverRisksOneThatTelecomWouldEnd() {
+        fun survives(holdable: Boolean = false, same: Boolean = false, emergency: Boolean = false, refused: Boolean = false) =
+            CallControlPolicy.survivesOtherCall(holdable, same, emergency, refused)
+        assertTrue(survives(holdable = true))
+        assertTrue(survives(same = true))
+        assertFalse(survives())
+        assertFalse(survives(same = true, emergency = true))
+        assertFalse(survives(same = true, refused = true))
+    }
+
+    @Test fun swapRequiresAnActiveCallThatSurvivesAndAHeldCall() {
         assertTrue(CallControlPolicy.canSwap(Call.STATE_ACTIVE, Call.STATE_HOLDING, true))
         assertFalse(CallControlPolicy.canSwap(Call.STATE_ACTIVE, Call.STATE_HOLDING, false))
         assertFalse(CallControlPolicy.canSwap(Call.STATE_ACTIVE, Call.STATE_RINGING, true))

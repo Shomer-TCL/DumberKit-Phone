@@ -52,7 +52,6 @@ apks=(app/build/outputs/apk/foss/debug/*.apk)
 (( ${#apks[@]} == 1 ))
 adb shell svc data disable
 adb shell svc wifi disable
-adb install "${apks[0]}"
 # The dial screen redraws its blinking cursor every 530 ms, so "uiautomator dump" never sees
 # the idle second it waits for and writes nothing. Build a small dumper that reads the screen
 # through the same uiautomator classes without that wait.
@@ -64,5 +63,15 @@ javac -source 11 -target 11 -nowarn -cp "$ANDROID_HOME/platforms/android-36/andr
 "$build_tools/d8" --min-api 30 --lib "$ANDROID_HOME/platforms/android-36/android.jar" \
   --output "$dump_out/shomerdump.jar" "$dump_out/ShomerDump.class"
 adb push "$dump_out/shomerdump.jar" /data/local/tmp/shomerdump.jar
-python3 tools/ci/android_smoke.py
-python3 tools/ci/missed_calls_smoke.py
+if [[ ${SHOMER_CHECKS:-smoke} == features ]]; then
+  # each of these installs the build it checks: debug, minified release, and an older release when one is given
+  SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/features_smoke.py debug "${apks[0]}"
+  SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py release "$SHOMER_RELEASE_APK"
+  if [[ -n ${SHOMER_OLD_APK:-} ]]; then
+    SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py old "$SHOMER_OLD_APK"
+  fi
+else
+  adb install "${apks[0]}"
+  python3 tools/ci/android_smoke.py
+  python3 tools/ci/missed_calls_smoke.py
+fi

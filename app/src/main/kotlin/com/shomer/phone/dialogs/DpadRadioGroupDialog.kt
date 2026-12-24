@@ -24,6 +24,8 @@ class DpadRadioGroupDialog(
     val titleId: Int = 0,
     showOKButton: Boolean = false,
     val cancelCallback: (() -> Unit)? = null,
+    /** Shown faint. They can still be picked, so the caller can say why they don't work now. */
+    val faintItemIds: Set<Int> = emptySet(),
     val callback: (newValue: Any) -> Unit
 ) {
     private var dialog: AlertDialog? = null
@@ -66,6 +68,9 @@ class DpadRadioGroupDialog(
         builder.apply {
             activity.setupDialogStuff(view.root, this, titleId) { alertDialog ->
                 dialog = alertDialog
+                // after Commons has set its own text colors
+                buttons.filterIndexed { index, _ -> items[index].id in faintItemIds }
+                    .forEach { it.setTextColor(it.currentTextColor and 0x00FFFFFF or FAINT_ALPHA) }
                 alertDialog.applyOwnedKeypadWindow(activity)
             }
         }
@@ -87,5 +92,9 @@ class DpadRadioGroupDialog(
             dialog?.dismiss()
             callback(value)
         }
+    }
+
+    private companion object {
+        const val FAINT_ALPHA = 0x80000000.toInt()
     }
 }

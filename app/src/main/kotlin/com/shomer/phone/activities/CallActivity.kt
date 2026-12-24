@@ -58,6 +58,8 @@ class CallActivity : SimpleActivity() {
         private const val WAKE_KEY_GRACE_MS = 700L
         private const val ACTION_HOLD = 1
         private const val ACTION_SWAP = 2
+        // the network answers a hold request, not only the phone
+        private const val HOLD_TIMEOUT_MS = 6_000L
         private const val ACTION_MERGE = 3
         private const val ACTION_ROUTE = 4
         private const val ACTION_MUTE = 5
@@ -101,10 +103,16 @@ class CallActivity : SimpleActivity() {
     private var controlPendingValue: Int? = null
     private val controlTimeout = Runnable {
         val target = controlPending?.first
+        val controlPendingAction = controlPending?.second
         controlPending = null
         controlPendingValue = null
-        if (target != null && sessionCall === target && isScreenResumed && !isFinishing)
-            toast(R.string.port_call_action_not_confirmed)
+        val holdUnanswered = controlPendingAction == ACTION_HOLD && target != null &&
+            target.getStateCompat() == Call.STATE_ACTIVE && !target.hasCapability(Call.Details.CAPABILITY_HOLD)
+        if (holdUnanswered) CallManager.markHoldRefused(target!!)
+        if (target != null && sessionCall === target && isScreenResumed && !isFinishing) {
+            toast(if (holdUnanswered) R.string.port_hold_refused else R.string.port_call_action_not_confirmed)
+            if (holdUnanswered) updateState()
+        }
     }
     private var autoRecordStarted = false
     private var isRingingSilenced = false
@@ -303,7 +311,7 @@ class CallActivity : SimpleActivity() {
         callDpadUp.setOnClickListener { if (canToggleRecording()) toggleRecording() }
         callDpadDown.setOnClickListener { callToggleMicrophone.performClick() }
         callDpadLeft.setOnClickListener { dpadLeftRow()?.performClick() }
-        callDpadRight.setOnClickListener { dpadRightRow()?.performClick() }
+        callDpadRight.setOnClickListener { pressDpadRight() }
         callDpadSpeaker.setOnClickListener { callToggleSpeaker.performClick() }
         CallRecorder.onChange = { recording ->
             runOnUiThread {
@@ -425,6 +433,21 @@ class CallActivity : SimpleActivity() {
             (if (it === callMerge) CallManager.canMerge() else CallManager.canToggleHold()) }
     }
 
+    /** Hold that can't work right now says why instead of doing nothing. */
+    private fun pressDpadRight() {
+        val row = dpadRightRow()
+        if (row != null) row.performClick() else if (!binding.callMerge.isVisible()) explainHold()
+    }
+
+    private fun explainHold() {
+        when (CallManager.holdStatus()) {
+            CallControlPolicy.Hold.NOT_CONNECTED -> toast(R.string.port_hold_not_connected)
+            CallControlPolicy.Hold.EMERGENCY -> toast(R.string.port_hold_emergency)
+            CallControlPolicy.Hold.REFUSED -> toast(R.string.port_hold_refused)
+            CallControlPolicy.Hold.READY -> Unit
+        }
+    }
+
     /** Recording can start once the call is answered, and stop any time. */
     private fun canToggleRecording() = CallRecorder.isRecording ||
         (config.showRecordButton && CallRecorder.canRecordCalls(this) &&
@@ -444,7 +467,7 @@ class CallActivity : SimpleActivity() {
                 KeyEvent.KEYCODE_DPAD_UP -> if (canToggleRecording()) toggleRecording()
                 KeyEvent.KEYCODE_DPAD_DOWN -> callToggleMicrophone.performClick()
                 KeyEvent.KEYCODE_DPAD_LEFT -> dpadLeftRow()?.performClick()
-                KeyEvent.KEYCODE_DPAD_RIGHT -> dpadRightRow()?.performClick()
+                KeyEvent.KEYCODE_DPAD_RIGHT -> pressDpadRight()
             }
         }
         return true
@@ -506,7 +529,12 @@ class CallActivity : SimpleActivity() {
         when (row) {
             callToggleSpeaker -> "${callToggleSpeaker.contentDescription}: $speakerState"
             callToggleMicrophone -> "${getString(R.string.dpad_mute)}: ${onOff(callToggleMicrophone)}"
-            callToggleHold -> getString(holdLabel)
+            callToggleHold -> when (CallManager.holdStatus()) {
+                CallControlPolicy.Hold.READY -> getString(holdLabel)
+                CallControlPolicy.Hold.NOT_CONNECTED -> getString(R.string.port_hold_row_not_connected, getString(holdLabel))
+                CallControlPolicy.Hold.EMERGENCY -> getString(R.string.port_hold_row_emergency, getString(holdLabel))
+                CallControlPolicy.Hold.REFUSED -> getString(R.string.port_hold_row_refused, getString(holdLabel))
+            }
             callRecord -> "${getString(R.string.port_record_call)}: ${onOff(callRecord)}"
             else -> row.contentDescription ?: ""
         }
@@ -519,14 +547,16 @@ class CallActivity : SimpleActivity() {
     private fun showCallOptions() {
         val initialCall = CallManager.getPrimaryCall() ?: return
         val initialSecond = (CallManager.getPhoneState() as? TwoCalls)?.onHold
-        val usable = rows.filter(::isUsableCallOption)
+        // Hold is always in the list: when it can't work now it is faint and says why.
+        val usable = rows.filter { isUsableCallOption(it) || (it == binding.callToggleHold && it.isVisible()) }
+        val faint = usable.indices.filterNot { isUsableCallOption(usable[it]) }.toSet()
         val audioAtOpen = audioMenuSnapshot()
         val items = ArrayList<RadioItem>()
         usable.forEachIndexed { index, row -> items.add(RadioItem(index, rowLabel(row).toString())) }
         items.add(RadioItem(usable.size, getString(R.string.port_call_details)))
         if (initialCall.getStateCompat() in listOf(Call.STATE_ACTIVE, Call.STATE_HOLDING))
             items.add(RadioItem(usable.size + 1, getString(R.string.port_sleep_timer)))
-        showOwnedRadio(items, -1, R.string.port_call_options) {
+        showOwnedRadio(items, -1, R.string.port_call_options, faint) {
             if (isCallEnded || CallManager.getPrimaryCall() !== initialCall ||
                 (CallManager.getPhoneState() as? TwoCalls)?.onHold !== initialSecond
             ) {
@@ -540,6 +570,8 @@ class CallActivity : SimpleActivity() {
                     toast(R.string.port_audio_route_unavailable)
                 } else if (isUsableCallOption(picked)) {
                     picked.performClick()
+                } else if (picked == binding.callToggleHold) {
+                    explainHold()
                 }
             } else if (it == usable.size) showCallDetails(initialCall)
             else showSleepTimerDialog(initialCall)
@@ -565,13 +597,14 @@ class CallActivity : SimpleActivity() {
         extraDialog = null
     }
 
-    private fun showOwnedRadio(items: ArrayList<RadioItem>, checked: Int, title: Int, choose: (Any) -> Unit) {
+    private fun showOwnedRadio(items: ArrayList<RadioItem>, checked: Int, title: Int, faint: Set<Int> = emptySet(),
+        choose: (Any) -> Unit) {
         if (!isScreenResumed || isFinishing || isDestroyed || callDialog?.isShowing() == true ||
             simDialog?.isShowing == true || extraDialog?.isShowing == true || items.isEmpty()) return
         val call = sessionCall ?: return
         val other = (CallManager.getPhoneState() as? TwoCalls)?.onHold
         val token = presentation.generation
-        callDialog = DpadRadioGroupDialog(this, items, checked, title) {
+        callDialog = DpadRadioGroupDialog(this, items, checked, title, faintItemIds = faint) {
             val second = (CallManager.getPhoneState() as? TwoCalls)?.onHold
             if (isScreenResumed && presentation.matches(token, CallManager.getPrimaryCall(), second,
                     CallManager.getState()) && isCurrentCall(call)) choose(it)
@@ -1141,7 +1174,7 @@ class CallActivity : SimpleActivity() {
         }
         controlPending = call to action
         controlPendingValue = if (action == ACTION_HOLD) previousState else value
-        callDurationHandler.postDelayed(controlTimeout, 3_000L)
+        callDurationHandler.postDelayed(controlTimeout, if (action == ACTION_HOLD) HOLD_TIMEOUT_MS else 3_000L)
         acknowledgeControls()
     }
 
@@ -1261,6 +1294,12 @@ class CallActivity : SimpleActivity() {
         if (sessionCall !== primary) bindPrimary(primary)
         renderCallerIdentityIfChanged(primary)
         acknowledgeControls()
+        if (controlPending == primary to ACTION_HOLD && CallManager.isHoldRefused(primary)) {
+            controlPending = null
+            controlPendingValue = null
+            callDurationHandler.removeCallbacks(controlTimeout)
+            if (isScreenResumed) toast(R.string.port_hold_refused)
+        }
         maybeAnswerAfterEnd()
         binding.callRemoteHoldLabel.beVisibleIf(CallManager.isRemotelyHeld())
         checkCalledSIMCard(primary)

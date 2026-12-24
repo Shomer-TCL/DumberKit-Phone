@@ -1,6 +1,5 @@
 package com.shomer.phone.helpers
 
-import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -26,6 +25,18 @@ internal object SpeedDialCodec {
         val parsed = OutgoingDialPolicy.parse(value) ?: return null
         if (parsed.network.any { it == '*' || it == '#' }) return null
         return parsed.dial
+    }
+
+    /**
+     * Written by name, never through Gson's reflection: the release build renames the class's fields, so reflection
+     * wrote "a" for "id" there and every save was refused as unreadable (0.1.4 and older).
+     */
+    private fun encodeRow(value: SpeedDial) = JsonObject().apply {
+        addProperty("id", value.id)
+        addProperty("number", value.number)
+        addProperty("displayName", value.displayName)
+        value.type?.let { addProperty("type", it) }
+        value.label?.let { addProperty("label", it) }
     }
 
     private fun decodeRow(item: JsonObject, id: Int): SpeedDial? {
@@ -64,7 +75,7 @@ internal object SpeedDialCodec {
         if (changes.isEmpty() || changes.distinctBy { it.id }.size != changes.size) return null
         val original = stored(raw) ?: return null
         val replacementRows = changes.associate { change ->
-            val obj = Gson().toJsonTree(change).asJsonObject
+            val obj = encodeRow(change)
             val key = id(obj) ?: return null
             val validated = decodeRow(obj, key) ?: return null
             key to validated
@@ -74,7 +85,7 @@ internal object SpeedDialCodec {
             val key = item.takeIf { it.isJsonObject }?.asJsonObject?.let(::id)
             if (key == null || !replacementRows.containsKey(key)) next.add(item)
         }
-        replacementRows.values.filter { it.number.isNotBlank() }.forEach { next.add(Gson().toJsonTree(it)) }
+        replacementRows.values.filter { it.number.isNotBlank() }.forEach { next.add(encodeRow(it)) }
         return next.toString().takeIf { it.length <= MAX_RAW && next.size() <= MAX_ROWS }
     }
 }
