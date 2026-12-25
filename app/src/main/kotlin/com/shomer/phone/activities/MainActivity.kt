@@ -1441,7 +1441,6 @@ class MainActivity : SimpleActivity() {
             if (number.isNotEmpty()) {
                 action = Intent.ACTION_DIAL
                 data = Uri.fromParts("tel", number, null)
-                putExtra("com.shomer.phone.extra.LOCAL_DIAL_DRAFT", true)
             }
             if (openingHoldToken != null) putExtra(DialpadOpeningHandoff.EXTRA_TOKEN, openingHoldToken)
             startActivity(this)

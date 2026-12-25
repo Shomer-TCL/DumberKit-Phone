@@ -90,9 +90,7 @@ class DialpadActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityDialpadBinding::inflate)
 
     private var number = ""
-    private var draftEdited = false
     private var addCallSession = false
-    private var replacementDialog: android.app.Dialog? = null
     private var homeShortcutDialog: android.app.Dialog? = null
     private var entryGeneration = 0L
     private var draftRevision = 0L
@@ -145,15 +143,17 @@ class DialpadActivity : SimpleActivity() {
         binding.dialpadNumber.setOnFocusChangeListener { _, _ -> showNumber() }
         addCallSession = savedInstanceState?.getBoolean(STATE_ADD_CALL)
             ?: (intent.flags and Intent.FLAG_ACTIVITY_NO_HISTORY != 0 && CallManager.hasActiveCall())
-        val restored = savedInstanceState?.getString(STATE_NUMBER)
-        if (restored != null) {
-            number = restored
-            draftEdited = savedInstanceState?.getBoolean(STATE_EDITED) == true
+        // A fresh ordinary keypad owns only its new entry; old same-task copies must not contribute digits.
+        // An add-call keypad is deliberately transient and does not consume an ordinary keypad.
+        if (!addCallSession) closePreviousKeypads()
+        if (savedInstanceState == null) {
+            applyDialEntry()
+        } else {
+            // Retention is same-process, same-screen configuration change only: no persisted number
+            // and no replay of either a stale intent prefill or a held-key gesture after process death.
+            @Suppress("DEPRECATION")
+            number = (lastCustomNonConfigurationInstance as? String).orEmpty()
         }
-        // If a new entry pushed another activity into this same task, bring along the previous draft before
-        // finishing it. An add-call keypad is deliberately transient and must not consume a regular draft.
-        if (!addCallSession) adoptPreviousDraft()
-        if (savedInstanceState == null) applyDialEntry()
 
         showNumber()
         binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { previous, current ->
@@ -162,10 +162,11 @@ class DialpadActivity : SimpleActivity() {
 
     }
 
+    @Suppress("DEPRECATION")
+    override fun onRetainCustomNonConfigurationInstance(): Any = number
+
     override fun onSaveInstanceState(outState: Bundle) {
-        // UI text only. Do not save an armed gesture, delayed redial or call submission.
-        outState.putString(STATE_NUMBER, number.take(MAX_VISIBLE_DIAL_STATE))
-        outState.putBoolean(STATE_EDITED, draftEdited)
+        // Only session type is saved. Number text never survives actual process death.
         outState.putBoolean(STATE_ADD_CALL, addCallSession)
         super.onSaveInstanceState(outState)
     }
@@ -188,15 +189,17 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Home, a contact, Settings, screen-off and an incoming call may all stop the keypad temporarily.
-        // Do not erase an unfinished number. Only the keypad's own successful call exits the editing session.
-        replacementDialog?.dismiss()
-        replacementDialog = null
         homeShortcutDialog?.dismiss()
         homeShortcutDialog = null
-        if (callStarted && !isChangingConfigurations) {
-            setNumber("")
-            finish()
+        // Restore the ordinary keypad behavior: leaving the screen never carries half a number
+        // into the next entry. A same-screen configuration recreation is not a new entry.
+        if (!isChangingConfigurations) {
+            number = ""
+            // onPause already canceled/fenced input and redial. Do not advance draftRevision:
+            // an accepted call's exact submission callback may still finish this stopped keypad.
+            // No blinking cursor or contact work is restarted while stopped.
+            showNumber()
+            if (callStarted) finish()
         }
     }
 
@@ -209,15 +212,9 @@ class DialpadActivity : SimpleActivity() {
         numberChanged()
     }
 
-    private fun adoptPreviousDraft() {
+    private fun closePreviousKeypads() {
         for (previous in PhoneTaskScreens.previous(this).filterIsInstance<DialpadActivity>().asReversed()) {
             if (previous.addCallSession || previous.callStarted) continue
-            // A restored screen can have its own different edited text. Never discard either in that case.
-            if (draftEdited && previous.draftEdited && number != previous.number) continue
-            if (previous.draftEdited && !draftEdited) {
-                number = previous.number
-                draftEdited = true
-            }
             previous.cancelKeysAndTone()
             previous.finish()
         }
@@ -227,12 +224,8 @@ class DialpadActivity : SimpleActivity() {
         val generation = ++entryGeneration
         draftRevision++
         localComposition.reset()
-        replacementDialog?.dismiss()
-        replacementDialog = null
         homeShortcutDialog?.dismiss()
         homeShortcutDialog = null
-        val localDraftEntry = intent.getBooleanExtra("com.shomer.phone.extra.LOCAL_DIAL_DRAFT", false)
-        intent.removeExtra("com.shomer.phone.extra.LOCAL_DIAL_DRAFT")
         val action = intent.action
         val data = intent.data
         val homeDigit = HomeHoldHandoff.shared.claim(
@@ -248,34 +241,9 @@ class DialpadActivity : SimpleActivity() {
         )
         intent.removeExtra(DialpadOpeningHandoff.EXTRA_TOKEN)
 
-        if (requested == null) {
-            // Opening a blank keypad resumes an edited draft; an invalid URI cannot erase it either.
-            if (publicDial && !draftEdited) number = ""
-            return
-        }
-        if (draftEdited && number.isNotEmpty() && number != requested) {
-            val original = number
-            // An explicit new number should not silently replace unfinished local text. A delayed confirmation
-            // must never turn into a held-key call; if accepted it is just an inert number preview.
-            val dialog = getAlertDialogBuilder()
-                .setTitle(R.string.port_replace_dial_draft_title)
-                .setMessage(R.string.port_replace_dial_draft_message)
-                .setPositiveButton(R.string.port_replace_dial_draft_confirm) { _, _ ->
-                    if (!isFinishing && !isDestroyed && number == original && draftEdited) {
-                        setNumber(requested)
-                        draftEdited = false
-                    }
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-            replacementDialog = dialog
-            dialog.applyOwnedKeypadWindow(this)
-            // Default to keeping the previous number, even if the next key is an OK release.
-            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.requestFocusFromTouch()
-            return
-        }
-        number = requested
-        draftEdited = draftEdited || opening != null || localDraftEntry || homeDigit != null
+        // Every genuine entry replaces the old text. A blank or invalid preview is empty.
+        // Use assignment, not setNumber: external prefills must never run locally typed codes.
+        number = requested.orEmpty()
         openingHold.arm(opening)
         if (homeDigit != null) {
             binding.root.post {
@@ -506,7 +474,6 @@ class DialpadActivity : SimpleActivity() {
         val keypadOnly = localComposition.replace(number, localKeyDown)
         draftRevision++
         number = newNumber
-        draftEdited = newNumber.isNotEmpty()
         if (keypadOnly && runLocallyTypedCode(newNumber)) return
         numberChanged()
     }
@@ -831,7 +798,6 @@ class DialpadActivity : SimpleActivity() {
             if (!isFinishing && !isDestroyed && draftRevision == revision) {
                 callStarted = true
                 number = ""
-                draftEdited = false
                 finish()
             }
         }
@@ -999,9 +965,6 @@ class DialpadActivity : SimpleActivity() {
 
     private companion object {
         const val VIEW_NUMBER_ID = 1
-        const val STATE_NUMBER = "typed_dial_number"
-        const val STATE_EDITED = "dial_number_edited"
         const val STATE_ADD_CALL = "dial_add_call"
-        const val MAX_VISIBLE_DIAL_STATE = 512
     }
 }

@@ -224,7 +224,4 @@
     <string name="port_dpad_hold">Hold</string>
     <string name="port_dpad_resume">Resume</string>
     <string name="port_dpad_merge">Merge</string>
-    <string name="port_replace_dial_draft_title">Replace the unfinished number?</string>
-    <string name="port_replace_dial_draft_message">Another number was opened. Keep the number you were editing, or replace it with the new one.</string>
-    <string name="port_replace_dial_draft_confirm">Replace</string>
 </resources>

@@ -29,7 +29,7 @@ class DialEntryActivity : Activity() {
                 toast(R.string.port_invalid_dial_number)
             }
             // Reconstruct only the validated passive number. Invalid data is an empty preview, never
-            // a call request, and the existing keypad keeps any edited draft on a blank entry.
+            // a call request. A blank entry starts with an empty keypad.
             val preview = Intent(Intent.ACTION_DIAL, parsed?.let { Uri.fromParts("tel", it.dial, null) })
                 .setClass(this, DialpadActivity::class.java)
             // During a call the transient add-call keypad is a distinct session. Do not reorder it.

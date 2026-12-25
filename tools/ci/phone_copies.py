@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from android_smoke import (PACKAGE, adb, shell, key, back_home, wait_for_resumed,
                            resumed_activity, wait_for_default_dialer, wait_until,
                            has_number, shows, number_field, snapshot, CALLER,
-                           wait_for_call_screen, end_incoming, dump_screen, DUMP_PATH, default_dialer, resource)
+                           wait_for_call_screen, end_incoming, dump_screen, DUMP_PATH, default_dialer, resource, bounds)
 
 MAIN = "MainActivity"
 DIAL = "DialpadActivity"
@@ -174,56 +174,138 @@ def verify_orders():
             print(f"FAIL {i}/147: {order}: {error}; {tasks()}", flush=True)
     assert not failures, f"{len(failures)} failed orders: {failures}"
 
-def draft_checks():
+def blank_entry(what):
+    ui = wait_until(what, lambda ui: any(
+        field.get("text", "").replace("|", "").strip() == "" for field in number_field(ui)))
+    assert not shows(ui, "Replace the unfinished number?"), what
+    distinct()
+
+
+def assert_number(what, expected):
+    ui = wait_until(what, lambda ui: has_number(ui, expected))
+    assert not shows(ui, "Replace the unfinished number?"), what
+    distinct()
+
+
+def local_activity_id():
+    # The Activity object (rather than its task record) changes on configuration recreation.
+    top_dump = shell("dumpsys", "activity", "top")
+    matches = []
+    for block in re.split(r"(?m)^\s*ACTIVITY ", top_dump)[1:]:
+        header = block.splitlines()[0]
+        if PACKAGE + "/" in header and "DialpadActivity" in header:
+            instance = re.search(r"Local Activity (\S+) State:", block)
+            if instance:
+                matches.append(instance.group(1))
+    assert len(matches) == 1, f"Expected one local Dialpad Activity instance, found {matches}"
+    return matches[0]
+
+
+def configuration_keeps_current_number():
+    prior = shell("settings", "get", "system", "font_scale").strip()
+    previous = local_activity_id()
+    target = "1.15" if prior != "1.15" else "1.0"
+    try:
+        shell("settings", "put", "system", "font_scale", target)
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            if top() == DIAL:
+                try:
+                    if local_activity_id() != previous:
+                        break
+                except AssertionError:
+                    pass
+            time.sleep(.35)
+        else:
+            raise AssertionError("Font scaling did not recreate the foreground Dialpad Activity")
+        assert_number("same-screen configuration recreation retained current number", "78")
+        shot("configuration-kept-current-number")
+    finally:
+        if prior == "null":
+            shell("settings", "delete", "system", "font_scale")
+        else:
+            shell("settings", "put", "system", "font_scale", prior)
+        wait_top({DIAL})
+        assert_number("number after restoring emulator font scale", "78")
+
+
+def fresh_entry_checks():
     reset()
     enter("icon")
     key("5")
-    wait_until("initial keypad digit", lambda ui: has_number(ui, "5"))
+    assert_number("initial keypad digit", "5")
     key("6")
-    wait_until("edited draft", lambda ui: has_number(ui, "56"))
+    assert_number("uninterrupted editing", "56")
+    # A genuine stop (not merely a new DIAL intent) discards the typed half-number.
+    start("-a", "android.intent.action.APPLICATION_PREFERENCES", "-p", PACKAGE)
+    wait_top({SETTINGS})
+    records = distinct()
+    assert any(DIAL in names and SETTINGS in names for names in records.values()), records
+    key("BACK")
+    wait_top({DIAL})
+    blank_entry("return to the same keypad from Settings is empty, without a new DIAL intent")
+    key("5")
+    key("6")
+    assert_number("another unfinished number", "56")
     enter("settings")
     enter("dial-app")
-    wait_until("draft after Settings and blank keypad entry", lambda ui: has_number(ui, "56"))
-    distinct()
-    enter("dial-7")
-    wait_until("replacement confirmation", lambda ui: shows(ui, "Replace the unfinished number?"))
-    key("BACK")
-    wait_until("cancel keeps existing draft", lambda ui: has_number(ui, "56"))
-    shot("draft-retained")
-    enter("dial-7")
-    wait_until("replacement confirmation again", lambda ui: shows(ui, "Replace the unfinished number?"))
-    # Direction keys navigate the dialog and OK activates only the focused Replace button.
-    from android_smoke import highlighted
-    for _ in range(6):
-        if highlighted(snapshot(), "Replace") or highlighted(snapshot(), "REPLACE"):
-            break
-        key("TAB")
-    else:
-        raise AssertionError("Replace never received keypad focus")
-    key("DPAD_CENTER")
-    wait_until("explicitly accepted new number", lambda ui: has_number(ui, "7"))
-    shot("replacement-accepted")
+    blank_entry("blank entry after Settings must discard unfinished digits")
+    shot("blank-after-settings")
+
+    key("5")
+    key("6")
+    assert_number("new partial number", "56")
+    # Do not go Home first: replacement must also work while the old keypad is live.
+    start("-a", "android.intent.action.DIAL", "-d", "tel:7", "-p", PACKAGE)
+    wait_top({DIAL})
+    assert_number("new explicit number replaces old text immediately", "7")
+    shot("new-number-no-prompt")
     key("8")
-    wait_until("new locally edited draft", lambda ui: has_number(ui, "78"))
+    assert_number("new number remains editable", "78")
+    configuration_keeps_current_number()
+
     adb("emu", "gsm", "call", CALLER)
     wait_for_call_screen("incoming call over unfinished keypad")
     shot("incoming-over-draft")
+    assert top() == CALL
     end_incoming()
     enter("dial-app")
-    wait_until("draft after interrupted call", lambda ui: has_number(ui, "78"))
-    distinct()
-    shot("call-ended-draft")
+    blank_entry("new blank entry after call interruption has no old number")
+    shot("call-ended-empty")
+
+    key("5")
+    key("6")
+    assert_number("new digits before leaving", "56")
+    enter("call-key")
+    key("7")
+    wait_top({DIAL})
+    assert_number("fresh digit from Main starts its own number", "7")
+    shot("fresh-digit")
+    enter("call-key")
+    ui = wait_until("Main dialpad button", lambda ui: bool(resource(ui, "main_dialpad")))
+    box = bounds(resource(ui, "main_dialpad")[0])
+    assert box
+    shell("input", "tap", str((box[0] + box[2]) // 2), str((box[1] + box[3]) // 2))
+    wait_top({DIAL})
+    blank_entry("internal blank keypad entry from Main starts empty")
+
+    key("7")
+    key("8")
+    assert_number("new unfinished number before background kill", "78")
     # Actual background process death, not force-stop. The original task record remains visible.
     before = tasks()
     assert sum(names.count(DIAL) for names in before.values()) == 1, before
     kill_background()
     enter("dial-app")
-    wait_until("restored original draft after implicit DIAL and background process kill",
-               lambda ui: has_number(ui, "78"))
+    blank_entry("implicit DIAL after real process death must not resurrect old digits")
     after = distinct()
     assert any(task in before and DIAL in names for task, names in after.items()), (before, after)
-    shot("implicit-process-death-draft")
-    print(f"PASS: implicit DIAL reused the saved original task after process death: {after}", flush=True)
+    shot("implicit-process-death-empty")
+    print(f"PASS: implicit DIAL reused the original task with empty keypad after process death: {after}", flush=True)
+    start("-a", "android.intent.action.DIAL", "-d", "tel:9", "-p", PACKAGE)
+    wait_top({DIAL})
+    assert_number("new prefill after background process death", "9")
+
 
 def kill_background():
     def pid():
@@ -258,10 +340,11 @@ def external_role_routes():
     # An explicit caller can request non-clearing reorder itself. We claim this behavior only
     # for that opt-in flag, not arbitrary old explicit starts with no task flags.
     start("-a", "android.intent.action.DIAL", "-f", "0x20000", "-n", PACKAGE + "/" + ROOT + DIAL)
-    wait_until("legacy explicit reorder restored draft", lambda ui: has_number(ui, "778"))
-    distinct()
+    blank_entry("legacy explicit reorder after actual process death has no old digits")
     shot("explicit-opt-in-process-death")
-    print("PASS: legacy explicit DIAL, caller-requested REORDER_TO_FRONT, restored original draft", flush=True)
+    start("-a", "android.intent.action.DIAL", "-d", "tel:99", "-f", "0x20000", "-n", PACKAGE + "/" + ROOT + DIAL)
+    assert_number("legacy explicit new number replaces empty restored keypad", "99")
+    print("PASS: legacy explicit DIAL, caller-requested REORDER_TO_FRONT, reused task without old digits", flush=True)
 
 
 def external_back():
@@ -296,7 +379,7 @@ def main():
         distinct()
         print("PASS: genuinely fresh launcher entry reached Main", flush=True)
         # The next test force-stops Phone and independently reopens its launcher.
-        draft_checks()
+        fresh_entry_checks()
         external_role_routes()
         external_back()
         verify_orders()
