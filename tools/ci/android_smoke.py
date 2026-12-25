@@ -206,12 +206,33 @@ def home_package():
     return out.splitlines()[-1].split("/")[0].strip()
 
 
-def phone_stays_closed(what, seconds=4):
-    deadline = time.monotonic() + seconds
+def phone_stays_closed(what, original, seconds=4):
+    # CallButtonActivity is an exported, translucent, no-history *dispatcher* with no UI.
+    # am start may return before its onCreate/finish completes. Only this exact component
+    # can briefly be resumed; no other Phone activity may ever appear.
+    started = time.monotonic()
+    deadline = started + seconds
+    stable_since = None
     while time.monotonic() < deadline:
         resumed = resumed_activity()
-        assert PACKAGE + "/" not in resumed, f"{what} opened Phone: {resumed!r}"
-        time.sleep(0.5)
+        now = time.monotonic()
+        if re.search(r"\s" + re.escape(CALL_BUTTON) + r"\s", resumed):
+            assert now - started < 1.5, f"{what} left the CallButton dispatcher in front: {resumed!r}"
+            stable_since = None
+        else:
+            assert PACKAGE + "/" not in resumed, f"{what} opened Phone: {resumed!r}"
+            if original in resumed:
+                if stable_since is None:
+                    stable_since = now
+            else:
+                assert now - started < 1.5, f"{what} did not return to the original screen: {resumed!r}"
+                stable_since = None
+        time.sleep(0.25)
+    assert stable_since is not None and time.monotonic() - stable_since >= 2, (
+        f"{what} did not leave the original screen stable for two seconds")
+    records = shell("dumpsys", "activity", "activities")
+    assert not any("Hist #" in line and CALL_BUTTON in line for line in records.splitlines()), (
+        f"{what} left a CallButton activity record behind")
 
 
 def wait_for_resumed(what, component, seconds=20):
@@ -257,18 +278,18 @@ def green_key_only_on_home():
     home = settle_home()
     output = shell("am", "start", "-n", CALL_BUTTON)
     assert "Error:" not in output, output
-    phone_stays_closed("CALL_BUTTON from the shell")
+    phone_stays_closed("CALL_BUTTON from the shell", home + "/")
     output = shell("am", "start", "-n", CALL_BUTTON,
                    "--eu", "android.intent.extra.REFERRER", "android-app://com.shomer.launcher",
                    "--es", "android.intent.extra.REFERRER_NAME", "android-app://com.shomer.launcher")
     assert "Error:" not in output, output
-    phone_stays_closed("CALL_BUTTON claiming to come from the launcher")
+    phone_stays_closed("CALL_BUTTON claiming to come from the launcher", home + "/")
     print("PASS: CALL_BUTTON from a non-home sender opened nothing")
 
     start("-a", "android.settings.SETTINGS")
     wait_for_resumed("Settings", "com.android.settings/")
     key("CALL")
-    phone_stays_closed("the green key in Settings")
+    phone_stays_closed("the green key in Settings", "com.android.settings/")
     print("PASS: the green key in another app opened nothing")
 
     settle_home()
