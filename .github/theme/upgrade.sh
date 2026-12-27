@@ -15,7 +15,7 @@ look() {
     adb exec-out screencap -p > "$out/upgrade-$1-$([[ $mode == no ]] && echo light || echo dark).png"; adb shell am force-stop "$pkg"
   done
 }
-common='<boolean name="shomer_modern_default_checked" value="true" /><int name="app_run_count" value="9" /><string name="app_id">'$pkg'</string>'
+common='<boolean name="shomer_modern_default_checked" value="true" /><boolean name="port_light_default_checked" value="true" /><int name="app_run_count" value="9" /><string name="app_id">'$pkg'</string>'
 sysoff='<boolean name="is_using_system_theme" value="false" />'
 echo "$common" | prefs; look nothing
 { echo "$common$sysoff"; int background_color FF0B0E13; int text_color FFF2F4F7; int primary_color_2 FF3D8BFF; } | prefs; look old-dark-default
