@@ -262,7 +262,7 @@ class RecentCallsAdapter(
         // the standard arrow colors are made for a dark background, a light one gets deeper shades of them
         val onLight = !activity.isDpadDarkTheme()
         missedCallColor = resources.getColor(if (onLight) R.color.port_missed_call_on_light else R.color.color_missed_call, theme)
-        secondaryTextColor = textColor.adjustAlpha(0.6f)
+        secondaryTextColor = activity.shomerLook().let { if (it.light) it.dim else textColor.adjustAlpha(0.6f) }
 
         val outgoingCallColor = resources.getColor(if (onLight) R.color.port_outgoing_call_on_light else R.color.color_outgoing_call, theme)
         val incomingCallColor = resources.getColor(if (onLight) R.color.port_incoming_call_on_light else R.color.color_incoming_call, theme)

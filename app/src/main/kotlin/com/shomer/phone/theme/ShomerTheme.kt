@@ -534,6 +534,7 @@ object ShomerFocus {
         ViewTreeObserver.OnGlobalLayoutListener {
         private var current: View? = null
         private var undo: (() -> Unit)? = null
+        private var keepFill: (() -> Unit)? = null
         private val texts = LinkedHashMap<TextView, ColorStateList>()
         private val icons = LinkedHashMap<ImageView, ColorFilter>()
         private var focusColors: ColorStateList? = null
@@ -549,13 +550,16 @@ object ShomerFocus {
         override fun onGlobalFocusChanged(oldFocus: View?, newFocus: View?) = show(newFocus)
 
         override fun onGlobalLayout() {
-            if (root.context.shomerLook().light) tidy(root)
+            if (root.context.shomerLook().shomer) tidy(root)
         }
 
         override fun onPreDraw(): Boolean {
             if (current?.isFocused == false || current?.isAttachedToWindow == false) release()
             if (current == null) show(root.findFocus())
-            current?.let { letter(it, it) }
+            current?.let {
+                keepFill?.invoke()
+                letter(it, it)
+            }
             return true
         }
 
@@ -569,7 +573,12 @@ object ShomerFocus {
         private fun show(view: View?) {
             if (view === current) return
             release()
-            if (view == null || !view.isAttachedToWindow || !takes(view)) return
+            if (view == null || !view.isAttachedToWindow) return
+            if (!takes(view)) {
+                // a scrolled text or list as a whole, or an item with a frame of its own: no grey sheet over it
+                view.defaultFocusHighlightEnabled = false
+                return
+            }
             current = view
             val focusText = view.context.shomerLook().focusText
             focusColors = ColorStateList.valueOf(focusText)
@@ -583,6 +592,7 @@ object ShomerFocus {
             current = null
             undo?.invoke()
             undo = null
+            keepFill = null
             val ours = focusColors
             texts.forEach { (text, colors) -> if (text.textColors === ours) text.setTextColor(colors) }
             texts.clear()
@@ -622,27 +632,35 @@ object ShomerFocus {
                 }
             }
 
-            val original = view.background
-            val padding = Rect(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
+            var original = view.background
+            var fill = ShomerFill(view.context, original)
             val highlight = view.defaultFocusHighlightEnabled
             // Android would lay its own grey over the fill
             view.defaultFocusHighlightEnabled = false
-            val fill = ShomerFill(view.context, original)
-            view.background = fill
-            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+            view.fillWith(fill)
+            // a list that fills its row in again puts the row's own card back while it has the focus
+            keepFill = {
+                if (view.background !== fill) {
+                    original = view.background
+                    fill = ShomerFill(view.context, original)
+                    view.fillWith(fill)
+                }
+            }
             val unring = ring(view, false)
             val hints = (view as? TextView)?.hintTextColors
             if (view is EditText) view.setHintTextColor(ColorUtils.blendARGB(look.focusFill, look.focusText, 0.72f))
             return {
                 unring()
                 view.defaultFocusHighlightEnabled = highlight
-                if (view.background === fill) {
-                    val now = Rect(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
-                    view.background = original
-                    view.setPadding(now.left, now.top, now.right, now.bottom)
-                }
+                if (view.background === fill) view.fillWith(original)
                 if (view is EditText && hints != null) view.setHintTextColor(hints)
             }
+        }
+
+        private fun View.fillWith(drawable: Drawable?) {
+            val padding = Rect(paddingLeft, paddingTop, paddingRight, paddingBottom)
+            background = drawable
+            setPadding(padding.left, padding.top, padding.right, padding.bottom)
         }
 
         private fun ring(view: View, oval: Boolean): () -> Unit {
@@ -682,10 +700,12 @@ object ShomerFocus {
             else -> false
         }
 
-        /** Commons fades lettering, hints and switches to half the text color, too faint on the light page. */
+        /** Commons fades lettering, hints and switches to half the text color, too faint on the light page (and a little on the dark one). */
         private fun tidy(view: View) {
             val look = view.context.shomerLook()
-            when (view) {
+            if (!look.light) {
+                if (view is TextView && view.isEnabled && view.alpha in 0.35f..0.55f) view.alpha = 0.6f
+            } else when (view) {
                 is MaterialSwitch -> {
                     val off = intArrayOf(-android.R.attr.state_checked)
                     val on = intArrayOf(android.R.attr.state_checked)
