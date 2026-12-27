@@ -740,7 +740,7 @@ object ShomerFocus {
                 is TextView -> {
                     val hint = view.hintTextColors
                     if (view !== current && hint != null && !view.hint.isNullOrEmpty() && Color.alpha(hint.defaultColor) != 0xFF) view.setHintTextColor(look.hint)
-                    if (view.isEnabled && view.alpha in 0.35f..0.74f) view.alpha = 0.76f
+                    if (view.isEnabled && view.alpha in 0.35f..0.74f) view.alpha = 0.88f // thin lettering fades more than its number says
                 }
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) tidy(view.getChildAt(i))
