@@ -98,7 +98,7 @@
    "name": "dialpad",
    "keys": [
     "9",
-    "2",
+    "9",
     "sleep 1"
    ]
   },
@@ -120,7 +120,7 @@
    "keys": [
     "BACK",
     "sleep 1",
-    "3",
+    "10",
     "sleep 1"
    ]
   },
@@ -337,8 +337,8 @@
   {
    "name": "in-call-keypad",
    "keys": [
-    "5",
-    "6",
+    "12",
+    "13",
     "sleep 1"
    ]
   },
