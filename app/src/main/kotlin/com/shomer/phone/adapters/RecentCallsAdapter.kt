@@ -900,6 +900,9 @@ class RecentCallsAdapter(
         val shade = binding.itemRecentsActions
         val scope = Any()
         shade.tag = scope
+        // the open actions are built again (e.g. in new colors): the selected one stays selected
+        val selected = if (call.id == expandedCallId) shade.focusedChild?.let { shade.indexOfChild(it) } ?: -1 else -1
+        if (selected != -1) binding.root.requestFocus()
         if (shade.childCount > 0) {
             shade.removeAllViews()
         }
@@ -919,7 +922,7 @@ class RecentCallsAdapter(
             actions.add((if (on) R.string.port_unblock_hidden_action else R.string.port_block_hidden_action) to {
                 toggleHiddenBlocking(call)
             })
-            addShadeViews(binding, call, actions)
+            addShadeViews(binding, call, actions, selected)
             return
         }
         if (!call.isUnknownNumber) {
@@ -938,7 +941,7 @@ class RecentCallsAdapter(
             actions.add(R.string.block_number to { blockSingleVisibleCall(call) })
         }
         actions.add(R.string.port_more_actions to { showPopupMenu(binding.overflowMenuAnchor, call) })
-        addShadeViews(binding, call, actions)
+        addShadeViews(binding, call, actions, selected)
         // Don't delay opening or keyboard focus while MediaStore/Telecom are queried.
         val snapshot = call.groupedCalls?.take(256) ?: listOf(call)
         val context = activity.applicationContext
@@ -957,10 +960,11 @@ class RecentCallsAdapter(
         }
     }
 
-    private fun addShadeViews(binding: ItemRecentCallBinding, call: RecentCall, actions: List<Pair<Int, () -> Unit>>) {
+    private fun addShadeViews(binding: ItemRecentCallBinding, call: RecentCall, actions: List<Pair<Int, () -> Unit>>, selected: Int) {
         val shade = binding.itemRecentsActions
         actions.forEach { (title, action) -> addShadeAction(shade, title, action) }
         shade.beVisible()
+        if (selected != -1) shade.getChildAt(selected)?.requestFocus()
 
         if (focusShadeOnBind) {
             focusShadeOnBind = false

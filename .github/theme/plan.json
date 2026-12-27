@@ -408,5 +408,14 @@
    ],
    "other": true
   }
+ ],
+ "only": [
+  "calls",
+  "calls-under",
+  "calls-under-2",
+  "calls-under-switched",
+  "calls-under-back",
+  "calls-switched",
+  "calls-back"
  ]
 }
