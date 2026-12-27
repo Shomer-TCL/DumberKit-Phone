@@ -126,6 +126,9 @@ class RecentCallsAdapter(
     /** Numbers in the "call back later" list, they get a star. */
     private var callBackNumbers = listOf<String>()
 
+    /** The look the row colors were taken from. */
+    private var rowLook = activity.shomerLook()
+
     init {
         initDrawables()
         setupDragListener(true)
@@ -222,6 +225,7 @@ class RecentCallsAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val callRecord = currentList[position]
+        keepLook()
         when (holder) {
             is RecentCallDateViewHolder -> holder.bind(callRecord as CallLogItem.Date)
             is RecentCallViewHolder -> {
@@ -255,6 +259,17 @@ class RecentCallsAdapter(
         super.submitList(list) {
             layoutManager.onRestoreInstanceState(recyclerViewState)
         }
+    }
+
+    /** The card is always drawn in the present look, so the lettering on it has to come from the same one. */
+    private fun keepLook() {
+        val look = activity.shomerLook()
+        if (look.sameAs(rowLook)) return
+        rowLook = look
+        textColor = activity.getProperTextColor()
+        backgroundColor = look.page
+        updatePrimaryColor()
+        initDrawables()
     }
 
     fun initDrawables() {

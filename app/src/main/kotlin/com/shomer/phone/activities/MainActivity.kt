@@ -108,7 +108,11 @@ import java.util.Locale
  * a digit opens the Dialpad and holds remain tied to the original key press.
  */
 class MainActivity : SimpleActivity(), ShomerRecolored {
-    override fun onShomerLookChanged() = updateScreenColors()
+    override fun onShomerLookChanged() {
+        // the lists may have been filled in again while this screen was still half in the old look (back from a call)
+        appliedListColors = null
+        updateScreenColors()
+    }
 
     private val binding by viewBinding(ActivityMainBinding::inflate)
     override val okClicksOnRelease = true

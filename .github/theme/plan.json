@@ -38,6 +38,20 @@
    ]
   },
   {
+   "name": "calls-under-switched",
+   "keys": [
+    "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 3"
+   ]
+  },
+  {
+   "name": "calls-under-back",
+   "keys": [
+    "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 3"
+   ]
+  },
+  {
    "name": "calls-filter",
    "start": "am start -W -f 0x10008000 -n com.shomer.phone/com.shomer.phone.activities.MainActivity",
    "keys": [
@@ -333,6 +347,24 @@
     "BACK",
     "sleep 1",
     "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 3"
+   ]
+  },
+  {
+   "name": "in-call-back-2",
+   "keys": [
+    "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 3"
+   ]
+  },
+  {
+   "name": "in-call-back-3",
+   "keys": [
+    "BACK",
+    "HOME",
+    "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 2",
+    "sh:am start -W -n com.shomer.phone/com.shomer.phone.activities.MainActivity",
     "sleep 3"
    ]
   },

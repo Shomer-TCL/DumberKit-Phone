@@ -50,6 +50,7 @@ import com.shomer.phone.R
 import org.fossify.commons.activities.BaseSplashActivity
 import org.fossify.commons.activities.CustomizationActivity
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
+import org.fossify.commons.adapters.MyRecyclerViewListAdapter
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.getContrastColor
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -406,6 +407,12 @@ private class Recolor(old: ShomerLook, private val new: ShomerLook) {
                     updatePrimaryColor()
                     updateBackgroundColor(new.page)
                     updateTextColor(new.text)
+                }
+                (view.adapter as? MyRecyclerViewListAdapter<*>)?.apply {
+                    updatePrimaryColor()
+                    updateBackgroundColor(new.page)
+                    updateTextColor(new.text)
+                    notifyItemRangeChanged(0, itemCount)
                 }
                 view.recycledViewPool.clear()
                 // the rows are filled in again: the focus stays on the same one

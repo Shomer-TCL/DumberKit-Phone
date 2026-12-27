@@ -5,7 +5,7 @@ plan.json: {"setup": ["adb shell line", ...],
 For each mode: cmd uimode night no|yes, app force-stopped, every screen opened, keys sent, a PNG saved as <mode>-<name>.png.
 Fails if the app crashed, or a screen that should show the app shows something else ("other": true turns that off)."""
 import json,subprocess,sys,time,os
-pkg,plan,out=sys.argv[1:4]; P=json.load(open(plan)); os.makedirs(out,exist_ok=True)
+pkg,plan,out=sys.argv[1:4]; P=json.load(open(plan)); P['screens']=[x for x in P['screens'] if x['name'] in P.get('only',[x['name']])]; os.makedirs(out,exist_ok=True)
 def sh(c): return subprocess.run(['adb','shell',c],capture_output=True,text=True,timeout=90).stdout
 bad=[]
 for c in P.get('setup',[]): print('$',c,sh(c)[:200])
