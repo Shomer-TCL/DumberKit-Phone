@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
+import com.shomer.phone.helpers.MessageKeyTarget
 import com.shomer.phone.theme.ShomerRecolored
 import com.shomer.phone.helpers.getAllContactsWithLocal
 import me.grantland.widget.AutofitHelper
@@ -107,7 +108,7 @@ import java.util.Locale
  * Keypad-first call history. Contacts and Favorites are opened from the menu;
  * a digit opens the Dialpad and holds remain tied to the original key press.
  */
-class MainActivity : SimpleActivity(), ShomerRecolored {
+class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     override fun onShomerLookChanged() {
         // the lists may have been filled in again while this screen was still half in the old look (back from a call)
         appliedListColors = null
@@ -1178,6 +1179,23 @@ class MainActivity : SimpleActivity(), ShomerRecolored {
         }
 
         return false
+    }
+
+    /** The Messages key: a message to the number the green key would call on this row (same number choice as #). */
+    override fun onMessageKey(): Boolean {
+        // during a call the green key goes back to the call instead of using the row
+        if (CallManager.hasActiveCall()) return false
+        when (val target = focusedRowShortcut()) {
+            is FocusedRowShortcut.Ready -> when (val item = target.item) {
+                is Contact -> chooseContactNumber(item, smsOnly = true) { launchSendSMSIntent(it) }
+                is RecentCall -> if (!item.isUnknownNumber) launchSendSMSIntent(item.phoneNumber)
+                    else toast(R.string.port_phone_no_action_number)
+                else -> toast(R.string.port_phone_no_action_number)
+            }
+            FocusedRowShortcut.Unavailable -> toast(R.string.port_phone_no_action_number)
+            FocusedRowShortcut.NoRow -> return false
+        }
+        return true
     }
 
     // ---- menu actions ----

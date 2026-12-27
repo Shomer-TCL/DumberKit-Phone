@@ -4,6 +4,7 @@ import android.app.Activity
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import com.shomer.phone.helpers.RecentsCache
+import com.shomer.phone.helpers.MessageKey
 import com.shomer.phone.helpers.PhoneTaskScreens
 import com.shomer.phone.helpers.TclMenuBar
 import com.bumptech.glide.Glide
@@ -81,6 +82,7 @@ class App : FossifyApp() {
         baseConfig.wasAppIconCustomizationWarningShown = true
         // no TCL "dead" soft-key strip over the bottom of any screen, the call screen included (see TclMenuBar)
         TclMenuBar.install(this)
+        MessageKey.install(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 PhoneTaskScreens.resumed(activity)

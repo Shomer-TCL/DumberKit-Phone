@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.checkAppSideloading
+import com.shomer.phone.helpers.MessageKeyTarget
 import com.shomer.phone.theme.ShomerRecolored
 import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
@@ -87,7 +88,7 @@ import com.shomer.phone.helpers.getVisibleContacts
 private const val CURSOR = "|"
 private const val CURSOR_BLINK_MS = 530L
 
-class DialpadActivity : SimpleActivity(), ShomerRecolored {
+class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     override fun onShomerLookChanged() {
         updateColors()
         showNumber()
@@ -548,6 +549,30 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored {
         }
     }
 
+    /** The number to use: the contact's (asking when it has several), or the typed one without a contact. */
+    private fun chooseTargetNumber(contact: Contact?, typed: String, smsOnly: Boolean, action: (String) -> Unit) {
+        if (contact != null) {
+            chooseContactNumber(contact, typed = typed, smsOnly = smsOnly, action = action)
+            return
+        }
+        val allowed = OutgoingDialPolicy.parse(typed)?.takeUnless {
+            smsOnly && (it.postDial.isNotEmpty() || it.network.any { digit -> digit == '*' || digit == '#' })
+        }
+        if (allowed == null) toast(R.string.port_phone_no_action_number) else action(allowed.dial)
+    }
+
+    /** The Messages key: a message to what the green key would call, the picked contact or the typed number. */
+    override fun onMessageKey(): Boolean {
+        val typed = number
+        // the list is just changing under the focus: like the green key, do nothing yet
+        val suggestion = (focusedTarget() ?: return true).suggestion
+        if (suggestion == null && typed.isBlank()) return false
+        chooseTargetNumber(suggestion?.contact, typed, smsOnly = true) { destination ->
+            if (number == typed && (suggestion == null || isCurrent(suggestion, typed))) launchSendSMSIntent(destination)
+        }
+        return true
+    }
+
     /** The menu works on the focused suggestion when there is one, else on the typed number. */
     private fun showMenu() {
         val suggestion = (focusedTarget() ?: return).suggestion
@@ -559,18 +584,8 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored {
         val targetName = contact?.getNameToDisplay() ?: typedNumber
         val hasNumber = if (contact == null) typedNumber.isNotBlank() else contact.phoneNumbers.isNotEmpty()
 
-        fun chooseNumber(smsOnly: Boolean = false, action: (String) -> Unit) {
-            if (contact != null) {
-                chooseContactNumber(contact, typed = typedNumber, smsOnly = smsOnly) { destination ->
-                    if (targetIsCurrent()) action(destination)
-                }
-            } else {
-                val allowed = OutgoingDialPolicy.parse(typedNumber)?.takeUnless {
-                    smsOnly && (it.postDial.isNotEmpty() || it.network.any { digit -> digit == '*' || digit == '#' })
-                }
-                if (allowed == null) toast(R.string.port_phone_no_action_number) else action(allowed.dial)
-            }
-        }
+        fun chooseNumber(smsOnly: Boolean = false, action: (String) -> Unit) =
+            chooseTargetNumber(contact, typedNumber, smsOnly) { if (targetIsCurrent()) action(it) }
 
         dpadPopupMenu(binding.dialpadNumber).apply {
             menu.apply {
