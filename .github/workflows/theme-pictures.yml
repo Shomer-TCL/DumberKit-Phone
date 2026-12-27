@@ -28,6 +28,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore Gradle and pinned Maven dependency caches
+        id: shomer_dependencies
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+            ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.8.0-agp9.4.1-theme-pictures-pictures-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**', '.github/workflows/theme-pictures.yml') }}
+          restore-keys: |
+            shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.8.0-agp9.4.1-theme-pictures-pictures-
       - name: Build as for a release, signed with a throwaway key
         run: |
           sdkmanager 'platforms;android-36' 'platform-tools' 'build-tools;35.0.0'
@@ -36,6 +47,15 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 2 -dname CN=test
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/throwaway.jks" --ks-pass pass:android \
             --out "$RUNNER_TEMP/new.apk" app/build/outputs/apk/foss/release/*.apk
+      - name: Save dependency cache from trusted successful build
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.shomer_dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+            ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: ${{ steps.shomer_dependencies.outputs.cache-primary-key }}
       - name: Pictures on Android 11
         run: bash .github/theme/run.sh com.shomer.phone "$RUNNER_TEMP/new.apk" "$RUNNER_TEMP/theme"
       - name: Keep the pictures
