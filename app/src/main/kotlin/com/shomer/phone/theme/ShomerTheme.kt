@@ -52,6 +52,7 @@ import org.fossify.commons.activities.CustomizationActivity
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.getContrastColor
+import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.helpers.ACCENT_COLOR
 import org.fossify.commons.helpers.BACKGROUND_COLOR
 import org.fossify.commons.helpers.IS_SYSTEM_THEME_ENABLED
@@ -111,7 +112,8 @@ class ShomerLook(val page: Int, val text: Int, val accent: Int, lightFocus: Int)
 /** The light focus fill has its one place in shomer_theme.xml, the menu rows take it from there too. */
 fun Context.shomerLook(): ShomerLook {
     val lightFocus = ContextCompat.getColor(this, R.color.shomer_light_focus)
-    return baseConfig.run { ShomerLook(backgroundColor, textColor, primaryColor, lightFocus) }
+    // the white themes keep their real accent apart, their primary color is the page itself
+    return baseConfig.run { ShomerLook(backgroundColor, textColor, getProperPrimaryColor(), lightFocus) }
 }
 
 /** A screen kept open while the look changes can color what [ShomerTheme] can't know about. */
@@ -624,10 +626,19 @@ object ShomerFocus {
             if (view is EditText && box != null) {
                 val fill = box.boxBackgroundColor
                 val label = box.hintTextColor
+                val stroke = box.boxStrokeColor
+                // Commons tints the whole box in the accent color, which would hide the fill
+                val tint = view.backgroundTintList
+                view.backgroundTintList = null
                 box.boxBackgroundColor = look.focusFill
+                box.boxStrokeColor = look.accent
                 box.hintTextColor = ColorStateList.valueOf(look.match)
+                // the screen may color the box anew while it is being typed in
+                keepFill = { if (view.backgroundTintList != null) view.backgroundTintList = null }
                 return {
                     box.boxBackgroundColor = fill
+                    box.boxStrokeColor = stroke
+                    view.backgroundTintList = tint
                     box.hintTextColor = label
                 }
             }
