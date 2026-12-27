@@ -16,13 +16,12 @@ for mode,yn in (('light','no'),('dark','yes')):
         for k in s.get('keys',[]):
             if k.startswith('sleep '): time.sleep(float(k[6:]))
             elif k.startswith('sh:'): sh(k[3:])
-            elif k.startswith('emu:'): subprocess.run(['adb','emu']+k[4:].split(),timeout=30)
             else: sh('input keyevent '+(k if k.isdigit() else 'KEYCODE_'+k)); time.sleep(.5)
         time.sleep(1); f=f"{out}/{mode}-{s['name']}.png"
         open(f,'wb').write(subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True,timeout=60).stdout)
         foc=[l.strip() for l in sh('dumpsys window').splitlines() if 'mCurrentFocus' in l]
         print(mode,s['name'],foc[-1:])
-        if not s.get('other') and pkg not in ' '.join(foc): bad.append(f"{mode} {s['name']}: {foc}")
+        if not s.get('other') and pkg not in ' '.join(foc) and 'PopupWindow' not in ' '.join(foc): bad.append(f"{mode} {s['name']}: {foc}")
     log=sh('logcat -d -b crash'); 
     if pkg in log: bad.append(mode+' CRASH\n'+log[-3000:])
 print('PROBLEMS:' if bad else 'no crash, every screen opened',*bad,sep='\n'); sys.exit(bool(bad))

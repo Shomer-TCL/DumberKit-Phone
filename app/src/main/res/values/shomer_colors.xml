@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Shomer look, light: creamy page, dark lettering, one blue accent. The dark set with the same names is in
+    <!-- Shomer look, light: light bluish white page, dark lettering, one blue accent. The dark set with the same names is in
          values-night. Commons takes its colors from default_* as long as no theme is picked by hand (color_primary
          stays: Commons uses it for the launcher icon color). -->
-    <color name="default_background_color">#FFF3ECDD</color>
-    <color name="default_text_color">#FF1C222B</color>
-    <color name="default_primary_color">#FF1F5FBF</color>
-    <color name="default_accent_color">#FF1F5FBF</color>
+    <color name="default_background_color">#FFE2ECF7</color>
+    <color name="default_text_color">#FF14202E</color>
+    <color name="default_primary_color">#FF1B57B0</color>
+    <color name="default_accent_color">#FF1B57B0</color>
 </resources>

@@ -2,7 +2,6 @@ package com.shomer.phone.theme
 
 import android.app.Activity
 import android.app.Application
-import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -19,6 +18,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -58,6 +58,7 @@ import org.fossify.commons.helpers.IS_SYSTEM_THEME_ENABLED
 import org.fossify.commons.helpers.PREFS_KEY
 import org.fossify.commons.helpers.PRIMARY_COLOR
 import org.fossify.commons.helpers.TEXT_COLOR
+import org.fossify.commons.helpers.letterBackgroundColors
 import org.fossify.commons.views.MyAppCompatCheckbox
 import org.fossify.commons.views.MyCompatRadioButton
 import org.fossify.commons.views.MyMaterialSwitch
@@ -68,46 +69,50 @@ import java.util.WeakHashMap
 
 /*
  * The Shomer looks. "Follow system" (the default) stores no colors at all: Commons then takes default_*_color from
- * shomer_colors.xml, which has a creamy light set in values and the dark slate in values-night. A theme picked by hand
+ * shomer_colors.xml, which has a light bluish white set in values and the dark slate in values-night. A theme picked by hand
  * is stored as before and always wins; the night mode of the screens then follows how dark that theme is.
  *
  * The same file is used by Contacts, Phone, Calculator and Clock.
  */
 
 /** The colors of one look, worked out from the theme in use. */
-class ShomerLook(val page: Int, val text: Int, val accent: Int) {
+class ShomerLook(val page: Int, val text: Int, val accent: Int, lightFocus: Int) {
     val dark = page.getContrastColor() == Color.WHITE
 
     /** The page is one of the two Shomer pages (whatever accent color was picked with it). */
     val shomer = page == LIGHT_PAGE || page == DARK_PAGE
-    val creamy = page == LIGHT_PAGE
-    private val shomerAccent = shomer && accent == (if (creamy) LIGHT_ACCENT else DARK_ACCENT)
+    val light = page == LIGHT_PAGE
+    private val shomerAccent = shomer && accent == (if (light) LIGHT_ACCENT else DARK_ACCENT)
 
-    val card = if (creamy) 0xFFFBF6EA.toInt() else if (shomer) 0xFF161B22.toInt() else page
-    val focusFill = if (shomerAccent) (if (creamy) 0xFFBDD3EE.toInt() else 0xFF1E2A3C.toInt()) else ColorUtils.blendARGB(page, accent, 0.19f)
-    val focusFillSelected = if (shomerAccent) (if (creamy) 0xFFA9C4E8.toInt() else 0xFF2B4268.toInt()) else ColorUtils.blendARGB(page, accent, 0.34f)
-    val focusText = if (shomerAccent) (if (creamy) 0xFF0A2540.toInt() else Color.WHITE) else text
+    val card = if (light) 0xFFF1F7FD.toInt() else if (shomer) 0xFF161B22.toInt() else page
+    val focusFill = if (shomerAccent) (if (light) lightFocus else 0xFF1E2A3C.toInt()) else ColorUtils.blendARGB(page, accent, 0.19f)
+    val focusFillSelected = if (shomerAccent) (if (light) ColorUtils.blendARGB(lightFocus, accent, 0.15f) else 0xFF2B4268.toInt()) else ColorUtils.blendARGB(page, accent, 0.34f)
+    val focusText = if (shomerAccent) (if (light) 0xFF0A2540.toInt() else Color.WHITE) else text
 
     /** Accent-colored lettering that also has to be read on a focused row (search matches). */
-    val match = if (shomerAccent) (if (creamy) 0xFF1A4F9F.toInt() else 0xFF5C9DFF.toInt()) else accent
-    val hint = if (creamy) 0xFF656C78.toInt() else ColorUtils.setAlphaComponent(text, 0x80)
-    val dim = if (creamy) 0xFF565E6B.toInt() else ColorUtils.setAlphaComponent(text, 0x99)
-    val bar = if (creamy) 0xFFE8DFCC.toInt() else 0xFF161B22.toInt()
-    val barText = if (creamy) 0xFF1C222B.toInt() else 0xFFF2F4F7.toInt()
+    val match = if (shomerAccent) (if (light) 0xFF164A98.toInt() else 0xFF5C9DFF.toInt()) else accent
+    val hint = if (light) 0xFF56657A.toInt() else ColorUtils.setAlphaComponent(text, 0x80)
+    val dim = if (light) 0xFF4C5B70.toInt() else ColorUtils.setAlphaComponent(text, 0x99)
+    val bar = if (light) 0xFFCFDFF0.toInt() else 0xFF161B22.toInt()
+    val barText = if (light) 0xFF14202E.toInt() else 0xFFF2F4F7.toInt()
 
     fun sameAs(other: ShomerLook) = page == other.page && text == other.text && accent == other.accent
 
     companion object {
-        const val LIGHT_PAGE = 0xFFF3ECDD.toInt()
-        const val LIGHT_TEXT = 0xFF1C222B.toInt()
-        const val LIGHT_ACCENT = 0xFF1F5FBF.toInt()
+        const val LIGHT_PAGE = 0xFFE2ECF7.toInt()
+        const val LIGHT_TEXT = 0xFF14202E.toInt()
+        const val LIGHT_ACCENT = 0xFF1B57B0.toInt()
         const val DARK_PAGE = 0xFF0B0E13.toInt()
         const val DARK_TEXT = 0xFFF2F4F7.toInt()
         const val DARK_ACCENT = 0xFF3D8BFF.toInt()
     }
 }
 
-fun Context.shomerLook() = baseConfig.run { ShomerLook(backgroundColor, textColor, primaryColor) }
+/** The light focus fill has its one place in shomer_theme.xml, the menu rows take it from there too. */
+fun Context.shomerLook(): ShomerLook {
+    val lightFocus = ContextCompat.getColor(this, R.color.shomer_light_focus)
+    return baseConfig.run { ShomerLook(backgroundColor, textColor, primaryColor, lightFocus) }
+}
 
 /** A screen kept open while the look changes can color what [ShomerTheme] can't know about. */
 interface ShomerRecolored {
@@ -126,6 +131,9 @@ object ShomerTheme {
         dropFollowedColors(app)
         applyNightMode(app)
 
+        // the circles behind initials let the page shine through: on the light one the white letters would fade
+        for (i in letterBackgroundColors.indices) letterBackgroundColors[i] = letterBackgroundColors[i] or 0xFF000000
+
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
                 dropFollowedColors(activity)
@@ -143,13 +151,16 @@ object ShomerTheme {
 
             override fun onActivityStarted(activity: Activity) {
                 started.add(activity)
-                if (activity !is BaseSplashActivity) ShomerFocus.attach(activity)
+                if (activity is BaseSplashActivity) return
+                ShomerFocus.attach(activity)
+                watchLook(activity)
             }
 
             override fun onActivityResumed(activity: Activity) {
                 applyOverlay(activity)
                 main.post {
                     checkLook(activity, true)
+                    colorBarIcons(activity)
                     ShomerFocus.refresh()
                 }
             }
@@ -171,16 +182,27 @@ object ShomerTheme {
                 looks.remove(activity)
             }
         })
+    }
 
-        app.registerComponentCallbacks(object : ComponentCallbacks {
-            // screens hear about it after the app does
-            override fun onConfigurationChanged(newConfig: Configuration) {
-                main.post { started.toList().forEach { checkLook(it, false) } }
+    /** A screen that is kept open hears of the phone's new look through its views, after its own colors have changed. */
+    private fun watchLook(activity: Activity) {
+        val decor = activity.window.decorView as? ViewGroup ?: return
+        if (decor.findViewById<View>(R.id.shomer_look_watch) != null) return
+        val watch = object : View(activity) {
+            override fun onConfigurationChanged(newConfig: Configuration?) {
+                main.post { if (activity in started) checkLook(activity, false) }
             }
+        }
+        watch.id = R.id.shomer_look_watch
+        watch.visibility = View.GONE
+        decor.addView(watch, ViewGroup.LayoutParams(0, 0))
+    }
 
-            @Deprecated("Deprecated in Java")
-            override fun onLowMemory() {}
-        })
+    /** Dark icons in the phone's own bars on the light page; a colored top bar keeps what it asked for. */
+    private fun colorBarIcons(activity: Activity) {
+        if (activity.isDestroyed || activity is CustomizationActivity || activity is BaseSplashActivity) return
+        val look = activity.shomerLook()
+        if (look.shomer) WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightNavigationBars = !look.dark
     }
 
     /** Nothing picked so far (nothing stored, or just the old dark default itself) means Follow system from now on. */
@@ -227,7 +249,7 @@ object ShomerTheme {
         if (activity is CustomizationActivity && activity.looksPicked()) return
         val look = activity.shomerLook()
         if (!look.shomer) return
-        activity.theme.applyStyle(if (look.creamy) R.style.ThemeOverlay_Shomer_Light else R.style.ThemeOverlay_Shomer_Dark, true)
+        activity.theme.applyStyle(if (look.light) R.style.ThemeOverlay_Shomer_Light else R.style.ThemeOverlay_Shomer_Dark, true)
         when (look.accent) {
             ShomerLook.LIGHT_ACCENT -> activity.theme.applyStyle(R.style.ThemeOverlay_Shomer_AccentLight, true)
             ShomerLook.DARK_ACCENT -> activity.theme.applyStyle(R.style.ThemeOverlay_Shomer_AccentDark, true)
@@ -324,7 +346,24 @@ private class Recolor(old: ShomerLook, private val new: ShomerLook) {
         listOf(0xFF, 0x1A, 0x40, 0x80, 0xBF).map { ColorUtils.setAlphaComponent(color, it) }
     }
 
+    /** An open menu took its card and rows from the old theme. */
+    private fun menu(view: View) {
+        if (view is AbsListView) {
+            view.setSelector(if (new.light) R.drawable.shomer_menu_row_light else R.drawable.shomer_menu_row_dark)
+        } else if (view.background != null && view.javaClass.simpleName == "PopupBackgroundView") {
+            view.setBackgroundResource(if (new.light) R.drawable.shomer_menu_light else R.drawable.shomer_menu_dark)
+        }
+        if (view is TextView) {
+            view.setTextColor(ContextCompat.getColorStateList(view.context, if (new.light) R.color.shomer_menu_text_light else R.color.shomer_menu_text_dark))
+        } else if (view is ViewGroup) {
+            for (i in 0 until view.childCount) menu(view.getChildAt(i))
+        }
+    }
+
+    private fun hasMenu(view: View): Boolean = view is AbsListView || view is ViewGroup && (0 until view.childCount).any { hasMenu(view.getChildAt(it)) }
+
     fun view(view: View) {
+        if (new.shomer && view.javaClass.simpleName == "PopupDecorView" && hasMenu(view)) return menu(view)
         if (view.id == R.id.dpad_softkey_bar) {
             view.setBackgroundColor(new.bar)
             (view as? ViewGroup)?.let { bar -> for (i in 0 until bar.childCount) (bar.getChildAt(i) as? TextView)?.setTextColor(new.barText) }
@@ -510,7 +549,7 @@ object ShomerFocus {
         override fun onGlobalFocusChanged(oldFocus: View?, newFocus: View?) = show(newFocus)
 
         override fun onGlobalLayout() {
-            if (root.context.shomerLook().creamy) tidy(root)
+            if (root.context.shomerLook().light) tidy(root)
         }
 
         override fun onPreDraw(): Boolean {
@@ -585,6 +624,9 @@ object ShomerFocus {
 
             val original = view.background
             val padding = Rect(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
+            val highlight = view.defaultFocusHighlightEnabled
+            // Android would lay its own grey over the fill
+            view.defaultFocusHighlightEnabled = false
             val fill = ShomerFill(view.context, original)
             view.background = fill
             view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
@@ -593,6 +635,7 @@ object ShomerFocus {
             if (view is EditText) view.setHintTextColor(ColorUtils.blendARGB(look.focusFill, look.focusText, 0.72f))
             return {
                 unring()
+                view.defaultFocusHighlightEnabled = highlight
                 if (view.background === fill) {
                     val now = Rect(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
                     view.background = original
@@ -608,7 +651,7 @@ object ShomerFocus {
             val ring = object : ShomerRing(view.context, oval) {
                 override val always = true
             }
-            val shown = if (original == null) ring else LayerDrawable(arrayOf(original, ring))
+            val shown = if (original == null || original is RippleDrawable) ring else LayerDrawable(arrayOf(original, ring))
             view.foreground = shown
             return { if (view.foreground === shown) view.foreground = original }
         }
@@ -623,7 +666,7 @@ object ShomerFocus {
                 }
             } else if (view is ImageView) {
                 // white icons (top bars) on a light fill
-                if (view !is FloatingActionButton && view.context.shomerLook().creamy && view.colorFilter == WHITE_ICON) {
+                if (view !is FloatingActionButton && view.context.shomerLook().light && view.colorFilter == WHITE_ICON) {
                     icons[view] = WHITE_ICON
                     view.colorFilter = focusIcon
                 }
@@ -639,7 +682,7 @@ object ShomerFocus {
             else -> false
         }
 
-        /** Commons fades lettering, hints and switches to half the text color, too faint on the creamy page. */
+        /** Commons fades lettering, hints and switches to half the text color, too faint on the light page. */
         private fun tidy(view: View) {
             val look = view.context.shomerLook()
             when (view) {
@@ -660,7 +703,7 @@ object ShomerFocus {
                 is TextView -> {
                     val hint = view.hintTextColors
                     if (view !== current && hint != null && !view.hint.isNullOrEmpty() && Color.alpha(hint.defaultColor) != 0xFF) view.setHintTextColor(look.hint)
-                    if (view.isEnabled && view.alpha in 0.45f..0.74f) view.alpha = 0.76f
+                    if (view.isEnabled && view.alpha in 0.35f..0.74f) view.alpha = 0.76f
                 }
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) tidy(view.getChildAt(i))

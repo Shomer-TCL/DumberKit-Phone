@@ -270,7 +270,7 @@ fun Activity.showStatusBar(color: Int) {
 fun Context.dpadPopupTheme(): Int {
     val look = shomerLook()
     return when {
-        look.creamy -> R.style.ThemeOverlay_Shomer_Light
+        look.light -> R.style.ThemeOverlay_Shomer_Light
         look.shomer -> R.style.ThemeOverlay_Shomer_Dark
         look.dark -> R.style.DpadPopupOverlay_Dark
         else -> R.style.DpadPopupOverlay_Light

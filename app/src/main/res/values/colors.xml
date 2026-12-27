@@ -12,6 +12,6 @@
     <color name="port_outgoing_call_on_light">#FF1B5E20</color>
     <color name="port_incoming_call_on_light">#FF1565C0</color>
     <!-- answer / Save green and hang up / Cancel red on a light screen (the brighter dpad_* ones are for dark screens) -->
-    <color name="port_save_green_on_light">#FF1B6E32</color>
-    <color name="port_cancel_red_on_light">#FFB3261E</color>
+    <color name="port_save_green_on_light">#FF17652C</color>
+    <color name="port_cancel_red_on_light">#FFAE231B</color>
 </resources>

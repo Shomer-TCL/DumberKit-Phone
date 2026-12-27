@@ -4,23 +4,24 @@
          (theme/ShomerTheme.kt lays these over it). None of it depends on the night mode, the picked theme decides. -->
     <item name="shomer_own_focus" type="id" />
     <item name="shomer_painter" type="id" />
+    <item name="shomer_look_watch" type="id" />
 
     <string name="shomer_follow_system" translatable="false">Follow system</string>
     <string name="shomer_light" translatable="false">Shomer Light</string>
     <string name="shomer_dark" translatable="false">Shomer Dark</string>
 
-    <color name="shomer_light_page">#FFF3ECDD</color>
-    <color name="shomer_light_text">#FF1C222B</color>
-    <color name="shomer_light_accent">#FF1F5FBF</color>
-    <color name="shomer_light_card">#FFFBF6EA</color>
-    <color name="shomer_light_card_2">#FFEDE4D1</color>
-    <color name="shomer_light_line">#FFDDD3BE</color>
-    <color name="shomer_light_label">#FF39424F</color>
-    <color name="shomer_light_hint">#FF656C78</color>
-    <color name="shomer_light_outline">#FF565E6B</color>
-    <color name="shomer_light_focus">#FFBDD3EE</color>
+    <color name="shomer_light_page">#FFE2ECF7</color>
+    <color name="shomer_light_text">#FF14202E</color>
+    <color name="shomer_light_accent">#FF1B57B0</color>
+    <color name="shomer_light_card">#FFF1F7FD</color>
+    <color name="shomer_light_card_2">#FFD5E3F2</color>
+    <color name="shomer_light_line">#FFBFD1E6</color>
+    <color name="shomer_light_label">#FF34435A</color>
+    <color name="shomer_light_hint">#FF56657A</color>
+    <color name="shomer_light_outline">#FF4C5B70</color>
+    <color name="shomer_light_focus">#FFA9CBF1</color>
     <color name="shomer_light_focus_text">#FF0A2540</color>
-    <color name="shomer_light_bad">#FFB3261E</color>
+    <color name="shomer_light_bad">#FFAE231B</color>
 
     <color name="shomer_dark_page">#FF0B0E13</color>
     <color name="shomer_dark_text">#FFF2F4F7</color>
@@ -42,6 +43,8 @@
         <item name="android:textColorHint">@color/shomer_light_hint</item>
         <item name="android:textColor">@color/shomer_light_text</item>
         <item name="android:colorBackground">@color/shomer_light_page</item>
+        <item name="colorBackgroundFloating">@color/shomer_light_card</item>
+        <item name="android:colorBackgroundFloating">@color/shomer_light_card</item>
         <item name="colorOnBackground">@color/shomer_light_text</item>
         <item name="colorSurface">@color/shomer_light_page</item>
         <item name="colorOnSurface">@color/shomer_light_text</item>
@@ -75,6 +78,8 @@
         <item name="android:textColorHint">@color/shomer_dark_hint</item>
         <item name="android:textColor">@color/shomer_dark_text</item>
         <item name="android:colorBackground">@color/shomer_dark_page</item>
+        <item name="colorBackgroundFloating">@color/shomer_dark_card</item>
+        <item name="android:colorBackgroundFloating">@color/shomer_dark_card</item>
         <item name="colorOnBackground">@color/shomer_dark_text</item>
         <item name="colorSurface">@color/shomer_dark_page</item>
         <item name="colorOnSurface">@color/shomer_dark_text</item>
