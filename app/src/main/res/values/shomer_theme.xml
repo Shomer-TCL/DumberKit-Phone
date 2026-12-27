@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The two Shomer themes that can be picked by hand, and what Commons' styles take from the theme of a screen
+         (theme/ShomerTheme.kt lays these over it). None of it depends on the night mode, the picked theme decides. -->
+    <item name="shomer_own_focus" type="id" />
+    <item name="shomer_painter" type="id" />
+
+    <string name="shomer_follow_system" translatable="false">Follow system</string>
+    <string name="shomer_light" translatable="false">Shomer Light</string>
+    <string name="shomer_dark" translatable="false">Shomer Dark</string>
+
+    <color name="shomer_light_page">#FFF3ECDD</color>
+    <color name="shomer_light_text">#FF1C222B</color>
+    <color name="shomer_light_accent">#FF1F5FBF</color>
+    <color name="shomer_light_card">#FFFBF6EA</color>
+    <color name="shomer_light_card_2">#FFEDE4D1</color>
+    <color name="shomer_light_line">#FFDDD3BE</color>
+    <color name="shomer_light_label">#FF39424F</color>
+    <color name="shomer_light_hint">#FF656C78</color>
+    <color name="shomer_light_outline">#FF565E6B</color>
+    <color name="shomer_light_focus">#FFBDD3EE</color>
+    <color name="shomer_light_focus_text">#FF0A2540</color>
+    <color name="shomer_light_bad">#FFB3261E</color>
+
+    <color name="shomer_dark_page">#FF0B0E13</color>
+    <color name="shomer_dark_text">#FFF2F4F7</color>
+    <color name="shomer_dark_accent">#FF3D8BFF</color>
+    <color name="shomer_dark_card">#FF161B22</color>
+    <color name="shomer_dark_card_2">#FF1C222B</color>
+    <color name="shomer_dark_line">#FF232A35</color>
+    <color name="shomer_dark_label">#FFC9D1DC</color>
+    <color name="shomer_dark_hint">#FF8791A1</color>
+    <color name="shomer_dark_outline">#FF9AA4B2</color>
+    <color name="shomer_dark_focus">#FF1E2A3C</color>
+
+    <style name="ThemeOverlay.Shomer" parent="" />
+
+    <style name="ThemeOverlay.Shomer.Light" parent="ThemeOverlay.Material3.Light">
+        <item name="android:textColorPrimary">@color/shomer_light_text</item>
+        <item name="android:textColorSecondary">@color/shomer_light_label</item>
+        <item name="android:textColorTertiary">@color/shomer_light_label</item>
+        <item name="android:textColorHint">@color/shomer_light_hint</item>
+        <item name="android:textColor">@color/shomer_light_text</item>
+        <item name="android:colorBackground">@color/shomer_light_page</item>
+        <item name="colorOnBackground">@color/shomer_light_text</item>
+        <item name="colorSurface">@color/shomer_light_page</item>
+        <item name="colorOnSurface">@color/shomer_light_text</item>
+        <item name="colorOnSurfaceVariant">@color/shomer_light_label</item>
+        <item name="colorSurfaceVariant">@color/shomer_light_card_2</item>
+        <item name="colorSurfaceContainerLowest">@color/shomer_light_card</item>
+        <item name="colorSurfaceContainerLow">@color/shomer_light_card</item>
+        <item name="colorSurfaceContainer">@color/shomer_light_card</item>
+        <item name="colorSurfaceContainerHigh">@color/shomer_light_card</item>
+        <item name="colorSurfaceContainerHighest">@color/shomer_light_card_2</item>
+        <item name="colorOutline">@color/shomer_light_outline</item>
+        <item name="colorOutlineVariant">@color/shomer_light_line</item>
+        <item name="colorControlNormal">@color/shomer_light_label</item>
+        <item name="colorSecondaryContainer">@color/shomer_light_card_2</item>
+        <item name="colorOnSecondaryContainer">@color/shomer_light_text</item>
+        <item name="colorError">@color/shomer_light_bad</item>
+        <item name="actionOverflowMenuStyle">@style/ShomerOverflowMenu.Light</item>
+        <item name="popupMenuStyle">@style/ShomerPopupMenu.Light</item>
+        <item name="android:popupMenuStyle">@style/ShomerPopupMenu.Light</item>
+        <item name="dropDownListViewStyle">@style/ShomerPopupList.Light</item>
+        <item name="android:dropDownListViewStyle">@style/ShomerPopupList.Light</item>
+        <item name="textAppearanceLargePopupMenu">@style/ShomerPopupText.Light</item>
+        <item name="android:textAppearanceLargePopupMenu">@style/ShomerPopupText.Light</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="ThemeOverlay.Shomer.Dark" parent="ThemeOverlay.Material3.Dark">
+        <item name="android:textColorPrimary">@color/shomer_dark_text</item>
+        <item name="android:textColorSecondary">@color/shomer_dark_label</item>
+        <item name="android:textColorTertiary">@color/shomer_dark_label</item>
+        <item name="android:textColorHint">@color/shomer_dark_hint</item>
+        <item name="android:textColor">@color/shomer_dark_text</item>
+        <item name="android:colorBackground">@color/shomer_dark_page</item>
+        <item name="colorOnBackground">@color/shomer_dark_text</item>
+        <item name="colorSurface">@color/shomer_dark_page</item>
+        <item name="colorOnSurface">@color/shomer_dark_text</item>
+        <item name="colorOnSurfaceVariant">@color/shomer_dark_label</item>
+        <item name="colorSurfaceVariant">@color/shomer_dark_card_2</item>
+        <item name="colorSurfaceContainerLowest">@color/shomer_dark_card</item>
+        <item name="colorSurfaceContainerLow">@color/shomer_dark_card</item>
+        <item name="colorSurfaceContainer">@color/shomer_dark_card</item>
+        <item name="colorSurfaceContainerHigh">@color/shomer_dark_card</item>
+        <item name="colorSurfaceContainerHighest">@color/shomer_dark_card_2</item>
+        <item name="colorOutline">@color/shomer_dark_outline</item>
+        <item name="colorOutlineVariant">@color/shomer_dark_line</item>
+        <item name="colorControlNormal">@color/shomer_dark_label</item>
+        <item name="colorSecondaryContainer">@color/shomer_dark_card_2</item>
+        <item name="colorOnSecondaryContainer">@color/shomer_dark_text</item>
+        <item name="actionOverflowMenuStyle">@style/ShomerOverflowMenu.Dark</item>
+        <item name="popupMenuStyle">@style/ShomerPopupMenu.Dark</item>
+        <item name="android:popupMenuStyle">@style/ShomerPopupMenu.Dark</item>
+        <item name="dropDownListViewStyle">@style/ShomerPopupList.Dark</item>
+        <item name="android:dropDownListViewStyle">@style/ShomerPopupList.Dark</item>
+        <item name="textAppearanceLargePopupMenu">@style/ShomerPopupText.Dark</item>
+        <item name="android:textAppearanceLargePopupMenu">@style/ShomerPopupText.Dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="ThemeOverlay.Shomer.AccentLight" parent="">
+        <item name="colorPrimary">@color/shomer_light_accent</item>
+        <item name="colorAccent">@color/shomer_light_accent</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorControlActivated">@color/shomer_light_accent</item>
+    </style>
+
+    <style name="ThemeOverlay.Shomer.AccentDark" parent="">
+        <item name="colorPrimary">@color/shomer_dark_accent</item>
+        <item name="colorAccent">@color/shomer_dark_accent</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorControlActivated">@color/shomer_dark_accent</item>
+    </style>
+
+    <!-- menus and pop-ups: a card, the chosen row with the fill and the ring -->
+    <style name="ShomerOverflowMenu.Light" parent="@style/Widget.MaterialComponents.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/shomer_menu_light</item>
+    </style>
+    <style name="ShomerOverflowMenu.Dark" parent="@style/Widget.MaterialComponents.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/shomer_menu_dark</item>
+    </style>
+    <style name="ShomerPopupMenu.Light" parent="Widget.Material3.PopupMenu">
+        <item name="android:popupBackground">@drawable/shomer_menu_light</item>
+        <item name="android:popupElevation">@dimen/popup_menu_elevation</item>
+    </style>
+    <style name="ShomerPopupMenu.Dark" parent="Widget.Material3.PopupMenu">
+        <item name="android:popupBackground">@drawable/shomer_menu_dark</item>
+        <item name="android:popupElevation">@dimen/popup_menu_elevation</item>
+    </style>
+    <style name="ShomerPopupList.Light" parent="Widget.AppCompat.ListView.DropDown">
+        <item name="android:listSelector">@drawable/shomer_menu_row_light</item>
+    </style>
+    <style name="ShomerPopupList.Dark" parent="Widget.AppCompat.ListView.DropDown">
+        <item name="android:listSelector">@drawable/shomer_menu_row_dark</item>
+    </style>
+    <style name="ShomerPopupText.Light" parent="TextAppearance.AppCompat.Widget.PopupMenu.Large">
+        <item name="android:textColor">@color/shomer_menu_text_light</item>
+    </style>
+    <style name="ShomerPopupText.Dark" parent="TextAppearance.AppCompat.Widget.PopupMenu.Large">
+        <item name="android:textColor">@color/shomer_menu_text_dark</item>
+    </style>
+</resources>

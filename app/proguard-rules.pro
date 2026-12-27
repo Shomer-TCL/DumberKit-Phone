@@ -22,8 +22,10 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# DumberKit: App.kt keeps the launcher icon color when a ready-made theme is picked, through these private members
+# DumberKit: App.kt keeps the launcher icon color when a ready-made theme is picked, through these private members;
+# theme/ShomerThemeList.kt puts its themes in the list
 -keepclassmembers class org.fossify.commons.activities.CustomizationActivity {
+    private java.util.LinkedHashMap predefinedThemes;
     private int curAppIconColor;
     private int originalAppIconColor;
     private void pickAppIconColor();

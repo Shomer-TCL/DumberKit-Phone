@@ -28,6 +28,7 @@ import org.fossify.commons.interfaces.ItemTouchHelperContract
 import org.fossify.commons.interfaces.StartReorderDragListener
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.views.MyRecyclerView
+import com.shomer.phone.theme.shomerLook
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
@@ -581,7 +582,7 @@ class ContactsAdapter(
                     val normalizedName = name.normalizeString()
                     val normalizedSearchText = textToHighlight.normalizeString()
                     if (normalizedName.contains(normalizedSearchText, true)) {
-                        name.highlightTextPart(normalizedSearchText, properPrimaryColor)
+                        name.highlightTextPart(normalizedSearchText, activity.shomerLook().match)
                     } else {
                         var spacedTextToHighlight = textToHighlight
                         val strippedName = name.filterNot { it.isWhitespace() }
@@ -596,7 +597,7 @@ class ContactsAdapter(
                             }
                         }
 
-                        name.highlightTextFromNumbers(spacedTextToHighlight, properPrimaryColor)
+                        name.highlightTextFromNumbers(spacedTextToHighlight, activity.shomerLook().match)
                     }
                 }
             }

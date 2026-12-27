@@ -39,6 +39,7 @@ import org.fossify.commons.helpers.PREFS_KEY
 import org.fossify.commons.helpers.SIDELOADING_FALSE
 import org.fossify.commons.views.MyAppBarLayout
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.theme.ShomerTheme
 import com.shomer.phone.helpers.dpadCancelRed
 import com.shomer.phone.helpers.dpadSaveGreen
 import com.shomer.phone.helpers.dpadCompactTopBar
@@ -65,6 +66,7 @@ class App : FossifyApp() {
         useSystemThemeByDefault()
         dropOldDarkDefaultColors()
         dropOldLightDefaultColors()
+        ShomerTheme.install(this, keepIconColor = false)
         openContactOnClickByDefault()
         syncLauncherIconColor()
         warmUpLibraries()
@@ -138,7 +140,7 @@ class App : FossifyApp() {
             holder.viewTreeObserver.addOnPreDrawListener {
                 val color = themeLabel?.currentTextColor
                 if (color != null) {
-                    labels.filter { it.currentTextColor != color }.forEach { it.setTextColor(color) }
+                    labels.filter { (it.parent as? View)?.isFocused != true && it.currentTextColor != color }.forEach { it.setTextColor(color) }
                 }
                 true
             }

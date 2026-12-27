@@ -21,6 +21,7 @@ import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.RecyclerView
+import com.shomer.phone.theme.shomerLook
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.databinding.DialogSelectContactBinding
@@ -87,7 +88,7 @@ class SelectContactDialog(
         contactsEmptyPlaceholder.applyDpadFocusHighlight()
         contactSearchField.apply {
             setTextColor(textColor)
-            setHintTextColor(textColor and 0x00FFFFFF or HINT_ALPHA)
+            setHintTextColor(activity.shomerLook().let { if (it.shomer) it.hint else textColor and 0x00FFFFFF or HINT_ALPHA })
             compoundDrawablesRelative[0]?.mutate()?.setTint(textColor)
             applyDpadFocusHighlight()
             setOnClickListener { openSearch() }

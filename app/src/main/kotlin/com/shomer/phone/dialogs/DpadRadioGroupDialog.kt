@@ -10,6 +10,7 @@ import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.onGlobalLayout
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.models.RadioItem
+import com.shomer.phone.theme.shomerLook
 import com.shomer.phone.helpers.applyDpadFocusHighlight
 import com.shomer.phone.helpers.applyOwnedKeypadWindow
 
@@ -70,7 +71,7 @@ class DpadRadioGroupDialog(
                 dialog = alertDialog
                 // after Commons has set its own text colors
                 buttons.filterIndexed { index, _ -> items[index].id in faintItemIds }
-                    .forEach { it.setTextColor(it.currentTextColor and 0x00FFFFFF or FAINT_ALPHA) }
+                    .forEach { it.setTextColor(faintColor(it.currentTextColor)) }
                 alertDialog.applyOwnedKeypadWindow(activity)
             }
         }
@@ -92,6 +93,11 @@ class DpadRadioGroupDialog(
             dialog?.dismiss()
             callback(value)
         }
+    }
+
+    private fun faintColor(text: Int): Int {
+        val look = activity.shomerLook()
+        return if (look.shomer) look.hint else text and 0x00FFFFFF or FAINT_ALPHA
     }
 
     private companion object {

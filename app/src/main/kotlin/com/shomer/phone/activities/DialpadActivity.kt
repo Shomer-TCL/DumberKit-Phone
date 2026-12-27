@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.checkAppSideloading
+import com.shomer.phone.theme.ShomerRecolored
 import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
@@ -86,7 +87,13 @@ import com.shomer.phone.helpers.getVisibleContacts
 private const val CURSOR = "|"
 private const val CURSOR_BLINK_MS = 530L
 
-class DialpadActivity : SimpleActivity() {
+class DialpadActivity : SimpleActivity(), ShomerRecolored {
+    override fun onShomerLookChanged() {
+        updateColors()
+        showNumber()
+    }
+
+
     private val binding by viewBinding(ActivityDialpadBinding::inflate)
 
     private var number = ""
@@ -173,18 +180,22 @@ class DialpadActivity : SimpleActivity() {
 
     override fun onResume() {
         super.onResume()
+        updateColors()
+        restartCursorBlink()
+        // speed dials changed in the settings while the dialer stayed open count right away
+        speedDialValues = config.getSpeedDialValues()
+        loadContacts()
+        updateSuggestions(number)
+    }
+
+    private fun updateColors() {
         val textColor = getProperTextColor()
         binding.dialpadHolder.setBackgroundColor(getProperBackgroundColor())
         updateTextColors(binding.dialpadHolder)
         binding.dialpadDivider.setBackgroundColor(textColor)
         listOf(binding.dialpadNumber, binding.dialpadName).forEach { it.setTextColor(textColor) }
         binding.dialpadNumberIcon.applyColorFilter(getProperPrimaryColor())
-        restartCursorBlink()
         showStatusBar(getProperBackgroundColor())
-        // speed dials changed in the settings while the dialer stayed open count right away
-        speedDialValues = config.getSpeedDialValues()
-        loadContacts()
-        updateSuggestions(number)
     }
 
     override fun onStop() {

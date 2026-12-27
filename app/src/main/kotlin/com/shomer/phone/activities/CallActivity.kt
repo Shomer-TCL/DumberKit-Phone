@@ -25,6 +25,7 @@ import android.graphics.drawable.GradientDrawable
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
 import androidx.core.os.postDelayed
+import com.shomer.phone.theme.ShomerRecolored
 import com.shomer.phone.dialogs.DpadRadioGroupDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
@@ -44,7 +45,11 @@ import com.shomer.phone.receivers.ScreenOffAdminReceiver
  * a second Back hides the screen (the call keeps ringing silently). During a call: rows for the speaker, mute, hold
  * and adding a call (↑ / ↓ and OK), the digits send tones, the red key hangs up.
  */
-class CallActivity : SimpleActivity() {
+class CallActivity : SimpleActivity(), ShomerRecolored {
+    // the phone's light / dark setting changed during a call: this screen stays as it is, only its colors change
+    override fun onShomerLookChanged() = updateColors()
+
+
     // the softkeys here are Answer / Decline, then Options / Speaker or Audio: handled below, not turned into MENU
     override val leftSoftkeyIsMenu = false
 

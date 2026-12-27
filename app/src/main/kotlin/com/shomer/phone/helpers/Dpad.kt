@@ -28,33 +28,18 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import com.shomer.phone.R
+import com.shomer.phone.theme.ShomerFocus
+import com.shomer.phone.theme.ShomerRing
+import com.shomer.phone.theme.shomerLook
 
 /**
  * Helpers for keypad / D-pad phones (Qin F21, Dumber Mini, Doov R77 Pro…).
  */
 
-/** Clearly visible highlight for the focused item, used as a View foreground. */
-fun Context.dpadFocusForeground(): Drawable {
-    return StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), dpadHighlight())
-        addState(intArrayOf(), ColorDrawable(0))
-    }
-}
-
-/** The highlight frame itself, also for items marked by the app rather than focused (the history entry on ↑/↓). */
-fun Context.dpadHighlight(): Drawable {
-    val primary = getProperPrimaryColor()
-    val strokeWidth = (2 * resources.displayMetrics.density).toInt().coerceAtLeast(2)
-    return GradientDrawable().apply {
-        // Shomer modern focus: a lighter blue-tinted fill and a 2dp accent outline
-        setColor(ColorUtils.setAlphaComponent(primary, if (isDpadDarkTheme()) 0x30 else 0x38))
-        setStroke(strokeWidth, primary)
-        cornerRadius = DPAD_CORNER_DP * resources.displayMetrics.density
-    }
-}
+/** Ring of the focused item; its fill and lettering come from theme/ShomerTheme.kt. */
+fun Context.dpadFocusForeground(): Drawable = ShomerRing(this)
 
 /** Corner radius shared by the focus frame and the list cards, so the frame sits exactly on the card's edge. */
 const val DPAD_CORNER_DP = 12
@@ -72,7 +57,10 @@ fun Context.listCardBackground(): Drawable {
 
 /** Card color: a faint light wash on a dark background, a near-white card on a light one (like paper on a desk). */
 fun Context.dpadCardColor(): Int {
-    return if (isDpadDarkTheme()) {
+    val look = shomerLook()
+    return if (look.shomer) {
+        look.card
+    } else if (isDpadDarkTheme()) {
         ContextCompat.getColor(this, R.color.shomer_surface)
     } else {
         ColorUtils.setAlphaComponent(Color.WHITE, 0xC0)
@@ -108,6 +96,7 @@ fun View.applyDpadRoundFocusHighlight() {
         addState(intArrayOf(android.R.attr.state_focused), ring)
         addState(intArrayOf(), ColorDrawable(0))
     }
+    ShomerFocus.keepOwn(this)
     setTag(R.id.dpad_focus_prepared, true)
 }
 
@@ -278,7 +267,15 @@ fun Activity.showStatusBar(color: Int) {
     }
 }
 
-fun Context.dpadPopupTheme(): Int = if (isDpadDarkTheme()) R.style.DpadPopupOverlay_Dark else R.style.DpadPopupOverlay_Light
+fun Context.dpadPopupTheme(): Int {
+    val look = shomerLook()
+    return when {
+        look.creamy -> R.style.ThemeOverlay_Shomer_Light
+        look.shomer -> R.style.ThemeOverlay_Shomer_Dark
+        look.dark -> R.style.DpadPopupOverlay_Dark
+        else -> R.style.DpadPopupOverlay_Light
+    }
+}
 
 /** A popup menu matching the app's light/dark colors (the plain one is always dark). */
 fun Context.dpadPopupMenu(anchor: View) = PopupMenu(ContextThemeWrapper(this, dpadPopupTheme()), anchor)

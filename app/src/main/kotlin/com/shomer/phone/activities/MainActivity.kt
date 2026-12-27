@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
+import com.shomer.phone.theme.ShomerRecolored
 import com.shomer.phone.helpers.getAllContactsWithLocal
 import me.grantland.widget.AutofitHelper
 import org.fossify.commons.dialogs.ChangeViewTypeDialog
@@ -106,7 +107,9 @@ import java.util.Locale
  * Keypad-first call history. Contacts and Favorites are opened from the menu;
  * a digit opens the Dialpad and holds remain tied to the original key press.
  */
-class MainActivity : SimpleActivity() {
+class MainActivity : SimpleActivity(), ShomerRecolored {
+    override fun onShomerLookChanged() = updateScreenColors()
+
     private val binding by viewBinding(ActivityMainBinding::inflate)
     override val okClicksOnRelease = true
 
@@ -230,20 +233,7 @@ class MainActivity : SimpleActivity() {
             return
         }
 
-        updateToolbarColors()
-        updateTextColors(binding.mainHolder)
-        binding.mainTabsHolder.background = ColorDrawable(getProperBackgroundColor())
-        setupTabColors()
-
-        // only when the colors really changed: setting them redraws the contact lists from scratch, the selected
-        // contact lost the focus for a moment and "Ab" blinked (e.g. back from a call)
-        val colors = getProperTextColor() to getProperPrimaryColor()
-        if (colors != appliedListColors) {
-            appliedListColors = colors
-            getAllFragments().forEach {
-                it?.setupColors(colors.first, colors.second, colors.second)
-            }
-        }
+        updateScreenColors()
 
         val configStartNameWithSurname = config.startNameWithSurname
         if (storedStartNameWithSurname != configStartNameWithSurname) {
@@ -276,6 +266,23 @@ class MainActivity : SimpleActivity() {
             }, 2000)
         }
         isFirstResume = false
+    }
+
+    private fun updateScreenColors() {
+        updateToolbarColors()
+        updateTextColors(binding.mainHolder)
+        binding.mainTabsHolder.background = ColorDrawable(getProperBackgroundColor())
+        setupTabColors()
+
+        // only when the colors really changed: setting them redraws the contact lists from scratch, the selected
+        // contact lost the focus for a moment and "Ab" blinked (e.g. back from a call)
+        val colors = getProperTextColor() to getProperPrimaryColor()
+        if (colors != appliedListColors) {
+            appliedListColors = colors
+            getAllFragments().forEach {
+                it?.setupColors(colors.first, colors.second, colors.second)
+            }
+        }
     }
 
     override fun onPause() {

@@ -9,6 +9,7 @@ import android.text.style.ForegroundColorSpan
 import android.widget.TextView
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
+import com.shomer.phone.theme.shomerLook
 import com.shomer.phone.helpers.CallBackLater
 import com.shomer.phone.helpers.CallRecorder
 import com.shomer.phone.helpers.HistoryRowState
@@ -621,7 +622,7 @@ class RecentCallsAdapter(
 
                 val shownName = SpannableStringBuilder(
                     if (textToHighlight.isNotEmpty() && nameToShow.contains(textToHighlight, true)) {
-                        nameToShow.highlightTextPart(textToHighlight, properPrimaryColor)
+                        nameToShow.highlightTextPart(textToHighlight, activity.shomerLook().match)
                     } else {
                         SpannableString(nameToShow)
                     }
@@ -631,7 +632,7 @@ class RecentCallsAdapter(
                 if (call.groupedCalls != null) {
                     val start = shownName.length
                     shownName.append(" (${call.groupedCalls.size})")
-                    shownName.setSpan(ForegroundColorSpan(properPrimaryColor), start, shownName.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    shownName.setSpan(ForegroundColorSpan(activity.shomerLook().match), start, shownName.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
 
                 itemRecentsName.apply {

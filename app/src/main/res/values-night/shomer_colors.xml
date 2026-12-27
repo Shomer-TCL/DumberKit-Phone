@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shomer look, dark slate: the night set of values/shomer_colors.xml -->
+    <color name="default_background_color">#FF0B0E13</color>
+    <color name="default_text_color">#FFF2F4F7</color>
+    <color name="default_primary_color">#FF3D8BFF</color>
+    <color name="default_accent_color">#FF3D8BFF</color>
+</resources>

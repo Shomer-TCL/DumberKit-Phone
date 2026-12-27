@@ -86,7 +86,7 @@
         <activity
             android:name=".activities.MainActivity"
             android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation"
+            android:configChanges="uiMode|orientation|screenSize|keyboard|keyboardHidden|navigation"
             android:exported="true">
 
             <intent-filter>
@@ -192,7 +192,7 @@
 
         <activity
             android:name="com.shomer.phone.activities.CallActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:configChanges="uiMode|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:exported="false"
             android:label="@string/ongoing_call"
@@ -218,7 +218,7 @@
         <activity
             android:name=".activities.DialpadActivity"
             android:launchMode="singleTop"
-            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:configChanges="uiMode|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:label="@string/dialpad"
             android:parentActivityName=".activities.MainActivity"
@@ -260,7 +260,7 @@
         <!-- Privileged placement is app-internal. Public ACTION_DIAL stays on the inert keypad. -->
         <activity
             android:name=".activities.DialerActivity"
-            android:configChanges="orientation|keyboard|keyboardHidden|navigation"
+            android:configChanges="uiMode|orientation|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="@string/dialer"
             android:theme="@style/Theme.Transparent" />
