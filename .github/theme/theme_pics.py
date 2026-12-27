@@ -16,6 +16,8 @@ for mode,yn in (('light','no'),('dark','yes')):
         for k in s.get('keys',[]):
             if k.startswith('sleep '): time.sleep(float(k[6:]))
             elif k.startswith('sh:'): sh(k[3:])
+            elif k.startswith('show:'): print('  ',k[5:60],'->',sh(k[5:])[:700])
+            elif k.startswith('emu:'): subprocess.run(['adb','emu']+k[4:].split(),timeout=30)
             else: sh('input keyevent '+(k if k.isdigit() else 'KEYCODE_'+k)); time.sleep(.5)
         time.sleep(1); f=f"{out}/{mode}-{s['name']}.png"
         open(f,'wb').write(subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True,timeout=60).stdout)

@@ -39,6 +39,7 @@ import com.shomer.phone.helpers.*
 import com.shomer.phone.models.AudioRoute
 import com.shomer.phone.models.CallContact
 import com.shomer.phone.receivers.ScreenOffAdminReceiver
+import com.shomer.phone.theme.shomerLook
 
 /**
  * The call screen for keypad phones. Ringing: Call / OK / ← answer, End / → decline, Back silences the ringing and
@@ -408,7 +409,7 @@ class CallActivity : SimpleActivity(), ShomerRecolored {
             val fill = when {
                 row == binding.callEnd -> red
                 row in activeRows -> primary
-                else -> textColor.adjustAlpha(0.12f)
+                else -> shomerLook().chip
             }
             icon.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -494,7 +495,7 @@ class CallActivity : SimpleActivity(), ShomerRecolored {
         }
 
         val textColor = getProperTextColor()
-        callDpadDiamond.background?.mutate()?.setTint(textColor.adjustAlpha(0.08f))
+        callDpadDiamond.background?.mutate()?.setTint(shomerLook().run { if (light) chip else textColor.adjustAlpha(0.08f) })
         callDpadOk.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setStroke(resources.displayMetrics.density.times(2).toInt().coerceAtLeast(1), textColor.adjustAlpha(0.35f))

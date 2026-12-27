@@ -24,10 +24,12 @@
   {
    "name": "calls-under",
    "keys": [
-    "BACK",
+    "sleep 1",
+    "DPAD_LEFT",
     "DPAD_CENTER",
     "sleep 1"
-   ]
+   ],
+   "start": "am start -W -f 0x10008000 -n com.shomer.phone/com.shomer.phone.activities.MainActivity"
   },
   {
    "name": "calls-under-2",

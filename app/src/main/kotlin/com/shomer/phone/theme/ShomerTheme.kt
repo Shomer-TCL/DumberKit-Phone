@@ -94,6 +94,9 @@ class ShomerLook(val page: Int, val text: Int, val accent: Int, lightFocus: Int)
     val match = if (shomerAccent) (if (light) 0xFF164A98.toInt() else 0xFF5C9DFF.toInt()) else accent
     val hint = if (light) 0xFF56657A.toInt() else ColorUtils.setAlphaComponent(text, 0x80)
     val dim = if (light) 0xFF4C5B70.toInt() else ColorUtils.setAlphaComponent(text, 0x99)
+
+    /** Chips, tiles and switch tracks: a blue of the page's own family in light, not the grey that faded lettering gives. */
+    val chip = if (light) 0xFFD5E3F2.toInt() else ColorUtils.setAlphaComponent(text, 0x1F)
     val bar = if (light) 0xFFCFDFF0.toInt() else 0xFF161B22.toInt()
     val barText = if (light) 0xFF14202E.toInt() else 0xFFF2F4F7.toInt()
 
@@ -723,6 +726,9 @@ object ShomerFocus {
                     val line = view.trackDecorationTintList
                     if (line != null && line.getColorForState(off, 0) != look.dim) {
                         view.trackDecorationTintList = ColorStateList(arrayOf(off, on), intArrayOf(look.dim, line.getColorForState(on, look.accent)))
+                        view.trackTintList?.let { track ->
+                            view.trackTintList = ColorStateList(arrayOf(off, on), intArrayOf(look.chip, track.getColorForState(on, look.accent)))
+                        }
                         val thumb = view.thumbTintList
                         view.thumbTintList = ColorStateList(arrayOf(off, on), intArrayOf(look.dim, thumb?.getColorForState(on, Color.WHITE) ?: Color.WHITE))
                     }
