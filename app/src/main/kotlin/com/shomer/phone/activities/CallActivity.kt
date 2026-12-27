@@ -47,7 +47,9 @@ import com.shomer.phone.receivers.ScreenOffAdminReceiver
  */
 class CallActivity : SimpleActivity(), ShomerRecolored {
     // the phone's light / dark setting changed during a call: this screen stays as it is, only its colors change
-    override fun onShomerLookChanged() = updateColors()
+    override fun onShomerLookChanged() {
+        updateColors()
+    }
 
 
     // the softkeys here are Answer / Decline, then Options / Speaker or Audio: handled below, not turned into MENU
