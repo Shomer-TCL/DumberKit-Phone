@@ -339,7 +339,7 @@ private class Recolor(old: ShomerLook, private val new: ShomerLook) {
 
     // a filter can't be asked for its color, but it can be compared
     private fun filterColor(filter: ColorFilter): Int? = exact.keys.plus(filterAlphas).firstOrNull {
-        filter == PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN)
+        filter == PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN) || filter == PorterDuffColorFilter(it, PorterDuff.Mode.SRC_ATOP)
     }?.let { map(it) }
 
     private val filterAlphas = listOf(old.text, old.accent).flatMap { color ->
@@ -379,7 +379,7 @@ private class Recolor(old: ShomerLook, private val new: ShomerLook) {
             is MyCompatRadioButton -> view.setColors(new.text, new.accent, new.page)
             is MySeekBar -> view.setColors(new.text, new.accent, new.page)
             is ImageView -> {
-                view.colorFilter?.let { filter -> filterColor(filter)?.let { view.setColorFilter(it) } }
+                view.colorFilter?.let { filter -> filterColor(filter)?.let { view.colorFilter = PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN) } }
                 view.imageTintList?.let { view.imageTintList = map(it) }
                 tint(view.drawable)
             }
