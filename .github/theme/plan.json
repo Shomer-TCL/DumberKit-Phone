@@ -24,8 +24,9 @@
   {
    "name": "calls-under",
    "keys": [
+    "sleep 4",
+    "DPAD_DOWN",
     "sleep 1",
-    "DPAD_LEFT",
     "DPAD_CENTER",
     "sleep 1"
    ],
