@@ -343,9 +343,13 @@ private class Recolor(old: ShomerLook, private val new: ShomerLook) {
     }
 
     // a filter can't be asked for its color, but it can be compared
-    private fun filterColor(filter: ColorFilter): Int? = exact.keys.plus(filterAlphas).firstOrNull {
+    private fun filterColor(filter: ColorFilter): Int? = exact.keys.plus(filterAlphas).plus(ticks.keys).firstOrNull {
         filter == PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN) || filter == PorterDuffColorFilter(it, PorterDuff.Mode.SRC_ATOP)
-    }?.let { map(it) }
+    }?.let { ticks[it] ?: map(it) }
+
+    // the green tick and the red cross have a shade of their own in each look
+    private val ticks: Map<Int, Int> = if (old.light == new.light) emptyMap() else mapOf(0xFF43A047 to 0xFF17652C, 0xFFE53935 to 0xFFAE231B).entries
+        .associate { (dark, light) -> if (new.light) dark.toInt() to light.toInt() else light.toInt() to dark.toInt() }
 
     private val filterAlphas = listOf(old.text, old.accent).flatMap { color ->
         listOf(0xFF, 0x1A, 0x40, 0x80, 0xBF).map { ColorUtils.setAlphaComponent(color, it) }
@@ -542,6 +546,7 @@ object ShomerFocus {
         private var keepFill: (() -> Unit)? = null
         private val texts = LinkedHashMap<TextView, ColorStateList>()
         private val icons = LinkedHashMap<ImageView, ColorFilter>()
+        private val faded = LinkedHashMap<TextView, Float>()
         private var focusColors: ColorStateList? = null
         private var focusIcon: ColorFilter? = null
 
@@ -603,6 +608,8 @@ object ShomerFocus {
             texts.clear()
             icons.forEach { (icon, filter) -> if (icon.colorFilter === focusIcon) icon.colorFilter = filter }
             icons.clear()
+            faded.forEach { (text, alpha) -> if (text.alpha == 1f) text.alpha = alpha }
+            faded.clear()
             view.invalidate()
         }
 
@@ -662,7 +669,7 @@ object ShomerFocus {
             }
             val unring = ring(view, false)
             val hints = (view as? TextView)?.hintTextColors
-            if (view is EditText) view.setHintTextColor(ColorUtils.blendARGB(look.focusFill, look.focusText, 0.72f))
+            if (view is EditText) view.setHintTextColor(ColorUtils.blendARGB(look.focusFill, look.focusText, 0.85f))
             return {
                 unring()
                 view.defaultFocusHighlightEnabled = highlight
@@ -695,6 +702,11 @@ object ShomerFocus {
                 if (view.textColors !== ours && (view === focused || !isBadge(view))) {
                     texts[view] = view.textColors
                     view.setTextColor(ours)
+                }
+                // the small second lines are faded: not on the fill
+                if (view.isEnabled && view.alpha in 0.35f..0.99f && view.context.shomerLook().light) {
+                    faded[view] = view.alpha
+                    view.alpha = 1f
                 }
             } else if (view is ImageView) {
                 // white icons (top bars) on a light fill

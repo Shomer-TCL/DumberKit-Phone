@@ -69,6 +69,8 @@
         <item name="textAppearanceLargePopupMenu">@style/ShomerPopupText.Light</item>
         <item name="android:textAppearanceLargePopupMenu">@style/ShomerPopupText.Light</item>
         <item name="android:windowLightStatusBar">true</item>
+        <!-- ShomerFocus draws the fill and the ring: Android's own grey over them would dull it -->
+        <item name="android:defaultFocusHighlightEnabled">false</item>
     </style>
 
     <style name="ThemeOverlay.Shomer.Dark" parent="ThemeOverlay.Material3.Dark">
@@ -103,6 +105,8 @@
         <item name="textAppearanceLargePopupMenu">@style/ShomerPopupText.Dark</item>
         <item name="android:textAppearanceLargePopupMenu">@style/ShomerPopupText.Dark</item>
         <item name="android:windowLightStatusBar">false</item>
+        <!-- ShomerFocus draws the fill and the ring: Android's own grey over them would dull it -->
+        <item name="android:defaultFocusHighlightEnabled">false</item>
     </style>
 
     <style name="ThemeOverlay.Shomer.AccentLight" parent="">
