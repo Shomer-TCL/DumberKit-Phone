@@ -15,20 +15,35 @@ internal class CallerNames(contacts: List<Contact>, private val key: (String) ->
         }
     }
 
-    private fun people(number: String): List<Contact> =
-        key(number)?.let(owners::get).orEmpty().distinctBy {
+    private fun peopleForKey(wanted: String?): List<Contact> =
+        wanted?.let(owners::get).orEmpty().distinctBy {
             it.getNameToDisplay().trim().replace(SPACES, " ").lowercase(Locale.ROOT)
         }
 
+    private fun nameOf(people: List<Contact>): String? =
+        people.takeIf { it.isNotEmpty() }?.joinToString(" / ", limit = 2, truncated = "...") { it.getNameToDisplay().trim() }
+
     /** The contact with this number; copies of one contact (a repeated import) count as one, two people as none. */
-    fun contact(number: String): Contact? = people(number).singleOrNull()
+    fun contact(number: String): Contact? = peopleForKey(key(number)).singleOrNull()
 
     /** The name to show for this number: every name when different people share it, null when nobody has it. */
-    fun name(number: String): String? =
-        people(number).takeIf { it.isNotEmpty() }?.joinToString(" / ", limit = 2, truncated = "...") { it.getNameToDisplay().trim() }
+    fun name(number: String): String? = nameOf(peopleForKey(key(number)))
 
     /** This contact's own entry for the number. */
-    fun entry(contact: Contact, number: String) = key(number)?.let { wanted -> contact.phoneNumbers.firstOrNull { key(it.value) == wanted } }
+    fun entry(contact: Contact, number: String) = entryForKey(contact, key(number))
+
+    private fun entryForKey(contact: Contact, wanted: String?) =
+        wanted?.let { normalized -> contact.phoneNumbers.firstOrNull { key(it.value) == normalized } }
+
+    /** Complete history-row enrichment from one normalized number and one owner lookup. */
+    fun match(number: String): Match {
+        val wanted = key(number)
+        val people = peopleForKey(wanted)
+        val contact = people.singleOrNull()
+        return Match(nameOf(people), contact, contact?.let { entryForKey(it, wanted) })
+    }
+
+    data class Match(val name: String?, val contact: Contact?, val entry: org.fossify.commons.models.PhoneNumber?)
 
     private companion object {
         val SPACES = "\\s+".toRegex()

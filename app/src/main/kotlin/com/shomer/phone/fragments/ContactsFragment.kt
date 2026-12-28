@@ -120,15 +120,19 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
         ensureBackgroundThread {
             try {
                 context.getVisibleContacts(onlyWithNumbers = true) { contacts ->
-                    val snapshot = runCatching {
-                        val private = if (SMT_PRIVATE in hidden) emptyList() else {
-                            val cursor = context.getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-                            try { MyContactsContentProvider.getContacts(context, cursor) }
-                            finally { runCatching { cursor?.close() } }
-                        }
-                        (contacts + private).sorted()
-                    }.getOrNull()
-                    deliver(snapshot, true)
+                    // getVisibleContacts delivers on Main, despite the outer worker. Keep
+                    // private-provider I/O, mapping and sorting off the UI thread too.
+                    ensureBackgroundThread {
+                        val snapshot = runCatching {
+                            val private = if (SMT_PRIVATE in hidden) emptyList() else {
+                                val cursor = context.getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
+                                try { MyContactsContentProvider.getContacts(context, cursor) }
+                                finally { runCatching { cursor?.close() } }
+                            }
+                            (contacts + private).sorted()
+                        }.getOrNull()
+                        deliver(snapshot, true)
+                    }
                 }
             } catch (_: Exception) {
                 deliver(null, true)

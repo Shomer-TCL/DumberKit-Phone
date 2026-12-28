@@ -191,9 +191,10 @@ class RecentsHelper(private val context: Context) {
     private fun named(calls: List<RecentCall>, callers: CallerNames): List<RecentCall> =
         calls.map { call ->
             if (call.isUnknownNumber) return@map call
-            val name = callers.name(call.phoneNumber) ?: return@map call
-            val match = callers.contact(call.phoneNumber) ?: return@map call.copy(name = name, photoUri = "")
-            val entry = callers.entry(match, call.phoneNumber)
+            val result = callers.match(call.phoneNumber)
+            val name = result.name ?: return@map call
+            val match = result.contact ?: return@map call.copy(name = name, photoUri = "")
+            val entry = result.entry
             call.copy(
                 name = name,
                 photoUri = match.photoUri,

@@ -14,6 +14,7 @@ import org.fossify.commons.extensions.getContrastColor
 import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.Converters
+import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.MyContactsContentProvider
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import org.fossify.commons.helpers.SMT_PRIVATE
@@ -87,22 +88,28 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
             return
         }
         val ignored = context.baseConfig.ignoredContactSources.toSet()
+        val customOrder = owner.config.favoritesContactsOrder.takeIf { owner.config.isCustomOrderSelected }
         context.getVisibleContacts(onlyWithNumbers = true) { contacts ->
-            val privateFavorites = if (SMT_PRIVATE !in ignored) {
-                runCatching {
-                    val cursor = context.getShomerContactsCursor(favoritesOnly = true, withPhoneNumbersOnly = true)
-                    MyContactsContentProvider.getContacts(context, cursor).map { it.copy(starred = 1) }
-                }.getOrDefault(emptyList())
-            } else emptyList()
-            val favorites = (contacts.filter { it.starred == 1 && it.source !in ignored } + privateFavorites)
-                .distinctBy { Triple(it.rawId, it.contactId, it.source) }
-            val ordered = if (owner.config.isCustomOrderSelected) sortByCustomOrder(favorites) else ArrayList(favorites)
-            owner.runOnUiThread {
-                if (request != loadGeneration || activity !== owner || !isAttachedToWindow ||
-                    owner.isFinishing || owner.isDestroyed) return@runOnUiThread
-                allContacts = if (context.hasPermission(PERMISSION_READ_CONTACTS)) ordered else arrayListOf()
-                renderQuery()
-                callback?.invoke()
+            // The visible contacts callback is delivered on Main. The private
+            // contacts provider and the favorites ordering can both be expensive.
+            ensureBackgroundThread {
+                val privateFavorites = if (SMT_PRIVATE !in ignored) {
+                    runCatching {
+                        val cursor = context.getShomerContactsCursor(favoritesOnly = true, withPhoneNumbersOnly = true)
+                        try { MyContactsContentProvider.getContacts(context, cursor).map { it.copy(starred = 1) } }
+                        finally { runCatching { cursor?.close() } }
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+                val favorites = (contacts.filter { it.starred == 1 && it.source !in ignored } + privateFavorites)
+                    .distinctBy { Triple(it.rawId, it.contactId, it.source) }
+                val ordered = if (customOrder != null) sortByCustomOrder(favorites, customOrder) else ArrayList(favorites)
+                owner.runOnUiThread {
+                    if (request != loadGeneration || activity !== owner || !isAttachedToWindow ||
+                        owner.isFinishing || owner.isDestroyed || ignored != context.baseConfig.ignoredContactSources.toSet()) return@runOnUiThread
+                    allContacts = if (context.hasPermission(PERMISSION_READ_CONTACTS)) ordered else arrayListOf()
+                    renderQuery()
+                    callback?.invoke()
+                }
             }
         }
     }
@@ -182,8 +189,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
         }
     }
 
-    private fun sortByCustomOrder(favorites: List<Contact>): ArrayList<Contact> {
-        val favoritesOrder = activity!!.config.favoritesContactsOrder
+    private fun sortByCustomOrder(favorites: List<Contact>, favoritesOrder: String): ArrayList<Contact> {
 
         if (favoritesOrder.isEmpty()) {
             return ArrayList(favorites)

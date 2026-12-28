@@ -57,6 +57,24 @@ class CallerNamesTest {
         assertEquals("2025550141", callers(anna).entry(anna, "+12025550141")?.value)
     }
 
+    @Test fun fullMatchNormalizesLookupOnceAndKeepsSharedNumberAmbiguity() {
+        var calls = 0
+        val first = contact(1, "First", "2025550141")
+        val second = contact(2, "Second", "2025550142")
+        val matcher = CallerNames(listOf(first, second)) { calls++; key(it) }
+        calls = 0
+        val match = matcher.match("+12025550141")
+        assertEquals("First", match.name)
+        assertEquals(first, match.contact)
+        assertEquals("2025550141", match.entry?.value)
+        assertEquals(2, calls) // one lookup, one matching saved phone
+        val shared = callers(first, contact(3, "Other", "2025550141")).match("+12025550141")
+        assertEquals("First / Other", shared.name)
+        assertNull(shared.contact)
+        assertNull(shared.entry)
+        assertNull(matcher.match("2025550199").name)
+    }
+
     @Test fun unknownNumbersHaveNoName() {
         assertNull(callers(contact(1, "Anna", "2025550141")).name("2025550199"))
         assertNull(callers().contact("2025550141"))
