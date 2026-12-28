@@ -126,6 +126,7 @@ def main():
     green_key_only_on_home()
     accountless_contacts_show_everywhere()
     older_calls_get_names_after_an_import()
+    large_contact_index_rapid_edits_and_revocation()
 
 
 CALLER = "5550123"
@@ -504,6 +505,54 @@ def older_calls_get_names_after_an_import():
     shell("am", "force-stop", PACKAGE)
     launcher()
     assert_older_calls_named("after reopening Phone")
+
+
+def large_contact_index_rapid_edits_and_revocation():
+    """One native 1,000-card batch, live observer invalidation and exact final-key ownership."""
+    # Debug APK only; the fixture activity requires DUMP, refuses real hardware and uses fixed synthetic data.
+    shell("pm", "grant", PACKAGE, "android.permission.WRITE_CONTACTS")
+    shell("pm", "grant", PACKAGE, "android.permission.READ_CONTACTS")
+    shell("am", "force-stop", PACKAGE)
+    start("-n", PACKAGE + "/com.shomer.phone.testing.ContactsFixtureActivity")
+    wait_until("1000 synthetic provider cards created", lambda ui: shows(ui, "CI fixture contacts ready 1000"),
+               seconds=180)
+    shell("am", "force-stop", PACKAGE)
+    target = "922000987651"
+    # Enter the broad query, then rapidly extend/backspace; old result work cannot replace final rows.
+    start("-a", "android.intent.action.DIAL", "-d", "tel:922000", "-p", PACKAGE)
+    wait_until("broad 1000-contact query", lambda ui: has_number(ui, "922000"))
+    tick = time.monotonic()
+    for digit in "987651":
+        key(digit)
+    key("DEL")
+    key("1")
+    wait_until("only the final exact number receives its result", lambda ui:
+               has_number(ui, target) and shows(ui, "Vvx Fixture Target")
+               and not shows(ui, "Qxz Fixture"), seconds=45)
+    print(f"TIMING (emulator/UI sampling only): rapid dialpad sequence + final row {(time.monotonic()-tick)*1000:.0f} ms", flush=True)
+
+    # The same provider card changes while the dialpad remains open. Cached labels must not persist.
+    stored = rows(content("query", "--uri", CONTACTS + "raw_contacts", "--projection", "_id",
+                          "--where", quoted("display_name='Vvx Fixture Target'")))
+    assert len(stored) == 1, stored
+    raw = int(re.search(r"_id=(\d+)", stored[0]).group(1))
+    content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted("Vvx Fixture Revised"),
+            "--where", quoted(f"raw_contact_id={raw} AND mimetype='vnd.android.cursor.item/name'"))
+    wait_until("revised contact while dialpad stays open", lambda ui:
+               has_number(ui, target) and shows(ui, "Vvx Fixture Revised") and not shows(ui, "Vvx Fixture Target"))
+    print("PASS: 1000-card dialpad rapid search and live contact revision", flush=True)
+
+    # Android revokes permission and may kill the process. Reopening never restores the old label.
+    shell("pm", "revoke", PACKAGE, "android.permission.READ_CONTACTS")
+    start("-a", "android.intent.action.DIAL", "-d", "tel:" + target, "-p", PACKAGE)
+    wait_until("unlabelled dialer after permission revocation", lambda ui:
+               has_number(ui, target) and not shows(ui, "Vvx Fixture Revised"))
+    shell("pm", "grant", PACKAGE, "android.permission.READ_CONTACTS")
+    shell("am", "force-stop", PACKAGE)
+    start("-a", "android.intent.action.DIAL", "-d", "tel:" + target, "-p", PACKAGE)
+    wait_until("contact available after new permission grant", lambda ui:
+               has_number(ui, target) and shows(ui, "Vvx Fixture Revised"))
+    print("PASS: dialpad contact cache respects Android permission revocation and new grant", flush=True)
 
 
 if __name__ == "__main__":

@@ -32,12 +32,19 @@ import com.shomer.phone.extensions.handleGenericContactClick
 import com.shomer.phone.extensions.setupWithContacts
 import com.shomer.phone.extensions.startContactDetailsIntent
 import com.shomer.phone.interfaces.RefreshItemsListener
-import com.shomer.phone.helpers.getVisibleContacts
+import com.shomer.phone.helpers.PhoneContactsIndex
+import com.shomer.phone.helpers.phoneScreenCopy
+import com.shomer.phone.extensions.readShomerPrivateContacts
+import java.util.IdentityHashMap
 
 class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerFragment<MyViewPagerFragment.LettersInnerBinding>(context, attributeSet),
     RefreshItemsListener {
     private lateinit var binding: FragmentLettersLayoutBinding
     private var allContacts = ArrayList<Contact>()
+    private var projection: PhoneContactsIndex.Snapshot? = null
+    private var companionRows = IdentityHashMap<Contact, Boolean>()
+    private fun allows(contact: Contact) = PhoneContactsIndex.isCurrent(context, projection) && companionRows.containsKey(contact)
+
     private var loadGeneration = 0L
     private var query = ""
 
@@ -78,9 +85,17 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
         }
     }
 
-    override fun refreshItems(invalidate: Boolean, callback: (() -> Unit)?) {
+    override fun refreshItems(invalidate: Boolean, callback: (() -> Unit)?) =
+        refreshProjection(invalidate, callback, false, null)
+
+    internal fun adoptProjection(snapshot: PhoneContactsIndex.Snapshot?) =
+        refreshProjection(true, null, true, snapshot)
+
+    private fun refreshProjection(invalidate: Boolean, callback: (() -> Unit)?,
+        supplied: Boolean, suppliedSnapshot: PhoneContactsIndex.Snapshot?) {
         val owner = activity ?: return
         val request = ++loadGeneration
+        if (invalidate) { projection = null; companionRows.clear(); allContacts = arrayListOf(); renderQuery() }
         if (!context.hasPermission(PERMISSION_READ_CONTACTS)) {
             allContacts.clear()
             renderQuery()
@@ -89,29 +104,32 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
         }
         val ignored = context.baseConfig.ignoredContactSources.toSet()
         val customOrder = owner.config.favoritesContactsOrder.takeIf { owner.config.isCustomOrderSelected }
-        context.getVisibleContacts(onlyWithNumbers = true) { contacts ->
-            // The visible contacts callback is delivered on Main. The private
-            // contacts provider and the favorites ordering can both be expensive.
+        val consume: (PhoneContactsIndex.Snapshot?) -> Unit = { snapshot ->
             ensureBackgroundThread {
-                val privateFavorites = if (SMT_PRIVATE !in ignored) {
-                    runCatching {
-                        val cursor = context.getShomerContactsCursor(favoritesOnly = true, withPhoneNumbersOnly = true)
-                        try { MyContactsContentProvider.getContacts(context, cursor).map { it.copy(starred = 1) } }
-                        finally { runCatching { cursor?.close() } }
-                    }.getOrDefault(emptyList())
-                } else emptyList()
-                val favorites = (contacts.filter { it.starred == 1 && it.source !in ignored } + privateFavorites)
-                    .distinctBy { Triple(it.rawId, it.contactId, it.source) }
+                val flags = IdentityHashMap<Contact, Boolean>()
+                val public = snapshot?.list.orEmpty().filter { !it.privateProvider && it.contact.starred == 1 }
+                    .map { it.contact.phoneScreenCopy().also { row -> flags[row] = false } }
+                val privateFavorites = if (snapshot != null && SMT_PRIVATE !in ignored)
+                    context.readShomerPrivateContacts(favoritesOnly = true).contacts.filter { privateRow ->
+                        snapshot.privateRows.any { it.rawId == privateRow.rawId && it.contactId == privateRow.contactId &&
+                            it.phoneNumbers == privateRow.phoneNumbers && it.getNameToDisplay() == privateRow.getNameToDisplay() }
+                    }.map { it.phoneScreenCopy().also { row -> flags[row] = true } } else emptyList()
+                val favorites = (public + privateFavorites)
+                    .distinctBy { listOf(it.rawId, it.contactId, it.source, flags[it]) }
                 val ordered = if (customOrder != null) sortByCustomOrder(favorites, customOrder) else ArrayList(favorites)
                 owner.runOnUiThread {
                     if (request != loadGeneration || activity !== owner || !isAttachedToWindow ||
-                        owner.isFinishing || owner.isDestroyed || ignored != context.baseConfig.ignoredContactSources.toSet()) return@runOnUiThread
+                        owner.isFinishing || owner.isDestroyed || ignored != context.baseConfig.ignoredContactSources.toSet() ||
+                        (snapshot != null && !PhoneContactsIndex.isCurrent(context, snapshot))) return@runOnUiThread
+                    projection = snapshot
+                    companionRows = flags
                     allContacts = if (context.hasPermission(PERMISSION_READ_CONTACTS)) ordered else arrayListOf()
                     renderQuery()
                     callback?.invoke()
                 }
             }
         }
+        if (supplied) consume(suppliedSnapshot) else PhoneContactsIndex.load(context, this, consume)
     }
 
     override fun onDetachedFromWindow() {
@@ -152,11 +170,11 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
                 showDeleteButton = false,
                 enableDrag = true,
                 itemClick = {
-                    activity?.handleGenericContactClick(it as Contact)
+                    (it as Contact).let { contact -> if (allows(contact)) activity?.handleGenericContactClick(contact, companionRows[contact] == true) { allows(contact) } }
                 },
                 profileIconClick = {
-                    activity?.startContactDetailsIntent(it as Contact)
-                }).apply {
+                    (it as Contact).let { contact -> if (allows(contact)) activity?.startContactDetailsIntent(contact, companionRows[contact] == true) { allows(contact) } }
+                }, privateProviderFor = { companionRows[it] == true }, contactAllowed = ::allows).apply {
                 binding.fragmentList.adapter = this
 
                 onDragEndListener = {
@@ -178,7 +196,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
             }
         } else {
             currAdapter.viewType = viewType
-            currAdapter.updateItems(rows, query)
+            currAdapter.updateItems(rows, query, forceReplace = true)
         }
     }
 

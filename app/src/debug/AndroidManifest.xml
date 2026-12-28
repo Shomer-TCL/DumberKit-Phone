@@ -21,5 +21,10 @@
             android:name="com.shomer.phone.testing.FakeLineReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <activity
+            android:name="com.shomer.phone.testing.ContactsFixtureActivity"
+            android:exported="true"
+            android:taskAffinity="${applicationId}.ci.external"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

@@ -19,6 +19,8 @@ import android.view.ViewConfiguration
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import com.shomer.phone.helpers.PhoneContactsIndex
+import com.shomer.phone.helpers.DialpadLookup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -29,7 +31,6 @@ import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.checkAppSideloading
 import com.shomer.phone.helpers.MessageKeyTarget
 import com.shomer.phone.theme.ShomerRecolored
-import com.shomer.phone.extensions.getShomerContactsCursor
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.launchSendSMSIntent
@@ -37,8 +38,6 @@ import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.helpers.MyContactsContentProvider
-import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import org.fossify.commons.helpers.REQUEST_CODE_SET_DEFAULT_DIALER
 import org.fossify.commons.helpers.isOreoPlus
@@ -63,7 +62,6 @@ import com.shomer.phone.helpers.DialpadOpeningHandoff
 import com.shomer.phone.helpers.HomeHoldHandoff
 import com.shomer.phone.helpers.toggleRingerVibrate
 import com.shomer.phone.extensions.parseTelPrefill
-import com.shomer.phone.helpers.DialpadNameKeys
 import com.shomer.phone.helpers.DialpadOpeningHold
 import com.shomer.phone.helpers.DialpadRecipient
 import com.shomer.phone.helpers.DialpadPress
@@ -79,7 +77,6 @@ import com.shomer.phone.helpers.dpadPopupMenu
 import com.shomer.phone.helpers.focusItem
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.models.SpeedDial
-import com.shomer.phone.helpers.getVisibleContacts
 
 /**
  * Dialing with the phone's keypad: the digits type the number (no on-screen dialpad, no keyboard), the contacts
@@ -115,12 +112,24 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         val activityFocus: android.view.View?
     )
     private var confirmTarget: ConfirmTarget? = null
-    private data class IndexedContact(val contact: Contact, val nameKeys: List<String>, val privateProvider: Boolean)
     private data class Suggestion(val contact: Contact, val recipient: DialpadRecipient)
     private data class FocusedTarget(val suggestion: Suggestion?)
     private var shownContacts = IdentityHashMap<Contact, Boolean>()
-    private var allContacts: List<IndexedContact> = emptyList()
-    private var contactLoad: Job? = null
+    private var contactsSnapshot: PhoneContactsIndex.Snapshot? = null
+    private var lastLookup: DialpadLookup.Result<PhoneContactsIndex.Entry>? = null
+    private val contactsChanged: (PhoneContactsIndex.Change) -> Unit = { change ->
+        contactsSnapshot = (change as? PhoneContactsIndex.Change.ProjectionReplaced)?.snapshot
+        lastLookup = null
+        suggestionJob?.cancel()
+        ++suggestionGeneration
+        applySuggestions(number, emptyList(), null)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            when (change) {
+                PhoneContactsIndex.Change.SourceInvalidated -> loadContacts()
+                is PhoneContactsIndex.Change.ProjectionReplaced -> updateSuggestions(number)
+            }
+        }
+    }
     private var suggestionJob: Job? = null
     private var suggestionGeneration = 0L
     private var shownSuggestions = ""
@@ -185,6 +194,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         restartCursorBlink()
         // speed dials changed in the settings while the dialer stayed open count right away
         speedDialValues = config.getSpeedDialValues()
+        PhoneContactsIndex.addListener(contactsChanged)
         loadContacts()
         updateSuggestions(number)
     }
@@ -516,6 +526,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun suggestionFor(contact: Contact): Suggestion? {
+        if (!PhoneContactsIndex.isCurrent(this, contactsSnapshot)) return null
         val privateProvider = shownContacts[contact] ?: return null
         val recipient = DialpadRecipient(
             privateProvider, contact.source, contact.rawId, contact.contactId, contact.getNameToDisplay(),
@@ -638,32 +649,13 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     private fun loadContacts() {
         val request = ++contactLoadGeneration
-        getVisibleContacts(onlyWithNumbers = true) { contacts ->
-            if (isFinishing || isDestroyed) return@getVisibleContacts
-            runOnUiThread {
-                if (request != contactLoadGeneration || isFinishing || isDestroyed) return@runOnUiThread
-                contactLoad?.cancel()
-                contactLoad = lifecycleScope.launch {
-                    val contactsIndex = withContext(Dispatchers.Default) {
-                        val privateContacts = if (SMT_PRIVATE !in config.ignoredContactSources) {
-                            runCatching {
-                                val cursor = getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-                                MyContactsContentProvider.getContacts(this@DialpadActivity, cursor)
-                            }.getOrDefault(arrayListOf())
-                        } else emptyList()
-                        val byProvider = contacts.map { it to false } + privateContacts.map { it to true }
-                        byProvider.sortedBy { it.first }.map { (contact, privateProvider) ->
-                            ensureActive()
-                            IndexedContact(contact, listOf(contact.getNameToDisplay(), contact.name, contact.nickname)
-                                .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct(), privateProvider)
-                        }
-                    }
-                    if (request == contactLoadGeneration) {
-                        allContacts = contactsIndex
-                        updateSuggestions(number)
-                    }
-                }
-            }
+        PhoneContactsIndex.load(this, this) { snapshot ->
+            if (request != contactLoadGeneration || isFinishing || isDestroyed ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@load
+            if (contactsSnapshot === snapshot && snapshot != null) return@load
+            lastLookup = null
+            contactsSnapshot = snapshot
+            updateSuggestions(number)
         }
     }
 
@@ -678,8 +670,11 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         redial.invalidate()
         suggestionJob?.cancel()
         suggestionGeneration++
-        contactLoad?.cancel()
+        PhoneContactsIndex.removeListener(contactsChanged)
+        contactsSnapshot = null
+        lastLookup = null
         contactLoadGeneration++
+        applySuggestions(number, emptyList(), null)
         super.onPause()
         cursorHandler.removeCallbacksAndMessages(null)
     }
@@ -744,36 +739,34 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private fun updateSuggestions(text: String) {
         val generation = ++suggestionGeneration
         suggestionJob?.cancel()
-        val rows = allContacts
-        val digits = text.filter { it.isDigit() }
-        if (digits.isEmpty()) {
+        val snapshot = contactsSnapshot
+        if (!PhoneContactsIndex.isCurrent(this, snapshot) || snapshot == null || text.none(Char::isDigit)) {
+            lastLookup = null
             applySuggestions(text, emptyList(), null)
             return
         }
+        val previous = lastLookup
         suggestionJob = lifecycleScope.launch {
-            val (matches, exact) = withContext(Dispatchers.Default) {
-                val found = ArrayList<Pair<IndexedContact, Boolean>>()
-                for (entry in rows) {
-                    ensureActive()
-                    val numberMatches = entry.contact.doesContainPhoneNumber(text)
-                    if (numberMatches || entry.nameKeys.any { text in it }) found.add(entry to numberMatches)
-                }
-                val exactDigits = text.filter { it.isDigit() || it == '+' }
-                val same = if (exactDigits.length < 3) null else rows.firstOrNull { entry ->
-                    entry.contact.phoneNumbers.any {
-                        it.normalizedNumber.endsWith(exactDigits) && it.normalizedNumber.length - digits.length <= 4
-                    }
-                }?.contact
-                found.sortedBy { !it.second }.map { it.first } to same
+            val old = (binding.dialpadList.adapter as? ContactsAdapter)?.contacts.orEmpty()
+            val oldQuery = shownSuggestions
+            val (result, diff) = withContext(Dispatchers.Default) {
+                android.os.Trace.beginSection("Phone.dialpad.search")
+                try {
+                    val matches = snapshot.dialpad.search(text, previous) { ensureActive() }
+                    val changes = ContactsAdapter.dialpadDiff(old, matches.matches.map { it.contact }, oldQuery != text)
+                    matches to changes
+                } finally { android.os.Trace.endSection() }
             }
             if (generation == suggestionGeneration && number == text && !isFinishing &&
-                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                applySuggestions(text, matches, exact)
+                PhoneContactsIndex.isCurrent(this@DialpadActivity, snapshot) &&
+                contactsSnapshot === snapshot && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                lastLookup = result
+                applySuggestions(text, result.matches, result.exact?.contact, diff)
             }
         }
     }
 
-    private fun applySuggestions(text: String, filtered: List<IndexedContact>, exact: Contact?) {
+    private fun applySuggestions(text: String, filtered: List<PhoneContactsIndex.Entry>, exact: Contact?, diff: androidx.recyclerview.widget.DiffUtil.DiffResult? = null) {
         cancelConfirmationKey()
         shownSuggestions = text
         val contacts = filtered.map { it.contact }
@@ -800,7 +793,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             }
         } else {
             // Contact hash codes need not include a phone-number edit or the provider.
-            adapter.updateItems(contacts, text, forceReplace = true)
+            adapter.updateDialpadItems(contacts, text, diff)
         }
 
         binding.dialpadList.beVisibleIf(filtered.isNotEmpty())

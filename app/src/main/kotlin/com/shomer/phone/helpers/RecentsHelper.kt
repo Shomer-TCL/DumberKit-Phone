@@ -12,6 +12,11 @@ import org.fossify.commons.models.contacts.Contact
 import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.extensions.getAvailableSIMCardLabels
+import com.shomer.phone.extensions.readShomerPrivateContacts
+import com.shomer.phone.extensions.isOwnDefaultDialer
+import android.provider.BlockedNumberContract.BlockedNumbers
+import org.fossify.commons.models.BlockedNumber
+import android.os.Trace
 import com.shomer.phone.models.HistoryIdentity
 import com.shomer.phone.models.RecentCall
 import java.util.Locale
@@ -53,22 +58,37 @@ class RecentsHelper(private val context: Context) {
     private fun nameKey(number: String) = CallHistoryPolicy.nameKey(number, homeCountry, ::exactNumber)
 
     /** The contacts as last read by [getRecentCalls]. */
-    @Volatile private var latestCallers: CallerNames? = null
+    @Volatile private var latestSnapshot: java.lang.ref.WeakReference<PhoneContactsIndex.Snapshot>? = null
 
     internal fun callerNames(contacts: List<Contact>) = CallerNames(contacts, ::nameKey)
 
     private fun contactsKey(contact: Contact): Set<String> =
         contact.phoneNumbers.mapNotNull { nameKey(it.value) }.toSet()
 
-    private data class Visibility(val privateContacts: List<Contact>, val hidden: Set<String>, val blocked: ArrayList<org.fossify.commons.models.BlockedNumber>)
+    private data class Visibility(val privateContacts: List<Contact>, val hidden: Set<String>,
+        val blocked: ArrayList<org.fossify.commons.models.BlockedNumber>)
 
     private fun privacy(): Visibility {
         val hidePrivate = SMT_PRIVATE in context.baseConfig.ignoredContactSources
-        val cursor = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-        val private = try { MyContactsContentProvider.getContacts(context, cursor) } finally { runCatching { cursor?.close() } }
-        val blocked = runCatching { context.getBlockedNumbers() }.getOrElse { ArrayList() }
-        return if (hidePrivate) Visibility(emptyList(), private.flatMap(::contactsKey).toSet(), blocked)
-        else Visibility(private, emptySet(), blocked)
+        val privateRead = context.readShomerPrivateContacts()
+        // When a user explicitly hides private contacts, an unreadable installed provider
+        // must not cause us to accidentally expose its previously hidden caller identities.
+        if (hidePrivate && context.hasPermission(PERMISSION_READ_CONTACTS)) check(privateRead.readable)
+        val privateContacts = privateRead.contacts
+        val blocked = ArrayList<BlockedNumber>()
+        if (isNougatPlus() && context.isOwnDefaultDialer()) {
+            checkNotNull(resolver.query(BlockedNumbers.CONTENT_URI,
+                arrayOf(BlockedNumbers.COLUMN_ID, BlockedNumbers.COLUMN_ORIGINAL_NUMBER, BlockedNumbers.COLUMN_E164_NUMBER),
+                null, null, null)).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val number = cursor.getString(1).orEmpty()
+                    val normalized = cursor.getString(2) ?: number
+                    blocked.add(BlockedNumber(cursor.getLong(0), number, normalized, normalized.trimToComparableNumber()))
+                }
+            }
+        }
+        return if (hidePrivate) Visibility(emptyList(), privateContacts.flatMap(::contactsKey).toSet(), blocked)
+        else Visibility(privateContacts, emptySet(), blocked)
     }
 
     private fun allowed(call: RecentCall, visibility: Visibility): Boolean =
@@ -81,12 +101,12 @@ class RecentsHelper(private val context: Context) {
 
     /** Queries fresh pages by provider ID + timestamp; never merges an old displayed snapshot back into the provider view. */
     @SuppressLint("MissingPermission")
-    private fun providerRows(limit: Int, predicate: (RecentCall) -> Boolean = { true }): List<RecentCall> {
+    private fun providerRows(limit: Int, before: HistoryIdentity.Live? = null, predicate: (RecentCall) -> Boolean = { true }): List<RecentCall> {
         check(context.hasPermission(PERMISSION_READ_CALL_LOG))
         val results = ArrayList<RecentCall>()
         val contactsAllowed = context.hasPermission(PERMISSION_READ_CONTACTS)
         val accounts = context.getAvailableSIMCardLabels().associateBy { it.handle.componentName.flattenToString() to it.handle.id }
-        var prior: HistoryIdentity.Live? = null
+        var prior: HistoryIdentity.Live? = before
         var visited = 0
         while (results.size < limit && visited < MAX_HISTORY_READ + 1) {
             val page = minOf(PROVIDER_PAGE, limit - results.size, MAX_HISTORY_READ + 1 - visited)
@@ -136,6 +156,7 @@ class RecentsHelper(private val context: Context) {
         callback: (List<RecentCall>) -> Unit,
     ) {
         ensureBackgroundThread {
+            latestSnapshot = null
             if (!context.hasPermission(PERMISSION_READ_CALL_LOG)) {
                 onUnavailable?.invoke()
                 return@ensureBackgroundThread callback(emptyList())
@@ -145,28 +166,94 @@ class RecentsHelper(private val context: Context) {
                     val visibility = privacy()
                     val calls = providerRows(queryLimit.coerceIn(1, MAX_HISTORY_READ)) { allowed(it, visibility) }
                     runCatching { CallArchive.get(context).preserve(calls, ::exactNumber) }
-                    calls to visibility.privateContacts
+                    calls.map(::unlabelled)
                 }
             }.getOrElse {
                 onUnavailable?.invoke()
                 return@ensureBackgroundThread callback(emptyList())
             }
-            val (calls, privateContacts) = found
-            if (!context.hasPermission(PERMISSION_READ_CONTACTS)) {
-                return@ensureBackgroundThread callback(calls)
-            }
-            try {
-                // Not merged: a second card with the same name can hold the number that called.
-                context.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { contacts ->
-                    ensureBackgroundThread {
-                        callback(runCatching { enrich(calls, contacts + privateContacts) }.getOrDefault(calls))
+            if (!context.hasPermission(PERMISSION_READ_CONTACTS))
+                return@ensureBackgroundThread callback(found)
+            PhoneContactsIndex.load(context) { snapshot ->
+                ensureBackgroundThread {
+                    val safe = runCatching {
+                        check(context.hasPermission(PERMISSION_READ_CALL_LOG))
+                        val visibility = privacy()
+                        val rows = found.filter { allowed(it, visibility) }
+                        val current = snapshot?.takeIf { PhoneContactsIndex.isCurrent(context, it) &&
+                            it.privateRows == visibility.privateContacts }
+                        latestSnapshot = current?.let { java.lang.ref.WeakReference(it) }
+                        current?.let { named(rows, it.callers) } ?: rows
+                    }.getOrElse {
+                        latestSnapshot = null
+                        onUnavailable?.invoke()
+                        emptyList()
                     }
+                    callback(safe)
                 }
-            } catch (_: Exception) {
-                callback(calls)
             }
         }
     }
+
+    internal data class RecentPage(val rows: List<RecentCall>, val newCount: Int, val projectionGeneration: Long)
+
+    /**
+     * Screen-only fast path. Fresh, visibility-checked number-only rows are drawn before
+     * preservation/names. Every continuation revalidates old prefix rows against the fresh
+     * privacy snapshot as well as the new page, strips old labels and then re-enriches both.
+     * Preservation remains under the exact provider/archive lock used by delete/clear/import.
+     */
+    internal fun loadRecentPage(limit: Int, before: HistoryIdentity.Live? = null,
+        prefix: List<RecentCall> = emptyList(), requestGeneration: Long,
+        early: ((RecentPage) -> Unit)? = null,
+        complete: (Result<RecentPage>) -> Unit) {
+        ensureBackgroundThread {
+            val found = runCatching {
+                check(context.hasPermission(PERMISSION_READ_CALL_LOG))
+                synchronized(CallArchive.providerAndArchiveLock) {
+                    Trace.beginSection("Phone.history.provider")
+                    val (rows, projected) = try {
+                        val visibility = privacy()
+                        val next = providerRows(limit.coerceIn(1, MAX_HISTORY_READ), before) { allowed(it, visibility) }
+                        next to CallHistoryPolicy.privacyPage(prefix, next, { allowed(it, visibility) }, ::unlabelled)
+                    } finally { Trace.endSection() }
+                    val safe = RecentPage(projected, rows.size, requestGeneration)
+                    early?.invoke(safe)
+                    Trace.beginSection("Phone.history.archive")
+                    try { runCatching { CallArchive.get(context).preserve(rows, ::exactNumber) } }
+                    finally { Trace.endSection() }
+                    safe
+                }
+            }
+            val page = found.getOrElse { complete(Result.failure(it)); return@ensureBackgroundThread }
+            if (!context.hasPermission(PERMISSION_READ_CONTACTS)) {
+                complete(Result.success(page))
+                return@ensureBackgroundThread
+            }
+            PhoneContactsIndex.load(context) { snapshot ->
+                val projectionGeneration = PhoneContactsIndex.currentGeneration()
+                ensureBackgroundThread {
+                    Trace.beginSection("Phone.history.names")
+                    val enriched = try {
+                        runCatching {
+                            check(context.hasPermission(PERMISSION_READ_CALL_LOG))
+                            val visibility = privacy()
+                            val rows = page.rows.filter { allowed(it, visibility) }
+                            val current = snapshot?.takeIf { PhoneContactsIndex.isCurrent(context, it) &&
+                                it.privateRows == visibility.privateContacts }
+                            RecentPage(current?.let { named(rows, it.callers) } ?: rows,
+                                page.newCount, projectionGeneration)
+                        }
+                    } finally { Trace.endSection() }
+                    complete(enriched)
+                }
+            }
+        }
+    }
+
+    private fun unlabelled(call: RecentCall): RecentCall =
+        if (call.isUnknownNumber) call.copy(photoUri = "", specificNumber = "", specificType = "")
+        else call.copy(name = call.phoneNumber, photoUri = "", specificNumber = "", specificType = "")
 
     /** The private notification preview reads only; it does not update the local archive or mark calls as read. */
     fun readMissedPreview(callback: (Result<List<RecentCall>>) -> Unit) {
@@ -175,23 +262,17 @@ class RecentsHelper(private val context: Context) {
                 check(context.hasPermission(PERMISSION_READ_CALL_LOG))
                 synchronized(CallArchive.providerAndArchiveLock) {
                     val visibility = privacy()
-                    providerRows(QUERY_LIMIT) { isMissedHistoryType(it.type) && allowed(it, visibility) }
+                    providerRows(QUERY_LIMIT) { isMissedHistoryType(it.type) && allowed(it, visibility) }.map(::unlabelled)
                 }
             })
         }
     }
 
-    /** Names every call from the contacts as they are now, so calls from before an import get their names too. */
-    private fun enrich(calls: List<RecentCall>, contacts: List<Contact>): List<RecentCall> {
-        val callers = callerNames(contacts)
-        latestCallers = callers
-        return named(calls, callers)
-    }
-
-    private fun named(calls: List<RecentCall>, callers: CallerNames): List<RecentCall> =
-        calls.map { call ->
+    private fun named(calls: List<RecentCall>, callers: CallerNames): List<RecentCall> {
+        val matches = HashMap<String, CallerNames.Match>()
+        return calls.map { call ->
             if (call.isUnknownNumber) return@map call
-            val result = callers.match(call.phoneNumber)
+            val result = matches.getOrPut(call.phoneNumber) { callers.match(call.phoneNumber) }
             val name = result.name ?: return@map call
             val match = result.contact ?: return@map call.copy(name = name, photoUri = "")
             val entry = result.entry
@@ -202,6 +283,7 @@ class RecentsHelper(private val context: Context) {
                 specificType = entry?.let { context.getPhoneNumberTypeText(it.type, it.label) }.orEmpty()
             )
         }
+    }
 
     fun getGroupedRecentCalls(
         previousRecents: List<RecentCall> = emptyList(),
@@ -212,15 +294,17 @@ class RecentsHelper(private val context: Context) {
 
     fun groupSubsequentCalls(calls: List<RecentCall>): List<RecentCall> {
         val groups = ArrayList<MutableList<RecentCall>>()
+        val keys = HashMap<String, String?>()
+        fun key(number: String) = keys.getOrPut(number) { exactNumber(number) }
         for (call in calls) {
             val last = groups.lastOrNull()?.firstOrNull()
             val a = last?.historyIdentity as? HistoryIdentity.Live
             val b = call.historyIdentity as? HistoryIdentity.Live
-            val number = exactNumber(call.phoneNumber)
+            val number = key(call.phoneNumber)
             if (last != null && a != null && b != null && !last.isUnknownNumber && !call.isUnknownNumber &&
                 last.dayCode == call.dayCode && a.accountComponent == b.accountComponent &&
                 a.accountId == b.accountId && !a.accountId.isNullOrBlank() &&
-                number != null && exactNumber(last.phoneNumber) == number
+                number != null && key(last.phoneNumber) == number
             ) {
                 groups.last().add(call)
             } else {
@@ -237,7 +321,7 @@ class RecentsHelper(private val context: Context) {
         val selectedKey = number?.let(::exactNumber)
         if (number != null && selectedKey == null) return emptyList()
         val visibility = privacy()
-        val live = logCalls.filter { allowed(it, visibility) && (selectedKey == null || selectedKey == exactNumber(it.phoneNumber)) }
+        val live = logCalls.filter { allowed(it, visibility) && (selectedKey == null || selectedKey == exactNumber(it.phoneNumber)) }.map(::unlabelled)
         fun liveKey(call: RecentCall): List<Any?>? = when (val origin = call.historyIdentity) {
             is HistoryIdentity.Live -> listOf(origin.rowId, call.startTS, call.phoneNumber, call.type, origin.accountComponent, origin.accountId, origin.presentation)
             is HistoryIdentity.Archived -> listOf(origin.originalSystemId, call.startTS, call.phoneNumber, call.type, origin.accountComponent, origin.accountId, origin.presentation)
@@ -250,13 +334,17 @@ class RecentsHelper(private val context: Context) {
         val needed = (offset + limit).coerceAtMost(MAX_HISTORY_READ)
         while (archive.size < needed && index < MAX_HISTORY_READ) {
             val page = CallArchive.get(context).getCalls(selectedKey, PROVIDER_PAGE, index)
-            archive += page.filter { allowed(it, visibility) && liveKey(it) !in current }
+            archive += page.filter { allowed(it, visibility) && liveKey(it) !in current }.map(::unlabelled)
             index += page.size
             if (page.size < PROVIDER_PAGE) break
         }
-        // Archived calls keep the name they had when saved: name them like the calls still on the phone.
-        val archived = latestCallers?.takeIf { context.hasPermission(PERMISSION_READ_CONTACTS) }?.let { named(archive, it) } ?: archive
-        return (live + archived).sortedByDescending { it.startTS }.drop(offset).take(limit)
+        // Stored historical labels are not current authorization. Re-project both lists
+        // from a current caller index and the fresh provider opt-in, or show number only.
+        val snapshot = latestSnapshot?.get()?.takeIf { PhoneContactsIndex.isCurrent(context, it) &&
+            it.privateRows == visibility.privateContacts }
+        val rows = live + archive
+        val projected = snapshot?.let { named(rows, it.callers) } ?: rows
+        return projected.sortedByDescending { it.startTS }.drop(offset).take(limit)
     }
 
     fun getHistoryForExport(callback: (Result<List<RecentCall>>) -> Unit) {

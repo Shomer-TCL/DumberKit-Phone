@@ -113,8 +113,7 @@ class RecentCallsAdapter(
     private var secondaryTextColor = textColor.adjustAlpha(0.6f)
     private var textToHighlight = ""
     private var durationPadding = resources.getDimension(R.dimen.normal_margin).toInt()
-    private var phoneNumberUtilInstance: PhoneNumberUtil = PhoneNumberUtil.getInstance()
-    private var phoneNumberOfflineGeocoderInstance: PhoneNumberOfflineGeocoder = PhoneNumberOfflineGeocoder.getInstance()
+
     private val cachedSimColors = HashMap<Pair<Int,Int>, Int>()
     private val cardRadius = resources.getDimension(R.dimen.normal_margin)
     private val cardMargin = resources.getDimension(R.dimen.small_margin).toInt()
@@ -455,8 +454,9 @@ class RecentCallsAdapter(
     }
 
     private fun launchContactDetailsIntent(contact: Contact?) {
-        if (contact != null) {
-            activity.startContactDetailsIntent(contact)
+        val owner = activity as? MainActivity
+        if (contact != null && owner?.isCurrentCaller(contact) == true) {
+            activity.startContactDetailsIntent(contact, privateProvider = owner.isCompanionCaller(contact)) { owner.isCurrentCaller(contact) }
         }
     }
 
@@ -611,8 +611,8 @@ class RecentCallsAdapter(
 
                 val currentFontSize = fontSize
                 itemRecentsHolder.isSelected = selectedKeys.contains(call.id)
-                val matchingContact = findContactByCall(call)
-                val name = matchingContact?.getNameToDisplay() ?: call.name
+                val matchingContact = if (call.id == expandedCallId) findContactByCall(call) else null
+                val name = call.name
                 val formatPhoneNumbers = activity.config.formatPhoneNumbers
                 var nameToShow = if (name == call.phoneNumber && formatPhoneNumbers) {
                     name.formatPhoneNumber()
@@ -671,7 +671,7 @@ class RecentCallsAdapter(
                 itemRecentsDateTime.apply {
                     val parts = ArrayList<String>(3)
                     if (refreshItemsListener != null) {
-                        getDetailLabel(call, matchingContact)?.let { parts.add(it) }
+                        call.specificType.takeIf { it.isNotBlank() }?.let { parts.add(it) }
                         parts.add(getTimeText(call.startTS))
                     } else {
                         parts.add(call.startTS.formatDateOrTime(context, hideTimeOnOtherDays = false, showCurrentYear = false, hideTodaysDate = false))
@@ -681,7 +681,20 @@ class RecentCallsAdapter(
                         parts.add(context.formatSecondsToShortTimeString(call.duration))
                     }
 
-                    text = parts.joinToString(" • ")
+                    val rendered = parts.joinToString(" • ")
+                    text = rendered
+                    val token = Any()
+                    tag = token
+                    if (refreshItemsListener != null && call.specificType.isBlank() && !call.isUnknownNumber) {
+                        val locale = Locale.getDefault()
+                        locationLookup.execute {
+                            val detail = runCatching { getDetailLabel(call, locale) }.getOrNull()
+                            if (!detail.isNullOrBlank()) activity.runOnUiThread {
+                                if (!activity.isFinishing && !activity.isDestroyed && tag === token &&
+                                    isAttachedToWindow && currentList.any { it === call }) text = "$detail • $rendered"
+                            }
+                        }
+                    }
                     setTextColor(if (isMissed) missedCallColor else secondaryTextColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, currentFontSize * 0.8f)
                     if (!showOverflowMenu) {
@@ -780,7 +793,7 @@ class RecentCallsAdapter(
     }
 
     /** "Mobile" for a contact's number, the town or country for a number that is not saved. */
-    private fun getDetailLabel(call: RecentCall, contact: Contact?): String? {
+    private fun getDetailLabel(call: RecentCall, locale: Locale): String? {
         if (call.isUnknownNumber) {
             return null
         }
@@ -789,17 +802,16 @@ class RecentCallsAdapter(
             return call.specificType
         }
 
-        val locale = Locale.getDefault()
         val phoneNumber = try {
-            phoneNumberUtilInstance.parse(call.phoneNumber, locale.country)
+            PhoneNumberUtil.getInstance().parse(call.phoneNumber, locale.country)
         } catch (_: NumberParseException) {
             null
         } ?: return null
 
-        val location = phoneNumberOfflineGeocoderInstance.getDescriptionForNumber(phoneNumber, locale, locale.country)
+        val location = PhoneNumberOfflineGeocoder.getInstance().getDescriptionForNumber(phoneNumber, locale, locale.country)
         return when {
             location.isNullOrBlank() -> null
-            contact == null -> location
+            call.specificNumber.isEmpty() -> location
             // a saved contact: only a number from abroad says where it is
             phoneNumber.countryCodeSource != Phonenumber.PhoneNumber.CountryCodeSource.FROM_DEFAULT_COUNTRY &&
                 location != locale.displayCountry -> location
@@ -823,6 +835,11 @@ class RecentCallsAdapter(
     }
 
     // ---- the actions under a call, opened with OK ----
+
+    internal fun refreshOpenShade() {
+        val position = currentList.indexOfFirst { it is RecentCall && it.id == expandedCallId }
+        if (position >= 0) notifyItemChanged(position)
+    }
 
     /** OK on a call: its actions open under it (or close again); the first one gets the focus. */
     fun toggleShade(call: RecentCall) {
@@ -929,7 +946,10 @@ class RecentCallsAdapter(
             actions.add(R.string.call to { simpleActivity.startCallWithConfirmationCheck(call.phoneNumber, call.name) })
             actions.add(R.string.port_message to { activity.launchSendSMSIntent(call.phoneNumber) })
             if (contact != null) {
-                actions.add(R.string.port_open_contact to { activity.startContactDetailsIntent(contact) })
+                actions.add(R.string.port_open_contact to {
+                    if (findContactByCall(call) === contact)
+                        activity.startContactDetailsIntent(contact, privateProvider = (activity as? MainActivity)?.isCompanionCaller(contact) == true) { findContactByCall(call) === contact }
+                })
             } else {
                 actions.add(R.string.add_number_to_contact to { activity.startAddContactIntent(call.phoneNumber) })
             }
@@ -1025,6 +1045,8 @@ class RecentCallsAdapter(
     }
 
     companion object {
+        private val locationLookup = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
+            ArrayBlockingQueue(12), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
         private val recordingLookup = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
             ArrayBlockingQueue(1), ThreadPoolExecutor.DiscardOldestPolicy()).apply { allowCoreThreadTimeOut(true) }
         private const val VIEW_TYPE_DATE = 0
@@ -1050,10 +1072,12 @@ class RecentCallsDiffCallback : DiffUtil.ItemCallback<CallLogItem>() {
                         oldItem.duration == newItem.duration &&
                         oldItem.type == newItem.type &&
                         oldItem.simID == newItem.simID &&
+                        oldItem.simColor == newItem.simColor &&
+                        oldItem.historyIdentity == newItem.historyIdentity &&
                         oldItem.specificNumber == newItem.specificNumber &&
                         oldItem.specificType == newItem.specificType &&
                         oldItem.isUnknownNumber == newItem.isUnknownNumber &&
-                        oldItem.groupedCalls?.size == newItem.groupedCalls?.size
+                        oldItem.groupedCalls == newItem.groupedCalls
             }
 
             else -> false

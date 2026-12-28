@@ -61,10 +61,25 @@ class ContactsAdapter(
     private val enableDrag: Boolean = false,
     private val allowLongClick: Boolean = true,
     itemClick: (Any) -> Unit,
-    val profileIconClick: ((Any) -> Unit)? = null
+    val profileIconClick: ((Any) -> Unit)? = null,
+    private val privateProviderFor: ((Contact) -> Boolean)? = null,
+    private val contactAllowed: (Contact) -> Boolean = { true }
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick),
     ItemTouchHelperContract, MyRecyclerView.MyZoomListener {
 
+    companion object {
+        internal fun dialpadDiff(old: List<Contact>, next: List<Contact>, highlightChanged: Boolean) =
+            androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+                override fun getOldListSize() = old.size
+                override fun getNewListSize() = next.size
+                override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int) =
+                    old[oldItemPosition] === next[newItemPosition]
+                override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int) = !highlightChanged
+            }, false)
+
+    }
+
+    internal fun isCurrentContact(contact: Contact) = contactAllowed(contact)
     private var textToHighlight = highlightText
     var fontSize: Float = activity.getTextSize()
     private var touchHelper: ItemTouchHelper? = null
@@ -190,7 +205,7 @@ class ContactsAdapter(
         activity.isContactBlocked(contact) { blocked ->
             activity.runOnUiThread {
                 val row = recyclerView.findContainingItemView(anchor)
-                if (activity.isFinishing || activity.isDestroyed || !anchor.isAttachedToWindow || row == null ||
+                if (activity.isFinishing || activity.isDestroyed || !contactAllowed(contact) || !anchor.isAttachedToWindow || row == null ||
                     contacts.getOrNull(recyclerView.getChildAdapterPosition(row))?.let { sameContact(it, contact) } != true)
                     return@runOnUiThread
                 activity.dpadPopupMenu(anchor).apply {
@@ -204,8 +219,10 @@ class ContactsAdapter(
                         if (hasNumber) {
                             add(0, R.id.cab_send_sms, 2, R.string.send_sms)
                         }
-                        add(0, R.id.dpad_toggle_favorite, 3, if (contact.starred == 1) R.string.remove_from_favorites else R.string.add_to_favorites)
-                        add(0, R.id.dpad_edit, 4, R.string.edit_contact)
+                        if (privateProviderFor?.invoke(contact) != true)
+                            add(0, R.id.dpad_toggle_favorite, 3, if (contact.starred == 1) R.string.remove_from_favorites else R.string.add_to_favorites)
+                        add(0, R.id.dpad_edit, 4, if (privateProviderFor?.invoke(contact) == true)
+                            R.string.port_open_contact else R.string.edit_contact)
                         if (hasNumber) {
                             add(0, R.id.dpad_set_speed_dial, 4, R.string.speed_dial_set_for_contact)
                         }
@@ -213,13 +230,13 @@ class ContactsAdapter(
                             add(0, R.id.cab_block_unblock_contact, 5, if (blocked) R.string.unblock_contact else R.string.block_contact)
                         }
                         // in the favorites only taking the contact out of them, deleting is left to the contact list
-                        if (showDeleteButton) {
+                        if (showDeleteButton && privateProviderFor?.invoke(contact) != true) {
                             add(0, R.id.cab_delete, 6, R.string.delete)
                         }
                     }
 
                     setOnMenuItemClickListener { item ->
-                        if (activity.isFinishing || activity.isDestroyed ||
+                        if (activity.isFinishing || activity.isDestroyed || !contactAllowed(contact) ||
                             contacts.none { sameContact(it, contact) }) return@setOnMenuItemClickListener false
                         when (item.itemId) {
                             R.id.dpad_call -> (activity as SimpleActivity).startCallWithConfirmationCheck(contact)
@@ -249,6 +266,10 @@ class ContactsAdapter(
 
     /** Reuses actions that pin a snapshot before their asynchronous work starts. */
     private fun runForContact(contact: Contact, action: () -> Unit) {
+        if (!contactAllowed(contact) || contacts.count { it.rawId == contact.rawId } != 1 || contacts.none { sameContact(it, contact) }) {
+            activity.toast(R.string.port_phone_no_action_number)
+            return
+        }
         selectedKeys.clear()
         selectedKeys.add(contact.rawId)
         action()
@@ -256,6 +277,7 @@ class ContactsAdapter(
     }
 
     private fun toggleFavorite(contact: Contact) {
+        if (!contactAllowed(contact) || contact.isPrivate()) return
         ensureBackgroundThread {
             val list = arrayListOf(contact)
             if (contact.starred == 1) {
@@ -271,6 +293,12 @@ class ContactsAdapter(
 
     /** Opens the contact's editor in the contacts app (DumberKit Contacts). */
     private fun editContact(contact: Contact) {
+        if (!contactAllowed(contact)) return
+        if (privateProviderFor?.invoke(contact) == true) {
+            activity.startContactDetailsIntent(contact, true) { contactAllowed(contact) && contacts.any { it === contact } }
+            return
+        }
+        if (contact.isPrivate()) return
         ensureBackgroundThread {
             val lookupKey = SimpleContactsHelper(activity).getContactLookupKey(contact.rawId.toString())
             val uri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_LOOKUP_URI, lookupKey)
@@ -361,6 +389,19 @@ class ContactsAdapter(
         }
     }
 
+    /** Snapshot objects are immutable for the dialpad. Never match on rawId or mutable hash. */
+    fun updateDialpadItems(newItems: List<Contact>, highlightText: String,
+        diff: androidx.recyclerview.widget.DiffUtil.DiffResult?) {
+        val oldSize = contacts.size
+        contacts = ArrayList(newItems)
+        textToHighlight = highlightText
+        when {
+            diff != null -> diff.dispatchUpdatesTo(this)
+            newItems.isEmpty() -> if (oldSize > 0) notifyItemRangeRemoved(0, oldSize)
+            else -> notifyDataSetChanged()
+        }
+    }
+
     /** The speed dial list opens in "choose a slot" mode; OK on a slot (2-99) saves this number there. */
     private fun setSpeedDial(contact: Contact, number: String) {
         val destination = SpeedDialCodec.number(number)
@@ -377,13 +418,13 @@ class ContactsAdapter(
     private fun choosePopupNumber(contact: Contact, smsOnly: Boolean = false, action: (String) -> Unit) {
         val target = ContactPopupRecipient(contact)
         val owner = activity as SimpleActivity
-        if (!target.isCurrent(contacts)) {
+        if (!contactAllowed(contact) || !target.isCurrent(contacts)) {
             owner.toast(R.string.port_phone_no_action_number)
             return
         }
         owner.chooseContactNumber(contact, smsOnly = smsOnly) { number ->
             if (!owner.isFinishing && !owner.isDestroyed) {
-                if (target.isCurrent(contacts)) action(number)
+                if (contactAllowed(contact) && target.isCurrent(contacts)) action(number)
                 else owner.toast(R.string.port_phone_no_action_number)
             }
         }
@@ -447,7 +488,7 @@ class ContactsAdapter(
 
     private fun viewContactDetails() {
         val contact = getSelectedItems().firstOrNull() ?: return
-        activity.startContactDetailsIntent(contact)
+        activity.startContactDetailsIntent(contact, privateProviderFor?.invoke(contact)) { isCurrentContact(contact) && contacts.any { it === contact } }
     }
 
     private fun askConfirmDelete() {
@@ -496,7 +537,11 @@ class ContactsAdapter(
         }
     }
 
-    private fun getSelectedItems() = contacts.filter { selectedKeys.contains(it.rawId) } as ArrayList<Contact>
+    private fun getSelectedItems(): ArrayList<Contact> {
+        val selected = contacts.filter { selectedKeys.contains(it.rawId) && contactAllowed(it) }
+        val counts = selected.groupingBy { it.rawId }.eachCount()
+        return ArrayList(selected.filter { counts[it.rawId] == 1 })
+    }
 
     private fun getSelectedPhoneNumber(): String? {
         return getSelectedItems().firstOrNull()?.getPrimaryNumber()
@@ -672,6 +717,7 @@ class ContactsAdapter(
 
     private sealed interface Binding {
         companion object {
+
             fun getByItemViewType(viewType: Int): Binding {
                 return when (viewType) {
                     VIEW_TYPE_GRID -> ItemContactGrid

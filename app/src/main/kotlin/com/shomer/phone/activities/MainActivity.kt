@@ -35,7 +35,9 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
 import com.shomer.phone.helpers.MessageKeyTarget
 import com.shomer.phone.theme.ShomerRecolored
-import com.shomer.phone.helpers.getAllContactsWithLocal
+import com.shomer.phone.helpers.PhoneContactsIndex
+import android.provider.CallLog
+import android.provider.BlockedNumberContract
 import me.grantland.widget.AutofitHelper
 import org.fossify.commons.dialogs.ChangeViewTypeDialog
 import org.fossify.commons.dialogs.ConfirmationDialog
@@ -127,20 +129,45 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private var allowLeavingList = false
     private val backRowRecovery = BackRowRecovery()
     private val homeShortcutPress = HomeShortcutPress<HomeShortcutTarget>()
-    internal var cachedCallers: CallerNames? = null
-        private set
-    private val contactsChanged = Runnable {
-        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@Runnable
-        if (isSearchOpen) getRecentsFragment()?.refreshItems() else refreshItems()
-    }
-    private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        // An import saves many contacts in a row: refresh once it pauses. In the background, onResume refreshes.
-        override fun onChange(selfChange: Boolean) {
-            binding.root.removeCallbacks(contactsChanged)
-            binding.root.postDelayed(contactsChanged, CONTACTS_SETTLE_MS)
+    private var callersSnapshot: PhoneContactsIndex.Snapshot? = null
+    internal val cachedCallers: CallerNames? get() = callersSnapshot
+        ?.takeIf { PhoneContactsIndex.isCurrent(this, it) }?.callers
+    internal fun isCurrentCaller(contact: Contact): Boolean = cachedCallers?.let { callers ->
+        contact.phoneNumbers.any { callers.contact(it.value) === contact }
+    } == true
+    internal fun isCompanionCaller(contact: Contact): Boolean =
+        callersSnapshot?.takeIf { PhoneContactsIndex.isCurrent(this, it) }?.privateRows?.any { it === contact } == true
+    private var lastContactsEpoch = -1L
+    private val contactsChanged: (PhoneContactsIndex.Change) -> Unit = { change ->
+        lastContactsEpoch = PhoneContactsIndex.prepare(this)
+        callersSnapshot = (change as? PhoneContactsIndex.Change.ProjectionReplaced)?.snapshot
+        if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            when (change) {
+                PhoneContactsIndex.Change.SourceInvalidated -> {
+                    getContactsFragment()?.refreshItems(invalidate = true)
+                    getFavoritesFragment()?.refreshItems(invalidate = true)
+                    getRecentsFragment()?.refreshItems(invalidate = true)
+                    cacheContacts()
+                }
+                is PhoneContactsIndex.Change.ProjectionReplaced -> {
+                    getContactsFragment()?.adoptProjection(change.snapshot)
+                    getFavoritesFragment()?.adoptProjection(change.snapshot)
+                    getRecentsFragment()?.contactProjectionReplaced()
+                }
+            }
         }
     }
-    private var observingContacts = false
+    private val callLogChanged = Runnable {
+        if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+            getRecentsFragment()?.refreshItems(invalidate = true)
+    }
+    private val callLogObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            binding.root.removeCallbacks(callLogChanged)
+            binding.root.postDelayed(callLogChanged, 100)
+        }
+    }
+    private var observingCallLog = false
     private var contactsCacheGeneration = 0L
 
     private val firstRunPreferences by lazy { getSharedPreferences("phone_setup_prompts", MODE_PRIVATE) }
@@ -219,10 +246,21 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         if (CallManager.getState() != Call.STATE_RINGING) HistoryViewer.screenCameUp()
         CallManager.addListener(callListener)
         updateCallSoftkey()
-        if (!observingContacts && hasPermission(PERMISSION_READ_CONTACTS)) {
-            observingContacts = runCatching {
-                contentResolver.registerContentObserver(ContactsContract.AUTHORITY_URI, true, contactsObserver)
+        PhoneContactsIndex.addListener(contactsChanged)
+        val epoch = PhoneContactsIndex.prepare(this)
+        if (lastContactsEpoch >= 0L && lastContactsEpoch != epoch) {
+            getContactsFragment()?.refreshItems(invalidate = true)
+            getFavoritesFragment()?.refreshItems(invalidate = true)
+            getRecentsFragment()?.refreshItems(invalidate = true)
+        }
+        lastContactsEpoch = epoch
+        if (!observingCallLog && hasPermission(PERMISSION_READ_CALL_LOG)) {
+            observingCallLog = runCatching {
+                contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, callLogObserver)
             }.isSuccess
+            if (observingCallLog) runCatching {
+                contentResolver.registerContentObserver(BlockedNumberContract.BlockedNumbers.CONTENT_URI, true, callLogObserver)
+            }
         }
         // the app is on the inner screen, so the flip is open: let the flip sensor learn its "open" value
         FlipWatcher.learnOpen(this)
@@ -249,6 +287,10 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
         if (!isSearchOpen) {
             refreshItems()
+        } else {
+            getRecentsFragment()?.refreshItems(invalidate = true)
+            getContactsFragment()?.refreshItems(invalidate = true)
+            cacheContacts()
         }
 
         // back from the background (the launcher, the flip, another app): always on the call history again
@@ -265,10 +307,9 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
         checkShortcuts()
         // a call that just ended may show up in the call log a moment later; not needed on the first start
-        if (!isFirstResume) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                getRecentsFragment()?.refreshItems()
-            }, 2000)
+        if (!isFirstResume && !observingCallLog) {
+            binding.root.removeCallbacks(callLogChanged)
+            binding.root.postDelayed(callLogChanged, 2000)
         }
         isFirstResume = false
     }
@@ -295,6 +336,15 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         backRowRecovery.reset()
         homeShortcutPress.reset()
         CallManager.removeListener(callListener)
+        PhoneContactsIndex.removeListener(contactsChanged)
+        callersSnapshot = null
+        getRecentsFragment()?.suspendRefresh()
+        contactsCacheGeneration++
+        if (observingCallLog) {
+            runCatching { contentResolver.unregisterContentObserver(callLogObserver) }
+            observingCallLog = false
+        }
+        binding.root.removeCallbacks(callLogChanged)
         super.onPause()
         storedShowTabs = config.showTabs
         storedStartNameWithSurname = config.startNameWithSurname
@@ -357,8 +407,8 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     override fun onDestroy() {
         super.onDestroy()
-        contentResolver.unregisterContentObserver(contactsObserver)
-        binding.root.removeCallbacks(contactsChanged)
+        PhoneContactsIndex.removeListener(contactsChanged)
+        binding.root.removeCallbacks(callLogChanged)
         EventBus.getDefault().unregister(this)
     }
 
@@ -893,7 +943,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun RecyclerView.itemAt(position: Int): Any? = when (val adapter = adapter) {
-        is ContactsAdapter -> adapter.contacts.getOrNull(position)
+        is ContactsAdapter -> adapter.contacts.getOrNull(position)?.takeIf(adapter::isCurrentContact)
         is RecentCallsAdapter -> adapter.currentList.getOrNull(position) as? RecentCall
         else -> null
     }
@@ -1202,7 +1252,6 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     companion object {
         /** How long the contacts must stay unchanged before the lists are read again. */
-        private const val CONTACTS_SETTLE_MS = 1500L
 
         /** The names of the kinds of calls the history can show, in the order of CALL_FILTER_*. */
         val callFilterNames = listOf(
@@ -1478,26 +1527,13 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     /** The call history first (the app starts on it), the contacts only once it's shown, so they don't slow it down. */
     fun refreshFragments() {
-        val recents = getRecentsFragment()
-        val loadContacts = {
-            cacheContacts()
-            getContactsFragment()?.refreshItems()
-            if (getCurrentFragment() is FavoritesFragment) getFavoritesFragment()?.refreshItems()
-        }
-
-        if (recents == null) {
-            loadContacts()
-            return
-        }
-
-        var contactsStarted = false
-        recents.refreshItems {
-            focusListAtStart()
-            if (!contactsStarted) {
-                contactsStarted = true
-                loadContacts()
-            }
-        }
+        // The independent consumers join one shared contact flight. Neither Contacts
+        // nor keypad warm-up waits for archive I/O before starting.
+        getRecentsFragment()?.refreshItems { focusListAtStart() }
+        cacheContacts()
+        getContactsFragment()?.refreshItems()
+        if (getCurrentFragment() is FavoritesFragment) getFavoritesFragment()?.refreshItems()
+        if (getRecentsFragment() == null) focusListAtStart()
     }
 
     /** At startup the first call (or contact) is focused, ready for the Call key. */
@@ -1592,32 +1628,11 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     fun cacheContacts() {
-        val generation = ++contactsCacheGeneration
-        if (!hasPermission(PERMISSION_READ_CONTACTS)) {
-            cachedCallers = null
-            getRecentsFragment()?.contactsLoaded()
-            return
-        }
-        val allowedSources = config.ignoredContactSources.toSet()
-        // Contacts the user hid stay out: their names must not show in the call history.
-        getAllContactsWithLocal(HashSet(allowedSources)) { all ->
-            ensureBackgroundThread {
-                val contacts = all.filterTo(ArrayList()) { it.phoneNumbers.isNotEmpty() }
-                if (SMT_PRIVATE !in allowedSources) {
-                    runCatching {
-                        getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use { cursor ->
-                            contacts.addAll(MyContactsContentProvider.getContacts(this, cursor))
-                        }
-                    }
-                }
-                val callers = RecentsHelper(this).callerNames(contacts)
-                runOnUiThread {
-                    if (generation == contactsCacheGeneration && !isFinishing && !isDestroyed &&
-                        hasPermission(PERMISSION_READ_CONTACTS) && config.ignoredContactSources.toSet() == allowedSources) {
-                        cachedCallers = callers
-                        getRecentsFragment()?.contactsLoaded()
-                    }
-                }
+        val request = ++contactsCacheGeneration
+        PhoneContactsIndex.load(this, this) { snapshot ->
+            if (request == contactsCacheGeneration && !isFinishing && !isDestroyed) {
+                callersSnapshot = snapshot
+                getRecentsFragment()?.contactsLoaded()
             }
         }
     }

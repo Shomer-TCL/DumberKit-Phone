@@ -27,6 +27,7 @@ object AppForeground {
                 started = (started - 1).coerceAtLeast(0)
                 if (started == 0 && !activity.isChangingConfigurations) {
                     wasInBackground = true
+                    PhoneContactsIndex.invalidate()
                 }
             }
 

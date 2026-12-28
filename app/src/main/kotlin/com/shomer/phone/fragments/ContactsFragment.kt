@@ -32,12 +32,17 @@ import com.shomer.phone.extensions.launchCreateNewContactIntent
 import com.shomer.phone.extensions.setupWithContacts
 import com.shomer.phone.extensions.startContactDetailsIntent
 import com.shomer.phone.interfaces.RefreshItemsListener
-import com.shomer.phone.helpers.getVisibleContacts
+import com.shomer.phone.helpers.PhoneContactsIndex
+import com.shomer.phone.helpers.phoneScreenCopy
+import java.util.IdentityHashMap
 
 class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerFragment<MyViewPagerFragment.LettersInnerBinding>(context, attributeSet),
     RefreshItemsListener {
     private lateinit var binding: FragmentLettersLayoutBinding
     private var allContacts = ArrayList<Contact>()
+    private var companionRows = IdentityHashMap<Contact, Boolean>()
+    private var projection: PhoneContactsIndex.Snapshot? = null
+    private fun allows(contact: Contact) = PhoneContactsIndex.isCurrent(context, projection) && companionRows.containsKey(contact)
     private var searchQuery: String? = null
     private var refreshGeneration = 0L
     private var searchGeneration = 0L
@@ -91,13 +96,23 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
         }
     }
 
-    override fun refreshItems(invalidate: Boolean, callback: (() -> Unit)?) {
+    override fun refreshItems(invalidate: Boolean, callback: (() -> Unit)?) =
+        refreshProjection(invalidate, callback, false, null)
+
+    internal fun adoptProjection(snapshot: PhoneContactsIndex.Snapshot?) =
+        refreshProjection(true, null, true, snapshot)
+
+    private fun refreshProjection(invalidate: Boolean, callback: (() -> Unit)?,
+        supplied: Boolean, suppliedSnapshot: PhoneContactsIndex.Snapshot?) {
         val owner = activity ?: return
         val token = ++refreshGeneration
         val hidden = context.baseConfig.ignoredContactSources.toSet()
         if (invalidate) {
             allContacts = arrayListOf()
+            companionRows.clear()
+            projection = null
             searchGeneration++
+            if (::binding.isInitialized) gotContacts(arrayListOf())
         }
         fun deliver(rows: List<Contact>?, permission: Boolean) {
             owner.runOnUiThread {
@@ -117,28 +132,30 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
             deliver(emptyList(), false)
             return
         }
-        ensureBackgroundThread {
-            try {
-                context.getVisibleContacts(onlyWithNumbers = true) { contacts ->
-                    // getVisibleContacts delivers on Main, despite the outer worker. Keep
-                    // private-provider I/O, mapping and sorting off the UI thread too.
-                    ensureBackgroundThread {
-                        val snapshot = runCatching {
-                            val private = if (SMT_PRIVATE in hidden) emptyList() else {
-                                val cursor = context.getShomerContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-                                try { MyContactsContentProvider.getContacts(context, cursor) }
-                                finally { runCatching { cursor?.close() } }
-                            }
-                            (contacts + private).sorted()
-                        }.getOrNull()
-                        deliver(snapshot, true)
+        val consume: (PhoneContactsIndex.Snapshot?) -> Unit = { snapshot ->
+            // Adapters and editor helpers may mutate a Contact. Never let a UI row
+            // mutate the shared dial/search/caller projection.
+            ensureBackgroundThread {
+                val flags = IdentityHashMap<Contact, Boolean>()
+                val copies = snapshot?.list?.map { entry ->
+                    entry.contact.phoneScreenCopy().also { flags[it] = entry.privateProvider }
+                }
+                owner.runOnUiThread {
+                    if (requestBelongs(token, owner, hidden) &&
+                        (snapshot == null || PhoneContactsIndex.isCurrent(context, snapshot))) {
+                        companionRows = flags
+                        projection = snapshot
+                        deliver(copies, context.hasPermission(PERMISSION_READ_CONTACTS))
                     }
                 }
-            } catch (_: Exception) {
-                deliver(null, true)
             }
         }
+        if (supplied) consume(suppliedSnapshot) else PhoneContactsIndex.load(context, this, consume)
     }
+
+    private fun requestBelongs(token: Long, owner: SimpleActivity, hidden: Set<String>) =
+        token == refreshGeneration && activity === owner && !owner.isFinishing && !owner.isDestroyed &&
+            isAttachedToWindow && hidden == context.baseConfig.ignoredContactSources.toSet()
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -185,11 +202,13 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                     recyclerView = binding.fragmentList,
                     refreshItemsListener = this,
                     itemClick = {
-                        activity?.handleGenericContactClick(it as Contact)
+                        (it as Contact).let { contact -> if (allows(contact)) activity?.handleGenericContactClick(contact, companionRows[contact] == true) { allows(contact) } }
                     },
                     profileIconClick = {
-                        activity?.startContactDetailsIntent(it as Contact)
-                    }
+                        (it as Contact).let { contact -> if (allows(contact)) activity?.startContactDetailsIntent(contact, companionRows[contact] == true) { allows(contact) } }
+                    },
+                    privateProviderFor = { companionRows[it] == true },
+                    contactAllowed = ::allows
                 ).apply {
                     binding.fragmentList.adapter = this
                 }
@@ -198,7 +217,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                     binding.fragmentList.scheduleLayoutAnimation()
                 }
             } else {
-                (binding.fragmentList.adapter as ContactsAdapter).updateItems(contacts)
+                (binding.fragmentList.adapter as ContactsAdapter).updateItems(contacts, forceReplace = true)
             }
         }
     }

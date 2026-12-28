@@ -34,6 +34,15 @@ class CallHistoryPolicyTest {
         assertEquals(listOf(missed), CallHistoryPolicy.leafMatches(listOf(displayed), { it.grouped }) { it.type == 3 })
     }
 
+    @Test fun continuationRechecksOldRowsAndRetractsAllStaleLabels() {
+        data class Row(val id: Int, val number: String, val label: String)
+        val old = listOf(Row(5, "private", "Previously shared name"), Row(4, "allowed", "Old label"))
+        val next = listOf(Row(3, "blocked", "Cached name"), Row(2, "new", "Another cached name"))
+        val hiddenNow = setOf("private", "blocked")
+        val visible = CallHistoryPolicy.privacyPage(old, next, { it.number !in hiddenNow }) { it.copy(label = it.number) }
+        assertEquals(listOf(Row(4, "allowed", "allowed"), Row(2, "new", "new")), visible)
+    }
+
     @Test fun exactKeysNeverConfuseSharedSuffixesAndSearchDoesNotConflateDialCommands() {
         fun key(s: String) = CallHistoryPolicy.exactNumber(s) { null }
         assertNotEquals(key("+44 2025550100"), key("+1 2025550100"))

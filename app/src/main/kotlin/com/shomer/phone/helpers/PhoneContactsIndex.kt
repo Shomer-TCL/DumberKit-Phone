@@ -1,0 +1,236 @@
+package com.shomer.phone.helpers
+
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.os.Trace
+import android.telephony.TelephonyManager
+import android.provider.ContactsContract
+import android.telephony.PhoneNumberUtils
+import com.shomer.phone.extensions.readShomerPrivateContacts
+import com.shomer.phone.extensions.PrivateContactsRead
+import com.shomer.phone.extensions.PrivateContactsStatus
+import com.shomer.phone.extensions.shomerContactsUri
+import org.fossify.commons.extensions.baseConfig
+import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.extensions.normalizePhoneNumber
+import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
+import org.fossify.commons.helpers.SMT_PRIVATE
+import org.fossify.commons.models.contacts.Contact
+import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.RejectedExecutionException
+
+/**
+ * One in-process, bounded contact projection. No disk snapshot or tokenized private data.
+ * Only the coordinator's main thread owns the cache/flight; callbacks always run on Main.
+ * Consumer callbacks must still check their own screen/query generation.
+ */
+internal object PhoneContactsIndex {
+    private const val MAX_CACHED_CONTACTS = 10_000
+    private const val MAX_CACHED_NUMBERS = 40_000
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
+        ArrayBlockingQueue(1), ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
+    private data class Policy(val ignored: Set<String>, val merge: Boolean, val sorting: Int,
+        val surnameFirst: Boolean, val locale: String, val permission: Boolean, val region: String)
+    data class Entry(val contact: Contact, val privateProvider: Boolean)
+    data class Snapshot(val generation: Long, val dialpad: DialpadLookup<Entry>, val list: List<Entry>,
+        val callers: CallerNames, val privateRows: List<Contact>, val privateStatus: PrivateContactsStatus)
+    private data class PublicRows(val policy: Policy, val rows: List<Contact>)
+    private data class Flight(val generation: Long, val policy: Policy,
+        val callbacks: LinkedHashMap<Any, (Snapshot?) -> Unit>, @Volatile var expired: Boolean = false)
+    private val epoch = ContactProjectionEpoch()
+    private val generation get() = epoch.generation
+    private var publicRows: PublicRows? = null
+    private var latest: Snapshot? = null
+    private var flight: Flight? = null
+    private var listening = false
+    @Volatile private var currentPolicy: Policy? = null
+    sealed interface Change {
+        data object SourceInvalidated : Change
+        /** A supplied, already authorized replacement or a failed read. No new index read. */
+        data class ProjectionReplaced(val snapshot: Snapshot?) : Change
+    }
+    private val listeners = LinkedHashSet<(Change) -> Unit>()
+    private val notify = Runnable { listeners.toList().forEach { it(Change.SourceInvalidated) } }
+
+    private fun currentRegion(context: Context): String = runCatching {
+        val telephony = context.getSystemService(TelephonyManager::class.java)
+        listOf(telephony?.simCountryIso, telephony?.networkCountryIso).joinToString(":") { it.orEmpty() }
+    }.getOrDefault("")
+    private fun policy(context: Context, region: String = currentPolicy?.region.orEmpty()): Policy = context.baseConfig.let {
+        Policy(it.ignoredContactSources.toSet(), it.mergeDuplicateContacts, it.sorting,
+            it.startNameWithSurname, Locale.getDefault().toLanguageTag(), context.hasPermission(PERMISSION_READ_CONTACTS), region)
+    }
+
+    fun install(context: Context) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (listening) return
+        listening = true
+        val app = context.applicationContext
+        val observer = object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) { invalidate() }
+        }
+        // Failure to observe a provider disables caching until a later load can register.
+        listening = runCatching {
+            app.contentResolver.registerContentObserver(ContactsContract.AUTHORITY_URI, true, observer)
+        }.isSuccess
+        runCatching { app.contentResolver.registerContentObserver(app.shomerContactsUri(), true, observer) }
+    }
+
+    fun addListener(listener: (Change) -> Unit) { listeners.add(listener) }
+    fun removeListener(listener: (Change) -> Unit) { listeners.remove(listener) }
+
+    /** Drop projections and fence every outstanding callback before scheduling one UI reload. */
+    fun invalidate() {
+        if (Looper.myLooper() != Looper.getMainLooper()) { main.post { invalidate() }; return }
+        epoch.invalidate()
+        publicRows = null
+        latest = null
+        main.removeCallbacks(notify)
+        // Clearing action authority is immediate via isCurrent(). UI reload coalesces bursts.
+        main.post(notify)
+    }
+
+    fun isCurrent(context: Context, snapshot: Snapshot?): Boolean =
+        snapshot != null && snapshot.generation == generation && currentPolicy == policy(context)
+
+    fun sourceRevision(): Long = epoch.source
+    fun currentGeneration(): Long = epoch.generation
+
+    fun prepare(context: Context): Long {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val app = context.applicationContext
+        install(app)
+        val wanted = policy(app, currentRegion(app))
+        if (currentPolicy != wanted) {
+            epoch.invalidate()
+            currentPolicy = wanted
+            publicRows = null
+            latest = null
+        }
+        return generation
+    }
+
+    fun load(context: Context, owner: Any? = null, callback: (Snapshot?) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) { main.post { load(context.applicationContext, owner, callback) }; return }
+        val callbackKey = owner ?: callback
+        val app = context.applicationContext
+        prepare(app)
+        val wanted = policy(app)
+        if (!wanted.permission) { callback(null); return }
+        val existing = flight
+        if (existing != null && existing.generation == generation && existing.policy == wanted) {
+            existing.callbacks[callbackKey] = callback
+            return
+        }
+        // One active provider read. New callers after an invalidation wait for it to finish.
+        if (existing != null) {
+            existing.callbacks[callbackKey] = { load(app, owner, callback) }
+            return
+        }
+        val request = Flight(generation, wanted, linkedMapOf(callbackKey to callback))
+        flight = request
+        val timeout = Runnable {
+            if (flight === request) {
+                flight = null
+                request.expired = true
+                finish(request, null, null, null, app)
+            }
+        }
+        main.postDelayed(timeout, 30_000L)
+        val prior = latest
+        val ready = publicRows?.takeIf { it.policy == wanted }
+        fun complete(rows: List<Contact>?) {
+            if (request.expired) return
+            try { worker.execute {
+                if (request.expired) return@execute
+                Trace.beginSection("Phone.contacts.index")
+                val result = runCatching {
+                    if (rows == null) return@runCatching null
+                    // Never reuse a companion result without asking the real sharing provider again.
+                    // Older Contacts versions do not publish private-data change notifications.
+                    val privateRead = if (SMT_PRIVATE in wanted.ignored) PrivateContactsRead(emptyList(), PrivateContactsStatus.READY)
+                    else app.readShomerPrivateContacts()
+                    val privateRows = privateRead.contacts
+                    if (ready != null && prior != null && prior.privateRows == privateRows && prior.privateStatus == privateRead.status)
+                        return@runCatching prior
+                    val visiblePrivate = if (SMT_PRIVATE in wanted.ignored) emptyList() else privateRows
+                    val unmerged = rows
+                    val display = if (wanted.merge)
+                        LocalContactSource.shown(unmerged.map { it.copy(groups = ArrayList(it.groups)) },
+                            unmerged.mapTo(HashSet()) { it.source }, true, true)
+                    else unmerged
+                    val entries = (display.map { Entry(it, false) } + visiblePrivate.map { Entry(it, true) })
+                        .sortedBy { it.contact }
+                    val lookup = DialpadLookup(entries.map { entry ->
+                        val contact = entry.contact
+                        DialpadLookup.Row(entry, listOf(contact.getNameToDisplay(), contact.name, contact.nickname)
+                            .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct(),
+                            contact.phoneNumbers.map { DialpadLookup.Phone(it.value, it.normalizedNumber, it.value.normalizePhoneNumber()) })
+                    }, PhoneNumberUtils::compare)
+                    Snapshot(request.generation, lookup, entries,
+                        RecentsHelper(app).callerNames(unmerged + visiblePrivate), privateRows, privateRead.status)
+                }.getOrNull()
+                Trace.endSection()
+                main.post {
+                    if (flight !== request) return@post
+                    main.removeCallbacks(timeout)
+                    flight = null
+                    finish(request, result, prior, rows, app)
+                }
+            } } catch (_: RejectedExecutionException) {
+                main.post {
+                    if (flight === request) {
+                        main.removeCallbacks(timeout)
+                        flight = null
+                        finish(request, null, null, null, app)
+                    }
+                }
+            }
+        }
+        if (ready != null) complete(ready.rows)
+        else try {
+            app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { complete(it) }
+        } catch (_: Exception) { complete(null) }
+    }
+    private fun finish(request: Flight, result: Snapshot?, prior: Snapshot?, rows: List<Contact>?, app: Context) {
+        // A stale flight cannot revoke a newer policy. A current timeout/failure can and must
+        // revoke previously published data even when it exceeded the retention budget.
+        val valid = generation == request.generation && policy(app) == request.policy
+        val accepted = if (valid) epoch.complete(request.generation, result != null, result != null && result === prior) else null
+        val delivered = if (accepted != null && result != null) {
+            if (result.generation == accepted.generation) result else result.copy(generation = accepted.generation)
+        } else null
+        if (accepted != null) {
+            if (delivered != null && rows != null && listening &&
+                rows.size + delivered.privateRows.size <= MAX_CACHED_CONTACTS &&
+                rows.sumOf { it.phoneNumbers.size } + delivered.privateRows.sumOf { it.phoneNumbers.size } <= MAX_CACHED_NUMBERS) {
+                publicRows = if (rows.isNotEmpty()) PublicRows(request.policy, rows) else null
+                latest = delivered
+            } else {
+                latest = null
+                publicRows = null
+            }
+            if (accepted.revokedPrevious) {
+                // Notify before delivering request callbacks, with an already authorized result.
+                // A failed or unretained result cannot cause listeners to immediately load again.
+                listeners.toList().forEach { it(Change.ProjectionReplaced(delivered)) }
+            }
+        }
+        request.callbacks.values.toList().forEach { it(delivered) }
+    }
+
+}
+
+/** Screen adapters may mutate a Contact. The shared search projection is never handed over. */
+internal fun Contact.phoneScreenCopy(): Contact = copy(
+    phoneNumbers = ArrayList(phoneNumbers.map { it.copy() }),
+    emails = ArrayList(emails), addresses = ArrayList(addresses),
+    groups = ArrayList(groups), events = ArrayList(events),
+    websites = ArrayList(websites), IMs = ArrayList(IMs),
+)

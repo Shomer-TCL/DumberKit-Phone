@@ -51,6 +51,11 @@ internal object CallHistoryPolicy {
         return exact(raw)
     }
 
+    /** A continuation is not exempt from current visibility. Strip/re-project *both*
+     * previously shown and new leaves against the same fresh privacy snapshot. */
+    fun <T> privacyPage(prefix: List<T>, next: List<T>, allowed: (T) -> Boolean, unlabelled: (T) -> T): List<T> =
+        (prefix.asSequence() + next.asSequence()).filter(allowed).map(unlabelled).toList()
+
     fun <T> leafMatches(calls: List<T>, children: (T) -> List<T>?, predicate: (T) -> Boolean): List<T> =
         calls.flatMap { children(it) ?: listOf(it) }.filter(predicate)
 

@@ -16,6 +16,7 @@ import org.fossify.commons.extensions.launchViewContactIntent
 import org.fossify.commons.helpers.CONTACT_ID
 import org.fossify.commons.helpers.FIRST_CONTACT_ID
 import org.fossify.commons.helpers.IS_PRIVATE
+import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.ON_CLICK_CALL_CONTACT
 import org.fossify.commons.helpers.ON_CLICK_VIEW_CONTACT
 import org.fossify.commons.helpers.SimpleContactsHelper
@@ -25,10 +26,14 @@ import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.receivers.ScreenOffAdminReceiver
 import com.shomer.phone.R
 
-fun SimpleActivity.handleGenericContactClick(contact: Contact) {
+fun SimpleActivity.handleGenericContactClick(contact: Contact, privateProvider: Boolean? = null,
+    stillCurrent: () -> Boolean = { true }) {
+    if (!stillCurrent()) return
     when (config.onContactClick) {
-        ON_CLICK_CALL_CONTACT -> startCallWithConfirmationCheck(contact)
-        ON_CLICK_VIEW_CONTACT -> startContactDetailsIntent(contact)
+        ON_CLICK_CALL_CONTACT -> chooseContactDialNumber(contact) { number ->
+            if (stillCurrent()) startCallWithConfirmationCheck(number, contact.getNameToDisplay())
+        }
+        ON_CLICK_VIEW_CONTACT -> startContactDetailsIntent(contact, privateProvider, stillCurrent)
     }
 }
 
@@ -49,28 +54,40 @@ internal fun Activity.startContactDetailsIntent(
     stillCurrent: () -> Boolean = { true }
 ) {
     if (!stillCurrent()) return
-    val packageName = dumberKitContacts()
-    val isPrivateContact = privateProvider ?: (contact.rawId > FIRST_CONTACT_ID
-            && contact.contactId > FIRST_CONTACT_ID
-            && contact.rawId == contact.contactId
-            && packageName != null)
+    val isPrivateContact = privateProvider ?: (contact.isPrivate() || (contact.rawId > FIRST_CONTACT_ID
+            && contact.contactId > FIRST_CONTACT_ID && contact.rawId == contact.contactId
+            && verifiedShomerContactsPackage() != null))
     if (isPrivateContact) {
-        if (packageName == null) {
-            toast(org.fossify.commons.R.string.no_app_found)
-            return
-        }
-        Intent().apply {
-            action = Intent.ACTION_VIEW
-            putExtra(CONTACT_ID, contact.rawId)
-            putExtra(IS_PRIVATE, true)
-            `package` = packageName
-            setDataAndType(
-                ContactsContract.Contacts.CONTENT_LOOKUP_URI,
-                "vnd.android.cursor.dir/person"
-            )
-            launchActivityIntent(this)
+        // The opt-in remains with the companion provider. Never use the generic release-first
+        // app chooser (debug/release can coexist), and never fall back to a public raw-ID lookup.
+        val proof = contact.privateOwner()
+        ensureBackgroundThread {
+            val target = verifiedShomerContactsPackage()
+            val authorized = target != null && SMT_PRIVATE !in config.ignoredContactSources &&
+                runCatching {
+                    val fresh = readShomerPrivateContacts()
+                    fresh.status == PrivateContactsStatus.READY && proof.uniqueIn(fresh.contacts.map { it.privateOwner() })
+                }.getOrDefault(false)
+            runOnUiThread {
+                if (!stillCurrent() || isFinishing || isDestroyed) return@runOnUiThread
+                if (!authorized || target == null || verifiedShomerContactsPackage() != target ||
+                    SMT_PRIVATE in config.ignoredContactSources ||
+                    checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    toast(R.string.port_phone_no_action_number)
+                    return@runOnUiThread
+                }
+                Intent().apply {
+                    action = Intent.ACTION_VIEW
+                    putExtra(CONTACT_ID, proof.rawId)
+                    putExtra(IS_PRIVATE, true)
+                    `package` = target
+                    setDataAndType(ContactsContract.Contacts.CONTENT_LOOKUP_URI, "vnd.android.cursor.dir/person")
+                    launchActivityIntent(this)
+                }
+            }
         }
     } else {
+        if (contact.isPrivate()) return
         ensureBackgroundThread {
             val lookupKey =
                 SimpleContactsHelper(this).getContactLookupKey((contact).rawId.toString())
