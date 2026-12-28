@@ -316,9 +316,14 @@ def main():
     # The notification shade does not open after "wm size" and "wm density" until the next start.
     reboot()
     failed = []
-    for scenario in (several_dismissed_then_a_new_call, next_call_counts_from_one_without_a_restart,
-                     newer_call_and_dead_process, history_opened_in_the_app, private_calls_and_opening_the_card,
-                     history_left_open_is_not_seen):
+    groups = {
+        "missed-dismiss": (several_dismissed_then_a_new_call, next_call_counts_from_one_without_a_restart),
+        "missed-dead-process": (newer_call_and_dead_process,),
+        "missed-history": (history_opened_in_the_app, private_calls_and_opening_the_card, history_left_open_is_not_seen),
+    }
+    group = os.environ.get("SHOMER_MISSED_GROUP")
+    scenarios = groups[group] if group else tuple(s for cases in groups.values() for s in cases)
+    for scenario in scenarios:
         name = scenario.__name__.replace("_", " ")
         print("CHECK: missed calls,", name, flush=True)
         try:

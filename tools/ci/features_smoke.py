@@ -16,6 +16,8 @@ from android_smoke import (PACKAGE, adb, add_accountless_contact, add_mediatek_l
                            digits, highlighted, key, number_field, resource, resumed_activity, shell,
                            shows, snapshot, start, wait_for_call_screen, wait_for_default_dialer, wait_until)
 
+from hold_message import message_box_visible
+
 BUILD, APK = sys.argv[1:3]
 SCREENS = os.path.join(os.environ["RUNNER_TEMP"], "phone-features")
 WYZE, WYZE_NUMBER = "Wyze Imported", "2025551001"
@@ -394,13 +396,12 @@ def line_call(number, mode):
 
 
 def message_showing():
-    """The short message is a light box over the dark call screen: look at both its ends, where it has no text."""
+    """The transient message is a box distinct from the call background."""
     raw = subprocess.check_output(("adb", "exec-out", "screencap"), timeout=25)
     width, height = struct.unpack("<II", raw[:8])
     assert (width, height) == (240, 320), (width, height)
     pixels = raw[len(raw) - width * height * 4:]
-    row = pixels[202 * width * 4:203 * width * 4]
-    return all(min(row[x * 4:x * 4 + 3]) > 170 for x in (13, 16, 19, 221, 224, 227))
+    return message_box_visible(pixels, width, height)
 
 
 def wait_for_message(name, seconds):
@@ -479,7 +480,17 @@ def main():
         return
     failed = []
     # each part is tried even if an earlier one failed, so one run shows everything
-    for part in (picker, speed_dial, hold) + ((hold_not_reported,) if BUILD == "debug" else ()):
+    group = os.environ.get("SHOMER_FEATURES_GROUP", "all")
+    if group == "fake-line":
+        assert BUILD == "debug"
+        parts = (hold_not_reported,)
+    elif group == "standard":
+        parts = (picker, speed_dial, hold)
+    elif group == "all":
+        parts = (picker, speed_dial, hold) + ((hold_not_reported,) if BUILD == "debug" else ())
+    else:
+        raise AssertionError(f"Unknown Phone features group: {group}")
+    for part in parts:
         try:
             part()
         except Exception:

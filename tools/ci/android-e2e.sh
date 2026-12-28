@@ -47,6 +47,44 @@ done
 adb shell wm size 240x320
 adb shell wm density 120
 
+# Shared CI inputs already verified against the run's commit and manifest.
+# Keep the former local entry route available when no shared input is given.
+if [[ -n ${QA_INPUTS:-} ]]; then
+  adb shell svc data disable
+  adb shell svc wifi disable
+  adb push "$QA_INPUTS/shomerdump.jar" /data/local/tmp/shomerdump.jar
+  case "${SHOMER_CHECKS:?}" in
+    smoke)
+      adb install "$QA_INPUTS/debug.apk"
+      python3 tools/ci/android_smoke.py
+      ;;
+    missed-dismiss|missed-dead-process|missed-history)
+      adb install "$QA_INPUTS/debug.apk"
+      adb shell cmd role add-role-holder android.app.role.DIALER com.shomer.phone.debug
+      adb shell pm disable-user --user 0 com.android.dialer || true
+      SHOMER_MISSED_GROUP="$SHOMER_CHECKS" python3 tools/ci/missed_calls_smoke.py
+      ;;
+    copies)
+      adb install -g "$QA_INPUTS/debug.apk"
+      python3 tools/ci/phone_copies.py
+      ;;
+    features-debug)
+      SHOMER_FEATURES_GROUP=standard SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/features_smoke.py debug "$QA_INPUTS/debug.apk"
+      ;;
+    features-debug-fake-line)
+      SHOMER_FEATURES_GROUP=fake-line SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/features_smoke.py debug "$QA_INPUTS/debug.apk"
+      ;;
+    features-release)
+      SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py release "$QA_INPUTS/release-test.apk"
+      ;;
+    features-old)
+      SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/features_smoke.py old "$QA_INPUTS/old.apk"
+      ;;
+    *) echo "Unknown Phone QA group: $SHOMER_CHECKS" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+
 shopt -s nullglob
 apks=(app/build/outputs/apk/foss/debug/*.apk)
 (( ${#apks[@]} == 1 ))
