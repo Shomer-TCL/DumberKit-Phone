@@ -3,6 +3,10 @@ name: Android end-to-end checks
 on:
   workflow_dispatch:
     inputs:
+      retest_pinned_fake_line:
+        description: 'Retest ONLY the failed fake-line group against the exact previously built 52383863697 APKs'
+        type: boolean
+        default: false
       old_tag:
         description: 'Also show the speed dial failure on this published release (for example v0.1.4)'
         type: string
@@ -29,6 +33,7 @@ permissions:
 jobs:
   build:
     name: Build Phone QA APKs and fixtures once
+    if: ${{ !inputs.retest_pinned_fake_line }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -208,9 +213,88 @@ jobs:
     name: Require all planned Phone QA groups
     runs-on: ubuntu-24.04
     needs: [build, android-11]
-    if: always()
+    if: ${{ always() && !inputs.retest_pinned_fake_line }}
     steps:
       - env:
           BUILD: ${{ needs.build.result }}
           GROUPS: ${{ needs.android-11.result }}
         run: test "$BUILD" = success && test "$GROUPS" = success
+
+
+  retest-fake-line:
+    name: Pinned original APK / fake-line-only retest (not full QA)
+    if: ${{ inputs.retest_pinned_fake_line }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ANDROID_SERIAL: emulator-5554
+      SHOMER_CHECKS: features-debug-fake-line
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require the exact failed baseline and test-only diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_TAG: ${{ inputs.old_tag }}
+          FEATURES_ONLY: ${{ inputs.features_only }}
+        run: |
+          set -euo pipefail
+          [[ -z "$OLD_TAG" && "$FEATURES_ONLY" != true ]]
+          base=991ee3c9539319679cf3704b46b02ad01a50e377
+          git merge-base --is-ancestor "$base" HEAD
+          git diff --name-only "$base" HEAD | while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/android-e2e.yml|tools/ci/features_smoke.py) ;;
+              *) echo "Not an approved fake-line test-only change: $path" >&2; exit 1 ;;
+            esac
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52383863697" |
+            jq -e --arg base "$base" '.head_sha == $base and .head_branch == "shulem-phone-performance-0.1.10" and .path == ".github/workflows/android-e2e.yml"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52383863697/jobs?per_page=100" |
+            jq -e 'any(.jobs[]; .name == "Build Phone QA APKs and fixtures once" and .conclusion == "success") and any(.jobs[]; .id == 162034381363 and .name == "Android 11 / features-debug-fake-line" and .conclusion == "failure")' >/dev/null
+          python3 tools/ci/test_hold_message.py
+      - name: Download pinned previous artifact and verify ZIP digest plus every input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phone-e2e-inputs"
+          mkdir -p "$out"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52383863697/artifacts?name=phone-e2e-inputs" |
+            jq -e '[.artifacts[] | [.id,.expired,.digest]] == [[18087327862,false,"sha256:a9289c9197bb7c833c6ba9c19a0bafc1b15a1ce5be8f82d7d778491c1fa2163a"]]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18087327862/zip" > "$RUNNER_TEMP/phone-e2e-original.zip"
+          echo "a9289c9197bb7c833c6ba9c19a0bafc1b15a1ce5be8f82d7d778491c1fa2163a  $RUNNER_TEMP/phone-e2e-original.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/phone-e2e-original.zip" -d "$out"
+          cd "$out"
+          test "$(cat commit.txt)" = 991ee3c9539319679cf3704b46b02ad01a50e377
+          test "$(cat run.txt)" = 52383863697
+          sha256sum -c SHA256SUMS
+          cmp SHA256SUMS <(sha256sum -- *.apk shomerdump.jar commit.txt run.txt)
+          test -f debug.apk && test -f release-test.apk && test -f shomerdump.jar
+          echo "QA_INPUTS=$out" >> "$GITHUB_ENV"
+      - name: Put Android tools on PATH
+        run: |
+          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
+            printf '%s\n' "$d" >> "$GITHUB_PATH"
+          done
+          mkdir -p "$HOME/.android/avd"
+          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
+      - name: Restore immutable Android 11 emulator image
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
+          key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
+      - name: Exercise only fake-line on the same exact APK
+        run: bash tools/ci/android-e2e.sh
+      - name: Keep retest diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phone-fake-line-pinned-retest-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/phone-features
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -335,14 +335,19 @@ def menu_row(text):
     return wait_until(f"{text!r} in the menu", lambda ui: any(n.get("text") == text for n in ui))
 
 
-def hold_and_resume(check):
+def hold_and_resume(check, prepare_arrow=None):
     """Both ways: the right arrow, then the menu."""
     wait_until("the running call", call_running)
-    time.sleep(1.5)
+    if prepare_arrow is None:
+        time.sleep(1.5)
+    else:
+        prepare_arrow(False)
     key("DPAD_RIGHT")
     wait_until("the held call", on_hold)
     check("held")
     shot("held")
+    if prepare_arrow is not None:
+        prepare_arrow(True)
     key("DPAD_RIGHT")
     wait_until("the resumed call", lambda ui: call_running(ui) and not on_hold(ui))
     check("active")
@@ -411,6 +416,54 @@ def wait_for_message(name, seconds):
     shot(name)
 
 
+def ready_fake_line_arrow(held):
+    """Establish a focused, awake call window before exactly one tested arrow.
+
+    On a fresh emulator the first incoming-call screen can take focus late.
+    CallActivity intentionally consumes the first key when dimmed and ignores
+    arrows inside its 700ms resume grace period. OK is a documented no-op on
+    the in-call diamond, so it can reset the brightness timer without holding,
+    resuming, dialing, muting or otherwise changing the call. A later right
+    arrow still has to produce the requested state; never retry that arrow.
+    """
+    def ready(ui):
+        focus = next((line for line in shell("dumpsys", "window", "windows").splitlines()
+                      if "mCurrentFocus=" in line), "")
+        return bool(call_running(ui)) and on_hold(ui) == held and PACKAGE in focus and "CallActivity" in focus
+
+    wait_until("the exact call state and focused call window", ready)
+    time.sleep(1.0)  # beyond the wake-key grace, including a fresh call window
+    key("DPAD_CENTER")  # neutral wake/keep-awake, never a hold request
+    time.sleep(1.0)
+    wait_until("the same call awake with no action from OK", lambda ui: ready(ui) and not dimmed())
+    # A final wait is intentionally bounded by the call's 10-second dim timer.
+    assert not dimmed(), "The hold arrow would be consumed as a wake-only key"
+
+
+def fake_line_failure_evidence():
+    """Preserve live Telecom and focus evidence BEFORE the fake line is ended."""
+    os.makedirs(SCREENS, exist_ok=True)
+    try:
+        shot("fake-line-live-before-cleanup")
+        for label, args in (
+            ("telecom", ("dumpsys", "telecom")),
+            ("window", ("dumpsys", "window", "windows")),
+            ("logcat", ("logcat", "-d", "-t", "1200")),
+        ):
+            try:
+                output = shell(*args)
+                with open(os.path.join(SCREENS, f"{BUILD}-fake-line-{label}.txt"), "w") as out:
+                    out.write(output)
+                if label == "telecom":
+                    events = [line.strip() for line in output.splitlines()
+                              if "HOLD" in line.upper() or "test-line" in line]
+                    print("Fake line Telecom hold events:", events[-30:], flush=True)
+            except Exception as error:
+                print(f"Could not collect {label}: {error}", flush=True)
+    except Exception as error:
+        print(f"Could not collect fake-line evidence: {error}", flush=True)
+
+
 def hold_not_reported():
     line("register")
     user = shell("dumpsys", "user").split("serialNo=")[1].split()[0].rstrip(",")
@@ -418,7 +471,7 @@ def hold_not_reported():
     try:
         key("HOME")
         line_call(FIRST, "accept")
-        hold_and_resume(lambda state: None)
+        hold_and_resume(lambda state: None, ready_fake_line_arrow)
         passed("a call that Android reports as not holdable is held and resumed when the line takes the request")
         line("call", "--es", "number", SECOND, "--es", "mode", "accept")
         answer(SECOND)
@@ -431,8 +484,7 @@ def hold_not_reported():
         for mode in ("ignore", "fail"):
             key("HOME")
             line_call(FIRST, mode)
-            wait_until("the running call", call_running)
-            time.sleep(1.5)
+            ready_fake_line_arrow(False)
             assert not message_showing(), "A message shows before the hold request"
             key("DPAD_RIGHT")
             # Android tells the app nothing about a refusal, so in both cases it waits 6 seconds for the hold
@@ -447,6 +499,9 @@ def hold_not_reported():
             line("end")
             time.sleep(6)
             passed(f"when the line answers hold with {mode!r}, the call goes on and Hold stays usable")
+    except Exception:
+        fake_line_failure_evidence()
+        raise
     finally:
         line("end")
         line("unregister")
