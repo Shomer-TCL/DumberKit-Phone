@@ -69,6 +69,7 @@ jobs:
             ~/.m2/repository/org/robolectric/android-all-instrumented
           key: shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**') }}
           restore-keys: |
+            shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-
             shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-android-e2e-
       - name: Check the hold-message evidence on both themes

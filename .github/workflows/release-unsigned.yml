@@ -43,20 +43,24 @@ jobs:
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
+            ~/.gradle/wrapper/dists/gradle-9.8.0-bin
             ~/.gradle/caches/modules-2/files-2.1
             ~/.gradle/caches/modules-2/metadata-*
           key: shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-release-unsigned-release-apk-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**', '.github/workflows/release-unsigned.yml') }}
           restore-keys: |
+            shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-
+            shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-release-unsigned-release-apk-
       - name: Build the release APK
         run: |
           sdkmanager 'platforms;android-36' 'platform-tools'
           ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:assembleFossRelease
       - name: Save dependency cache from trusted successful build
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.shomer_dependencies.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' && github.event_name != 'pull_request' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/shulem-')) && steps.shomer_dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
+            ~/.gradle/wrapper/dists/gradle-9.8.0-bin
             ~/.gradle/caches/modules-2/files-2.1
             ~/.gradle/caches/modules-2/metadata-*
           key: ${{ steps.shomer_dependencies.outputs.cache-primary-key }}
