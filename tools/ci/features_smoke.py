@@ -427,7 +427,9 @@ def ready_fake_line_arrow(held):
     arrow still has to produce the requested state; never retry that arrow.
     """
     def ready(ui):
-        focus = next((line for line in shell("dumpsys", "window", "windows").splitlines()
+        # Android 11 DisplayContent.dump(), not the windows-only dump,
+        # exposes mCurrentFocus. Keep the latter for window brightness below.
+        focus = next((line for line in shell("dumpsys", "window", "displays").splitlines()
                       if "mCurrentFocus=" in line), "")
         return bool(call_running(ui)) and on_hold(ui) == held and PACKAGE in focus and "CallActivity" in focus
 
@@ -448,6 +450,7 @@ def fake_line_failure_evidence():
         for label, args in (
             ("telecom", ("dumpsys", "telecom")),
             ("window", ("dumpsys", "window", "windows")),
+            ("displays", ("dumpsys", "window", "displays")),
             ("logcat", ("logcat", "-d", "-t", "1200")),
         ):
             try:
