@@ -190,6 +190,43 @@ def choose_number(number):
     raise AssertionError("did not focus exact requested chooser number")
 
 
+def resumed_task():
+    """The task is part of this handoff's actual Android ownership."""
+    resumed = phone.resumed_activity()
+    match = re.search(r"\bt(\d+)\}", resumed)
+    assert match, resumed
+    return resumed, int(match.group(1))
+
+
+def keypad_task():
+    resumed, task = resumed_task()
+    assert phone.PACKAGE + "/" in resumed and "DialpadActivity" in resumed, resumed
+    return task
+
+
+def leave_successful_thread(origin_task):
+    # Pinned released Messages 0.2.2 opens recipient-only ThreadActivity
+    # within its caller's task when Phone deliberately omits NEW_TASK.
+    # Its Back finishes the thread (not its task) and returns to the keypad.
+    # Force-stopping Phone with that foreign activity still on top leaves an
+    # orphaned Phone-affinity task foreground; the launcher alias then brings
+    # that existing foreign top forward. Exit normally BEFORE resetting Phone
+    # for the next test, and assert the real return and cleared draft.
+    resumed, task = resumed_task()
+    assert MSG + "/" in resumed and "ThreadActivity" in resumed and task == origin_task, (
+        "Pinned Messages thread did not preserve the Phone origin task", resumed, origin_task)
+    before = addresses()
+    physical_key("BACK")
+    def exact_return():
+        resumed, task = resumed_task()
+        return phone.PACKAGE + "/" in resumed and "DialpadActivity" in resumed and task == origin_task and any(
+            n.get("package") == phone.PACKAGE and
+            n.get("resource-id", "").endswith(":id/dialpad_number") and
+            not phone.digits(n.get("text", "")) for n in nodes().iter("node"))
+    wait("Back from exact Messages thread restores its own cleared Phone keypad", exact_return)
+    assert addresses() == before, "Back unexpectedly changed conversation addresses"
+
+
 def no_thread_or_new_addresses(before, seconds=3):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
@@ -223,18 +260,22 @@ def test():
     gone_raw = seed("Vera Key", vanished)
 
     open_dial("5233", "Jade Key")
+    origin_task = keypad_task()
     before_handoff = phone.handoff_event_marker()
     selected_key("Jade Key", "ENVELOPE")
     thread_open("Jade Key", single, excluded=("5233",))
     phone.assert_no_home_resume(before_handoff, "ThreadActivity", "selected keypad row to Messages")
+    leave_successful_thread(origin_task)
 
     # Explicit raw entry remains raw even after a contact-owned handoff.
     raw = "2025550193"
     open_dial(raw, selected=False)
+    origin_task = keypad_task()
     before_handoff = phone.handoff_event_marker()
     typed_key(raw, "ENVELOPE")
     thread_open(raw, raw)
     phone.assert_no_home_resume(before_handoff, "ThreadActivity", "typed keypad number to Messages")
+    leave_successful_thread(origin_task)
 
     open_dial("6456", "Milo Key")
     selected_key("Milo Key", "CALL")  # multi-number chooser; never confirm a call
@@ -259,10 +300,12 @@ def test():
     physical_key("BACK")
     wait("Messages-key cancellation retained exact focused T9 row", lambda: focused_label("Milo Key"))
     phone.wait_until("Messages key leaves original query untouched", lambda ui: phone.has_number(ui, "6456"))
+    origin_task = keypad_task()
     selected_key("Milo Key", "ENVELOPE")
     chooser(multi)
     choose_number(multi[1])
     thread_open("Milo Key", multi[1], excluded=(multi[0], "6456"))
+    leave_successful_thread(origin_task)
 
     open_dial("9672", "Zora Key")
     selected_key("Zora Key", "ENVELOPE")
