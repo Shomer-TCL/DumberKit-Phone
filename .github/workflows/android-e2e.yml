@@ -77,6 +77,34 @@ jobs:
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-
             shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-android-e2e-
+      - name: Restore exact immutable public companion fixtures
+        if: ${{ !inputs.features_only }}
+        id: public_fixtures
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/phone-public-companions
+          key: shomer-phone-public-companions-v1-c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61-f70e0196fff24d71534108e075ebdf015a175c2d02e923269a529489e897d86d
+      - name: Precheck both exact public companion assets BEFORE building Phone
+        if: ${{ !inputs.features_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          bash tools/ci/fetch_public_companions.sh "$RUNNER_TEMP/phone-public-companions" "$build_tools"
+      - name: Save verified public companion fixtures
+        if: ${{ !inputs.features_only && github.event_name != 'pull_request' && steps.public_fixtures.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/phone-public-companions
+          key: ${{ steps.public_fixtures.outputs.cache-primary-key }}
+      - name: Precheck ephemeral Android key and actual Messages test signature BEFORE Gradle
+        env:
+          FEATURES_ONLY: ${{ inputs.features_only }}
+        run: |
+          set -euo pipefail
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          bash tools/ci/prepare_message_key_fixture.sh "$RUNNER_TEMP" "$build_tools" "$FEATURES_ONLY"
       - name: Check the hold-message evidence on both themes and QA aggregate guard
         run: |
           python3 tools/ci/test_hold_message.py
@@ -115,7 +143,6 @@ jobs:
           cp "${debug[0]}" "$out/debug.apk"
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           "$build_tools/zipalign" -f 4 "${unsigned[0]}" "$RUNNER_TEMP/aligned.apk"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 -storepass android             -alias test -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=CI test'
           "$build_tools/apksigner" sign --ks "$RUNNER_TEMP/throwaway.p12" --ks-pass pass:android             --out "$out/release-test.apk" "$RUNNER_TEMP/aligned.apk"
           javac -source 11 -target 11 -nowarn -cp "$ANDROID_HOME/platforms/android-36/android.jar"             -d "$RUNNER_TEMP/shomerdump" tools/ci/ShomerDump.java
           "$build_tools/d8" --min-api 30 --lib "$ANDROID_HOME/platforms/android-36/android.jar"             --output "$out/shomerdump.jar" "$RUNNER_TEMP/shomerdump/ShomerDump.class"
@@ -123,53 +150,21 @@ jobs:
             curl -fsSL -o "$out/old.apk"               "https://github.com/$GITHUB_REPOSITORY/releases/download/$OLD_TAG/shomer-phone-${OLD_TAG#v}.apk"
           fi
           if [[ "$FEATURES_ONLY" != true ]]; then
-            # Stable signed companion fixture: public release asset ID and byte hash pinned.
-            # The 0.1.8 and current Contacts candidate use the identical exported raw-detail route.
-            # No signing keys or private share: only Android's public contact provider is exercised.
-            contacts_url='https://github.com/Shomer-TCL/releases/releases/download/com.shomer.contacts-0.1.8/shomer-contacts-0.1.8.apk'
-            contacts_sha='c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61'
-            curl --proto '=https' -fsSL --retry 3 'https://api.github.com/repos/Shomer-TCL/releases/releases/assets/961116846' |
-              jq -e --arg url "$contacts_url" --arg digest "sha256:$contacts_sha" '
-                .id == 961116846 and .name == "shomer-contacts-0.1.8.apk" and
-                .size == 4621197 and .digest == $digest and .browser_download_url == $url' >/dev/null
-            curl --proto '=https' -fsSL --retry 3 "$contacts_url" -o "$out/contacts-public-0.1.8.apk"
-            echo "$contacts_sha  $out/contacts-public-0.1.8.apk" | sha256sum -c -
-            test "$(stat -c%s "$out/contacts-public-0.1.8.apk")" = 4621197
-            "$build_tools/apksigner" verify --print-certs "$out/contacts-public-0.1.8.apk" |
-              grep -F 'certificate SHA-256 digest: 10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda'
-            badging=$("$build_tools/aapt2" dump badging "$out/contacts-public-0.1.8.apk")
-            grep -F "package: name='com.shomer.contacts' versionCode='9' versionName='0.1.8'" <<<"$badging"
-            grep -E "^(minSdkVersion|sdkVersion):'26'$" <<<"$badging"
-            # Actual physical Messages-key trampoline; published original bytes and cert
-            # are verified, then only a scratch copy is re-signed by the SAME ephemeral
-            # CI key as release-test Phone. Neither production key nor Messages build.
-            messages_url='https://github.com/Shomer-TCL/releases/releases/download/com.shomer.messages-0.2.2/shomer-messages-0.2.2.apk'
-            messages_sha='f70e0196fff24d71534108e075ebdf015a175c2d02e923269a529489e897d86d'
-            curl --proto '=https' -fsSL --retry 3 'https://api.github.com/repos/Shomer-TCL/releases/releases/assets/959136466' |
-              jq -e --arg url "$messages_url" --arg digest "sha256:$messages_sha" '
-                .id == 959136466 and .name == "shomer-messages-0.2.2.apk" and
-                .size == 8280638 and .digest == $digest and .browser_download_url == $url' >/dev/null
-            original="$RUNNER_TEMP/messages-public-original.apk"
-            curl --proto '=https' -fsSL --retry 3 "$messages_url" -o "$original"
-            echo "$messages_sha  $original" | sha256sum -c -
-            test "$(stat -c%s "$original")" = 8280638
-            "$build_tools/apksigner" verify --print-certs "$original" |
-              grep -F 'certificate SHA-256 digest: 10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda'
-            badging=$("$build_tools/aapt2" dump badging "$original")
-            grep -F "package: name='com.shomer.messages' versionCode='11' versionName='0.2.2'" <<<"$badging"
-            grep -E "^(minSdkVersion|sdkVersion):'23'$" <<<"$badging"
-            "$build_tools/zipalign" -p -f 4 "$original" "$RUNNER_TEMP/messages-aligned.apk"
-            "$build_tools/apksigner" sign --ks "$RUNNER_TEMP/throwaway.p12" --ks-pass pass:android \
-              --out "$out/messages-key-test.apk" "$RUNNER_TEMP/messages-aligned.apk"
+            # No remote requests here: precheck verified public asset ID, URL,
+            # digest, byte length, signer and package/version before Gradle.
+            public="$RUNNER_TEMP/phone-public-companions"
+            cp "$public/shomer-contacts-0.1.8.apk" "$out/contacts-public-0.1.8.apk"
+            echo "c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61  $out/contacts-public-0.1.8.apk" | sha256sum -c -
+            # Both APKs use the SAME prechecked ephemeral signer. No key,
+            # original Messages APK, or metadata JSON enters the test artifact.
+            cp "$RUNNER_TEMP/messages-key-test.apk" "$out/messages-key-test.apk"
+            cp "$RUNNER_TEMP/messages-key-origin.txt" "$out/messages-key-origin.txt"
             cert() { "$build_tools/apksigner" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print $NF}' | sort -u; }
             phone_cert=$(cert "$out/release-test.apk")
-            test "${#phone_cert}" = 64
+            [[ "$phone_cert" =~ ^[0-9a-f]{64}$ ]]
             test "$(cert "$out/messages-key-test.apk")" = "$phone_cert"
             test "$phone_cert" != '10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda'
-            printf '%s\n' 'asset=959136466' "sha256=$messages_sha" 'size=8280638' \
-              'original_cert=10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda' \
-              "test_cert=$phone_cert" > "$out/messages-key-origin.txt"
-            rm -f "$original" "$RUNNER_TEMP/messages-aligned.apk"
+            grep -Fx "test_cert=$phone_cert" "$out/messages-key-origin.txt"
           fi
           printf '%s\n' "$GITHUB_SHA" > "$out/commit.txt"
           printf '%s\n' "$GITHUB_RUN_ID" > "$out/run.txt"
@@ -244,6 +239,7 @@ jobs:
           if [[ "$SHOMER_CHECKS" == message-key ]]; then
             test -f messages-key-test.apk && test -f messages-key-origin.txt
             grep -Fx 'asset=959136466' messages-key-origin.txt
+            grep -Fx 'size=8280638' messages-key-origin.txt
             grep -Fx 'sha256=f70e0196fff24d71534108e075ebdf015a175c2d02e923269a529489e897d86d' messages-key-origin.txt
             grep -Fx 'original_cert=10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda' messages-key-origin.txt
             tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
