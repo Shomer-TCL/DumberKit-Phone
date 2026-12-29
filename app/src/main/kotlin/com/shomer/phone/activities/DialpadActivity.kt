@@ -200,7 +200,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         lastLookup = null
         suggestionJob?.cancel()
         ++suggestionGeneration
-        applySuggestions(number, emptyList(), null)
+        clearSuggestionsAndDetach()
         PhonePerf.record("dialpad_warm_expired")
         return true
     }
@@ -217,7 +217,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         lastLookup = null
         suggestionJob?.cancel()
         ++suggestionGeneration
-        applySuggestions(number, emptyList(), null)
+        clearSuggestionsAndDetach()
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             when (change) {
                 PhoneContactsIndex.Change.SourceInvalidated -> loadContacts()
@@ -266,6 +266,8 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
         // the typed number holds the focus, ↓ moves into the matching contacts
         binding.dialpadNumber.requestFocusFromTouch()
+        // Never animate a removed contact label across an invalidation.
+        binding.dialpadList.itemAnimator = null
         // the cursor shows only while the keys type into the number
         binding.dialpadNumber.setOnFocusChangeListener { _, _ -> showNumber() }
         addCallSession = savedInstanceState?.getBoolean(STATE_ADD_CALL)
@@ -328,7 +330,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         // expired rows are cleared until their fresh full projection arrives.
         if (shownContacts.isNotEmpty() && (warm == null || shownGeneration != warm.snapshot.generation ||
                 shownContacts.any { (contact, companion) -> companion || contact.isPrivate() })) {
-            applySuggestions(number, emptyList(), null)
+            clearSuggestionsAndDetach()
         }
         if (warm != null) {
             PhonePerf.record("dialpad_warm_public")
@@ -357,8 +359,8 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         PhoneContactsIndex.removeListener(contactsChanged)
         PhoneContactsIndex.removePublicListener(publicContactsReady)
         clearPublicLease()
+        clearSuggestionsAndDetach()
         super.onStop()
-        applySuggestions(number, emptyList(), null)
         rawFocusNeedsUser = false
         homeShortcutDialog?.dismiss()
         homeShortcutDialog = null
@@ -1145,6 +1147,14 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                 applySuggestions(text, result.matches, result.exact?.contact, diff)
             }
         }
+    }
+
+    /** Revocation and real stop must synchronously remove old bound holders,
+     * not queue a range removal while the RecyclerView is GONE. Ordinary
+     * same-generation query updates and transient chooser focus stay untouched. */
+    private fun clearSuggestionsAndDetach() {
+        applySuggestions(number, emptyList(), null)
+        binding.dialpadList.adapter = null
     }
 
     private fun applySuggestions(text: String, filtered: List<PhoneContactsIndex.Entry>, exact: Contact?, diff: androidx.recyclerview.widget.DiffUtil.DiffResult? = null) {

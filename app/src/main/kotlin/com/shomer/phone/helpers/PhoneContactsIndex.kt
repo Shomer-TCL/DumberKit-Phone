@@ -260,7 +260,7 @@ internal object PhoneContactsIndex {
         val prior = latest
         val ready = publicRows?.takeIf { it.policy == wanted }
         val retention = publicRetention?.takeIf { it.policy == wanted && listening }
-        fun publishPublic(retained: PublicRetention, provedAt: Long) {
+        fun publishPublic(retained: PublicRetention, provedAt: Long, retainedReentry: Boolean = false) {
             main.post {
                 if (flight !== request || request.expired || generation != request.generation ||
                     policy(app, currentRegion(app)) != wanted || !listening || !foreground) return@post
@@ -274,6 +274,7 @@ internal object PhoneContactsIndex {
                 publicProofAt = provedAt
                 if (latest == null) recentPublicDialpadSnapshot(app)?.let { warm ->
                     epoch.complete(request.generation, available = true, sameSnapshot = true)
+                    if (retainedReentry) PhonePerf.record("index_public_retained")
                     publicListeners.toList().forEach { it(warm) }
                 }
             }
@@ -434,8 +435,7 @@ internal object PhoneContactsIndex {
             val before = runCatching { app.publicContactRoster(MAX_ROSTER_ROWS, wanted.ignored) }.getOrNull()
             val provedAt = SystemClock.elapsedRealtime()
             if (retention != null && retention.roster == before && currentRegion(app) == wanted.region) {
-                PhonePerf.record("index_public_retained")
-                publishPublic(retention, provedAt)
+                publishPublic(retention, provedAt, retainedReentry = true)
             }
             main.post {
                 if (flight !== request || request.expired) return@post

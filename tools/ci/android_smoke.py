@@ -653,10 +653,16 @@ def large_contact_index_rapid_edits_and_revocation():
     # even when the Phone process itself never dies.
     settle_home()
     assert shell("pidof", PACKAGE).split()[0] == pid, "Phone process died before background provider revision"
-    content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted("Vvx Fixture Background"),
+    background_update = content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted("Vvx Fixture Background"),
             "--where", quoted(f"raw_contact_id={raw} AND mimetype='vnd.android.cursor.item/name'"))
     start("-a", "android.intent.action.DIAL", "-d", "tel:" + target, "-p", PACKAGE)
     def fresh_background_label(ui):
+        if shows(ui, "Vvx Fixture Revised"):
+            print("Background rename provider result:", background_update, flush=True)
+            print("Obsolete synthetic label nodes:", [n.get("resource-id", "") for n in ui
+                  if "Vvx Fixture Revised" in n.get("text", "")], flush=True)
+            print("PhonePerf events:", adb("logcat", "-d", "--pid=" + pid, "-s",
+                  "PhonePerf:D", "*:S").splitlines()[-30:], flush=True)
         assert not shows(ui, "Vvx Fixture Revised"), "Retained index flashed the obsolete background label"
         return has_number(ui, target) and shows(ui, "Vvx Fixture Background")
     wait_until("fresh public label after background provider change", fresh_background_label, seconds=45)

@@ -86,6 +86,13 @@ class PublicContactRoutePolicyTest {
         assertNotEquals(roster, roster.copy(rows = mapOf(42L to live.copy(aggregateId = 18))))
         assertNotEquals(roster, roster.copy(rows = mapOf(42L to live.copy(accountType = "changed"))))
         assertNotEquals(roster, roster.copy(rows = mapOf(42L to live.copy(dataSet = "changed"))))
+        val data = PublicSearchDataRevision(42L, "name", 3L, "digest-a")
+        val exactData = roster.copy(searchData = mapOf(100L to data))
+        assertNotEquals(exactData, exactData.copy(searchData = mapOf(100L to data.copy(version = 4))))
+        // Even if a device leaves the raw row and Data version unchanged, a
+        // different name/number digest must invalidate the retained lookup.
+        assertNotEquals(exactData, exactData.copy(searchData = mapOf(100L to data.copy(digest = "digest-b"))))
+        assertNotEquals(exactData, exactData.copy(searchData = emptyMap()))
         val removed = live.copy(rawId = 43, deleted = true)
         assertTrue(roster.matchesIndexedRows(mapOf(42L to live, 43L to removed), emptySet()))
         assertFalse(roster.matchesIndexedRows(mapOf(42L to live, 43L to removed.copy(deleted = false)), emptySet()))

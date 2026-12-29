@@ -25,6 +25,8 @@ import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.contacts.Contact
 import java.util.WeakHashMap
+import java.security.MessageDigest
+import android.util.Base64
 
 /** Raw IDs are meaningful only in their original Android provider namespace/aggregate. */
 internal data class PublicContactOwner(
@@ -69,10 +71,16 @@ internal fun <T : Any> verifiedPublicCandidates(candidates: List<PublicContactCa
             }
         }
 
-/** Complete, bounded metadata roster: additions as well as deletions, account/source
- * changes and raw versions invalidate the retained index. No contact Data fields are read. */
+/** Exact public search-data proof. Only the row identity, version and digest
+ * survive the cursor; never cache additional raw name or phone values. */
+internal data class PublicSearchDataRevision(val rawId: Long, val mime: String,
+    val version: Long, val digest: String)
+
+/** Complete, bounded roster: additions/deletions, account/source changes and
+ * raw Data revisions invalidate the retained index. */
 internal data class PublicContactRoster(
-    val sources: Set<String>, val rows: Map<Long, PublicContactOwner.LiveRaw>
+    val sources: Set<String>, val rows: Map<Long, PublicContactOwner.LiveRaw>,
+    val searchData: Map<Long, PublicSearchDataRevision> = emptyMap()
 ) {
     fun matchesIndexedRows(proof: Map<Long, PublicContactOwner.LiveRaw>, ignored: Set<String>): Boolean =
         proof.all { (id, row) ->
@@ -126,8 +134,48 @@ internal fun Context.publicContactRoster(maxRows: Int, ignored: Set<String>): Pu
                 accountName, accountType, cursor.getLong(4), false, cursor.getString(6))
         }
     }
+    // RawContacts.VERSION is not by itself an exact proof of the actual
+    // search inputs across providers. Bind the retained lookup to the name,
+    // organization, nickname and phone Data rows (including normalized phone).
+    // The query contains only these MIME kinds and the cursor's values for an
+    // excluded raw ID are never read or retained. A failed/oversize proof
+    // disables retention instead of admitting a partial roster.
+    val searchData = HashMap<Long, PublicSearchDataRevision>()
+    val searchKinds = arrayOf(CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
+        CommonDataKinds.Organization.CONTENT_ITEM_TYPE, CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
+        CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+    val digest = MessageDigest.getInstance("SHA-256")
+    checkNotNull(contentResolver.query(Data.CONTENT_URI,
+        arrayOf(Data._ID, Data.RAW_CONTACT_ID, Data.DATA_VERSION, Data.MIMETYPE,
+            Data.DATA1, Data.DATA2, Data.DATA3, Data.DATA4, Data.DATA5, Data.DATA6),
+        "${Data.MIMETYPE} IN (${searchKinds.joinToString(",") { "?" }})", searchKinds, null)).use { cursor ->
+        while (cursor.moveToNext()) {
+            check(!cursor.isNull(1))
+            val rawId = cursor.getLong(1)
+            if (rawId !in rows) continue
+            check(searchData.size < maxRows * 4 && !cursor.isNull(0) && !cursor.isNull(2))
+            val id = cursor.getLong(0)
+            val mime = checkNotNull(cursor.getString(3))
+            check(id > 0 && id !in searchData && mime in searchKinds)
+            digest.reset()
+            for (column in 4..9) {
+                val value = cursor.getString(column)
+                // Length framing distinguishes null, empty, and different
+                // field boundaries. Do not retain the bytes, only the digest.
+                if (value == null) digest.update(0.toByte()) else {
+                    check(value.length <= 8192)
+                    val bytes = value.toByteArray(Charsets.UTF_8)
+                    digest.update(1.toByte())
+                    for (shift in 24 downTo 0 step 8) digest.update((bytes.size ushr shift).toByte())
+                    digest.update(bytes)
+                }
+            }
+            searchData[id] = PublicSearchDataRevision(rawId, mime, cursor.getLong(2),
+                Base64.encodeToString(digest.digest(), Base64.NO_WRAP))
+        }
+    }
     check(canReadPublicContacts())
-    return PublicContactRoster(sources, rows)
+    return PublicContactRoster(sources, rows, searchData)
 }
 
 /** Narrow provider membership/version proof, never rich Data fields. Batch only requested
