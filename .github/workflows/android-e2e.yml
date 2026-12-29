@@ -15,6 +15,10 @@ on:
         description: 'Run only phone-features'
         type: boolean
         default: false
+      retest_pinned_companion_focus:
+        description: 'Retest ONLY the three recorded failed 5e groups using their exact retained APKs (no build)'
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
   push:
@@ -33,7 +37,7 @@ permissions:
 jobs:
   build:
     name: Build Phone QA APKs and fixtures once
-    if: ${{ !inputs.retest_pinned_fake_line }}
+    if: ${{ !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -282,7 +286,7 @@ jobs:
     name: Require all planned Phone QA groups
     runs-on: ubuntu-24.04
     needs: [build, android-11]
-    if: ${{ always() && !inputs.retest_pinned_fake_line }}
+    if: ${{ always() && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -314,7 +318,7 @@ jobs:
 
   retest-fake-line:
     name: Pinned original APK / fake-line-only retest (not full QA)
-    if: ${{ inputs.retest_pinned_fake_line }}
+    if: ${{ inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -389,3 +393,134 @@ jobs:
             ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
           retention-days: 7
+
+
+  retest-pinned-companion-focus:
+    name: Pinned 5e companion retest / ${{ matrix.group }}
+    if: ${{ inputs.retest_pinned_companion_focus }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        group: [features-debug, public-details-joint, message-key]
+    env:
+      ANDROID_SERIAL: emulator-5554
+      SHOMER_CHECKS: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prove fixture-only delta and exact original seven successful plus three failed groups
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_TAG: ${{ inputs.old_tag }}
+          FEATURES_ONLY: ${{ inputs.features_only }}
+          OLD_RETEST: ${{ inputs.retest_pinned_fake_line }}
+        run: |
+          set -euo pipefail
+          [[ -z "$OLD_TAG" && "$FEATURES_ONLY" != true && "$OLD_RETEST" != true ]]
+          base=5e2dd52977738bed07beefc07e4bf46cb8514098
+          git merge-base --is-ancestor "$base" HEAD
+          git diff --no-renames --name-only "$base" HEAD | while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/android-e2e.yml|tools/ci/public_detail_joint.py|tools/ci/message_key_joint.py|tools/ci/check_pinned_focus_retest.py) ;;
+              *) echo "Not an approved fixture-only change: $path" >&2; exit 1 ;;
+            esac
+          done
+          python3 tools/ci/check_pinned_focus_retest.py --self-test
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52427866318" > "$RUNNER_TEMP/original-run.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/52427866318/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/original-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52427866318/artifacts?name=phone-e2e-inputs" > "$RUNNER_TEMP/original-artifact.json"
+          python3 tools/ci/check_pinned_focus_retest.py original "$RUNNER_TEMP/original-run.json" "$RUNNER_TEMP/original-jobs.json" "$RUNNER_TEMP/original-artifact.json"
+      - name: Download and verify original immutable 5e APK fixture ZIP (no Gradle or signing)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phone-e2e-inputs"
+          mkdir -p "$out"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18105434210/zip" > "$RUNNER_TEMP/phone-e2e-original.zip"
+          echo "cfaedcf0c4132afe949d81034d6475204ad4ce8918b9a1805ade8fe6c2a63f3e  $RUNNER_TEMP/phone-e2e-original.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/phone-e2e-original.zip" -d "$out"
+          cd "$out"
+          test "$(cat commit.txt)" = 5e2dd52977738bed07beefc07e4bf46cb8514098
+          test "$(cat run.txt)" = 52427866318
+          sha256sum -c SHA256SUMS
+          cmp SHA256SUMS <(sha256sum -- *.apk shomerdump.jar commit.txt run.txt messages-key-origin.txt)
+          test -f debug.apk && test -f release-test.apk && test -f shomerdump.jar
+          test -f contacts-public-0.1.8.apk && test -f messages-key-test.apk && test -f messages-key-origin.txt
+          grep -Fx 'c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61  contacts-public-0.1.8.apk' SHA256SUMS
+          grep -Fx 'asset=959136466' messages-key-origin.txt
+          grep -Fx 'size=8280638' messages-key-origin.txt
+          grep -Fx 'sha256=f70e0196fff24d71534108e075ebdf015a175c2d02e923269a529489e897d86d' messages-key-origin.txt
+          grep -Fx 'original_cert=10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda' messages-key-origin.txt
+          grep -Fx 'test_cert=af27ddbb1218127b71eb0f36d0652961a29c0c0665271e8b45766e400e134ae7' messages-key-origin.txt
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          cert() { "$tools/apksigner" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print $NF}' | sort -u; }
+          test "$(cert release-test.apk)" = af27ddbb1218127b71eb0f36d0652961a29c0c0665271e8b45766e400e134ae7
+          test "$(cert messages-key-test.apk)" = af27ddbb1218127b71eb0f36d0652961a29c0c0665271e8b45766e400e134ae7
+          echo "QA_INPUTS=$out" >> "$GITHUB_ENV"
+      - name: Put Android tools on PATH
+        run: |
+          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
+            printf '%s\n' "$d" >> "$GITHUB_PATH"
+          done
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          mkdir -p "$HOME/.android/avd"
+          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
+      - name: Restore exact Android 11 system image
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
+          key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
+      - name: Install missing emulator dependencies with bounded retry
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sdkmanager 'emulator' 'system-images;android-30;default;x86_64'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Exercise only this recorded failed group on exact original APKs
+        run: bash tools/ci/android-e2e.sh
+      - name: Keep pinned native retest diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phone-pinned5e-${{ matrix.group }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/phone-features
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  all-pinned-companion-focus:
+    name: Require exact retained Phone QA evidence
+    if: ${{ always() && inputs.retest_pinned_companion_focus }}
+    needs: [retest-pinned-companion-focus]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RETEST: ${{ needs.retest-pinned-companion-focus.result }}
+        run: |
+          set -euo pipefail
+          test "$RETEST" = success
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52427866318" > "$RUNNER_TEMP/original-run.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/52427866318/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/original-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52427866318/artifacts?name=phone-e2e-inputs" > "$RUNNER_TEMP/original-artifact.json"
+          python3 tools/ci/check_pinned_focus_retest.py original "$RUNNER_TEMP/original-run.json" "$RUNNER_TEMP/original-jobs.json" "$RUNNER_TEMP/original-artifact.json"
+          for attempt in 1 2 3; do
+            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/current-jobs.json" &&
+              python3 tools/ci/check_pinned_focus_retest.py current "$RUNNER_TEMP/current-jobs.json"; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1

@@ -72,37 +72,71 @@ def seed(label, number, organization=False, groupable=False):
     return raw
 
 
-def focus_exact_result(label):
-    def row_focused():
-        phone.shell("rm", "-f", phone.DUMP_PATH)
-        if "dumped to" not in phone.dump_screen():
-            return False
-        root = ET.fromstring(phone.adb("exec-out", "cat", phone.DUMP_PATH))
-        return any(n.get("package") == phone.PACKAGE and n.get("focused") == "true" and
-                   any(child.get("resource-id", "").endswith(":id/item_contact_name") and child.get("text") == label
-                       for child in n.iter("node"))
-                   for n in root.iter("node"))
+def focus_tree(why):
+    phone.shell("rm", "-f", phone.DUMP_PATH)
+    assert "dumped to" in phone.dump_screen()
+    root = ET.fromstring(phone.adb("exec-out", "cat", phone.DUMP_PATH))
+    print("Focus evidence", why, [
+        (n.get("resource-id"), n.get("class"), n.get("text"), n.get("focusable"),
+         n.get("focused"), n.get("selected"), n.get("bounds"))
+        for n in root.iter("node") if n.get("package") == phone.PACKAGE
+    ], flush=True)
+    print("Window focus", [line.strip() for line in phone.shell("dumpsys", "window").splitlines()
+                           if any(x in line for x in ("mCurrentFocus", "mFocusedApp", "mInTouchMode"))], flush=True)
+    return root
 
-    # Wait for the actual bound row rather than the RecyclerView container, which
-    # can exist before initial layout/diff settles. Never press OK on input.
+
+def raw_focused(root, typed):
+    return any(n.get("package") == phone.PACKAGE and n.get("resource-id", "").endswith(":id/dialpad_number") and
+               n.get("focused") == "true" and phone.digits(n.get("text", "")) == typed
+               for n in root.iter("node"))
+
+
+def row_focused(root, label):
+    return any(n.get("package") == phone.PACKAGE and n.get("focused") == "true" and
+               n.get("resource-id", "").endswith(":id/item_contact_frame") and
+               any(child.get("resource-id", "").endswith(":id/item_contact_name") and child.get("text") == label
+                   for child in n.iter("node"))
+               for n in root.iter("node"))
+
+
+def focus_exact_result(label, typed):
+    # The original direct am-start fixture never entered physical keypad mode
+    # (number field focusableInTouchMode=false). Explicit UP is a real user
+    # navigation, not a touch/selection shortcut. If it fails, retain failure.
     phone.wait_until("actual exact contact row bound", lambda ui:
-                     any(n.get("text") == label for n in phone.resource(ui, "item_contact_name")))
+                     phone.has_number(ui, typed) and any(n.get("text") == label for n in phone.resource(ui, "item_contact_name")))
+    root = focus_tree("direct dial entry")
+    for _ in range(3):
+        if raw_focused(root, typed):
+            break
+        print("KEYCODE_DPAD_UP to acquire typed field", flush=True)
+        phone.key("DPAD_UP")
+        time.sleep(.35)
+        root = focus_tree("after physical UP")
+    assert raw_focused(root, typed), "Physical UP could not obtain the exact typed field"
     for _ in range(4):
-        if row_focused():
-            return
-        ui = phone.snapshot()
-        if any(n.get("focused") == "true" for n in phone.number_field(ui)) or any(
-                n.get("focused") == "true" and n.get("resource-id", "").endswith(":id/item_contact_frame") for n in ui):
-            phone.key("DPAD_DOWN")
-        time.sleep(0.25)
-    wait("exact contact row owns focus before OK", row_focused, timeout=4)
+        if row_focused(root, label):
+            break
+        assert any(n.get("resource-id", "").endswith(":id/item_contact_name") and n.get("text") == label
+                   for n in root.iter("node")), "Exact target disappeared before key"
+        assert raw_focused(root, typed) or any(n.get("package") == phone.PACKAGE and
+                   n.get("resource-id", "").endswith(":id/item_contact_frame") and n.get("focused") == "true"
+                   for n in root.iter("node")), "Unknown focus owner; never send OK"
+        print("KEYCODE_DPAD_DOWN toward exact contact row", flush=True)
+        phone.key("DPAD_DOWN")
+        time.sleep(.35)
+        root = focus_tree("after physical DOWN")
+    assert row_focused(root, label), "Physical DOWN did not obtain exact selected contact row; no OK sent"
+    print("PASS exact contact row owns physical focus before OK", label, flush=True)
 
 
 def open_card(raw, number, label, expected_other=None):
     phone.start("-a", "android.intent.action.DIAL", "-d", "tel:" + number, "-p", phone.PACKAGE)
     phone.wait_until("dialpad with an exact suggestion", lambda ui:
                      phone.has_number(ui, number) and phone.resource(ui, "dialpad_list"))
-    focus_exact_result(label)
+    focus_exact_result(label, number)
+    print("KEYCODE_DPAD_CENTER on exact contact row", flush=True)
     phone.key("DPAD_CENTER")
     expect_card(raw, number, expected_other)
 
@@ -134,7 +168,8 @@ def open_case_variant(label, raw, number, other):
                      lambda ui: phone.has_number(ui, "2273") and
                      any(n.get("text") == "Case Fixture" for n in ui) and
                      any(n.get("text") == "case fixture" for n in ui))
-    focus_exact_result(label)
+    focus_exact_result(label, "2273")
+    print("KEYCODE_DPAD_CENTER on exact case contact row", flush=True)
     phone.key("DPAD_CENTER")
     expect_card(raw, number, other)
 

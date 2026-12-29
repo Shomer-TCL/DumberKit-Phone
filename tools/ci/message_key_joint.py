@@ -36,8 +36,9 @@ def wait(what, condition, seconds=35):
     print("Top activity:", [x.strip() for x in phone.shell("dumpsys", "activity", "activities").splitlines()
                             if "topResumedActivity" in x or "mResumedActivity" in x], flush=True)
     try:
-        print([(n.get("package"), n.get("resource-id"), n.get("text"), n.get("focused"))
-               for n in nodes().iter("node") if n.get("text")], flush=True)
+        print([(n.get("package"), n.get("resource-id"), n.get("class"), n.get("text"),
+                n.get("focusable"), n.get("focused"), n.get("selected"), n.get("bounds"))
+               for n in nodes().iter("node")], flush=True)
     except Exception:
         pass
     raise AssertionError(what)
@@ -69,8 +70,10 @@ def seed(label, *numbers):
 
 def focused_label(label):
     for node in nodes().iter("node"):
-        if node.get("package") == phone.PACKAGE and node.get("focused") == "true" and any(
-                child.get("text") == label for child in node.iter("node")):
+        if (node.get("package") == phone.PACKAGE and node.get("focused") == "true" and
+                node.get("resource-id", "").endswith(":id/item_contact_frame") and any(
+                    child.get("resource-id", "").endswith(":id/item_contact_name") and child.get("text") == label
+                    for child in node.iter("node"))):
             return True
     return False
 
@@ -81,19 +84,64 @@ def input_focused(typed):
                for n in nodes().iter("node"))
 
 
+def focus_evidence(why):
+    root = nodes()
+    print("Focus evidence", why, [
+        (n.get("resource-id"), n.get("class"), n.get("text"), n.get("focusable"),
+         n.get("focused"), n.get("selected"), n.get("bounds"))
+        for n in root.iter("node") if n.get("package") == phone.PACKAGE
+    ], flush=True)
+    print("Window focus", [line.strip() for line in phone.shell("dumpsys", "window").splitlines()
+                           if any(x in line for x in ("mCurrentFocus", "mFocusedApp", "mInTouchMode"))], flush=True)
+
+
+def physical_key(name):
+    print("KEYCODE_" + name, flush=True)
+    phone.key(name)
+
+
+def selected_key(label, name):
+    focus_evidence("immediately before exact selected hardware action")
+    assert focused_label(label), "Exact selected row lost before hardware action; refusing raw fallback"
+    physical_key(name)
+
+
+def typed_key(typed, name):
+    focus_evidence("immediately before exact raw hardware action")
+    assert input_focused(typed), "Exact typed field lost before raw hardware action"
+    physical_key(name)
+
+
 def open_dial(typed, label=None, selected=True):
-    phone.start("-f", "0x10008000", "-a", "android.intent.action.DIAL", "-d", "tel:" + typed, "-p", phone.PACKAGE)
-    phone.wait_until("exact typed query and requested suggestion", lambda ui:
-        phone.has_number(ui, typed) and (label is None or any(n.get("text") == label for n in ui)))
-    wait("actual typed field focus", lambda: input_focused(typed))
+    # Start Phone itself, then navigate with actual physical digits. A direct
+    # shell ACTION_DIAL launch left the emulator outside real keypad focus.
+    phone.shell("am", "force-stop", phone.PACKAGE)
+    phone.launcher()
+    phone.wait_until("Phone Main ready for genuine physical digit", lambda ui:
+                     bool(phone.resource(ui, "main_dialpad")))
+    # Exit emulator touch mode through actual D-pad navigation before digit
+    # injection, as a user operates the real hardware keypad.
+    physical_key("DPAD_UP")
+    focus_evidence("Main after physical navigation, before first digit")
+    physical_key(typed[0])
+    phone.wait_until("first digit reached Dialpad before remaining physical keys", lambda ui:
+                     phone.has_number(ui, typed[0]))
+    for digit in typed[1:]:
+        physical_key(digit)
+    phone.wait_until("exact typed query and actual requested row label", lambda ui:
+                     phone.has_number(ui, typed) and (label is None or any(
+                         n.get("text") == label for n in phone.resource(ui, "item_contact_name"))))
+    focus_evidence("after real keypad typing")
+    wait("actual typed field focus after physical Main entry/digits", lambda: input_focused(typed))
     if selected:
         assert label is not None
         for _ in range(4):
             if focused_label(label):
                 break
-            if input_focused(typed):
-                phone.key("DPAD_DOWN")
-            time.sleep(.25)
+            assert input_focused(typed), "Raw field not focused before DOWN; no action key sent"
+            physical_key("DPAD_DOWN")
+            time.sleep(.35)
+            focus_evidence("after physical DOWN to selected contact")
         wait("exact contact row focused before hardware key", lambda: focused_label(label))
 
 
@@ -159,6 +207,9 @@ def test():
     query = phone.shell("cmd", "package", "query-activities", "--brief", "-a", "android.intent.action.MAIN",
                         "-c", "android.intent.category.APP_EMAIL")
     assert MSG in query and "MessageKeyActivity" in query, query
+    # Emulator-only role assignment avoids the first-run default dialer prompt
+    # during the real Main→physical digit entry; never place a call.
+    phone.shell("cmd", "role", "add-role-holder", "android.app.role.DIALER", phone.PACKAGE)
     phone.start("-n", MSG + "/.ui.MainActivity")
     time.sleep(2)
     phone.shell("am", "force-stop", MSG)  # the first physical key exercises cold trampoline admission
@@ -172,19 +223,19 @@ def test():
     gone_raw = seed("Vera Key", vanished)
 
     open_dial("5233", "Jade Key")
-    phone.key("ENVELOPE")
+    selected_key("Jade Key", "ENVELOPE")
     thread_open("Jade Key", single, excluded=("5233",))
 
     # Explicit raw entry remains raw even after a contact-owned handoff.
     raw = "2025550193"
     open_dial(raw, selected=False)
-    phone.key("ENVELOPE")
+    typed_key(raw, "ENVELOPE")
     thread_open(raw, raw)
 
     open_dial("6456", "Milo Key")
-    phone.key("CALL")  # multi-number chooser; never confirm a call
+    selected_key("Milo Key", "CALL")  # multi-number chooser; never confirm a call
     chooser(multi)
-    phone.key("BACK")
+    physical_key("BACK")
     wait("green-key cancellation retained exact focused T9 row", lambda: focused_label("Milo Key"))
     phone.wait_until("green key leaves original query untouched", lambda ui: phone.has_number(ui, "6456"))
 
@@ -196,21 +247,21 @@ def test():
     wait("stale green key release did not open chooser or call", lambda: input_focused("6456"))
     no_thread_or_new_addresses(before)
     assert not re.search(r"mCallState=[12]\b", phone.shell("dumpsys", "telephony.registry"))
-    phone.key("DPAD_DOWN")
+    physical_key("DPAD_DOWN")
     wait("reselected exact row after canceled key gesture", lambda: focused_label("Milo Key"))
 
-    phone.key("ENVELOPE")
+    selected_key("Milo Key", "ENVELOPE")
     chooser(multi)
-    phone.key("BACK")
+    physical_key("BACK")
     wait("Messages-key cancellation retained exact focused T9 row", lambda: focused_label("Milo Key"))
     phone.wait_until("Messages key leaves original query untouched", lambda ui: phone.has_number(ui, "6456"))
-    phone.key("ENVELOPE")
+    selected_key("Milo Key", "ENVELOPE")
     chooser(multi)
     choose_number(multi[1])
     thread_open("Milo Key", multi[1], excluded=(multi[0], "6456"))
 
     open_dial("9672", "Zora Key")
-    phone.key("ENVELOPE")
+    selected_key("Zora Key", "ENVELOPE")
     chooser(stale)
     before = addresses()
     phone.content("delete", "--uri", DATA, "--where", phone.quoted(
@@ -229,10 +280,10 @@ def test():
     phone.content("delete", "--uri", RAW + "/" + str(gone_raw))
     phone.wait_until("obsolete selected row removed", lambda ui:
         phone.has_number(ui, "8372") and not any(n.get("text") == "Vera Key" for n in ui))
-    phone.key("ENVELOPE")
+    physical_key("ENVELOPE")
     no_thread_or_new_addresses(before)
     # A real stopped screen clears the old draft/selection (privacy behavior unchanged).
-    phone.key("HOME")
+    physical_key("HOME")
     open_dial("2025550194", selected=False)
     assert not any(n.get("text") == "Vera Key" for n in nodes().iter("node"))
     print("Actual signature-protected hardware message key, focus and stale selection regression passed.", flush=True)
