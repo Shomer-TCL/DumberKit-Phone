@@ -28,7 +28,7 @@ internal fun SimpleActivity.chooseContactRecipientNumbers(
     onCancel: () -> Unit = {}, action: (String) -> Unit
 ): DpadRadioGroupDialog? {
     val choices = numbers.mapNotNull { phone ->
-        val number = ContactNumberChoicePolicy.resolve(phone.value, phone.normalizedNumber, smsOnly)
+        val number = ContactNumberChoicePolicy.resolve(phone.value, phone.normalized, smsOnly)
             ?: return@mapNotNull null
         // What is shown is exactly what the requested action will receive.
         val label = getPhoneNumberTypeText(phone.type, phone.label.orEmpty())

@@ -77,8 +77,10 @@ jobs:
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-
             shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-android-e2e-
-      - name: Check the hold-message evidence on both themes
-        run: python3 tools/ci/test_hold_message.py
+      - name: Check the hold-message evidence on both themes and QA aggregate guard
+        run: |
+          python3 tools/ci/test_hold_message.py
+          python3 tools/ci/check_qa_aggregate.py --self-test
       - name: Build and check the FOSS APKs once
         env:
           FEATURES_ONLY: ${{ inputs.features_only }}
@@ -286,7 +288,11 @@ jobs:
     needs: [build, android-11]
     if: ${{ always() && !inputs.retest_pinned_fake_line }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - env:
+          GH_TOKEN: ${{ github.token }}
           BUILD: ${{ needs.build.result }}
           GROUPS: ${{ needs.android-11.result }}
           PLAN: ${{ needs.build.outputs.groups }}
@@ -294,19 +300,20 @@ jobs:
           OLD_TAG: ${{ inputs.old_tag }}
         run: |
           set -euo pipefail
-          test "$BUILD" = success && test "$GROUPS" = success
-          python3 - <<'PYCODE'
-          import json, os
-          required = ["features-debug", "features-debug-fake-line", "features-release"]
-          if os.environ["FEATURES_ONLY"] != "true":
-              required += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies", "public-details-joint", "message-key"]
-              assert len(required) == 10
-          if os.environ["OLD_TAG"]:
-              required += ["features-old"]
-          actual = json.loads(os.environ["PLAN"])
-          assert actual == required, (actual, required)
-          print("Required native groups passed:", ", ".join(required))
-          PYCODE
+          # Separate tests: a failing first command in an && list does not
+          # trigger bash errexit. Both dependencies must actually succeed.
+          test "$BUILD" = success
+          test "$GROUPS" = success
+          # Include previous successful jobs on failed-job-only reruns, but
+          # require the latest result for each exact named group on this tree.
+          for attempt in 1 2 3; do
+            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/phone-qa-jobs.json" &&
+              python3 tools/ci/check_qa_aggregate.py "$RUNNER_TEMP/phone-qa-jobs.json"; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
 
 
   retest-fake-line:
