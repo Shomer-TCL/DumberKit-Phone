@@ -251,21 +251,61 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private val outgoingUiHandoff = OutgoingUiHandoff()
     private val callStarted get() = outgoingUiHandoff.owns(draftRevision)
     private val outgoingUiHandler = Handler(Looper.getMainLooper())
-    private val awaitCallScreen = Runnable {
-        if (callStarted && !isFinishing && !isDestroyed &&
-            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            // A delayed/declined direct Telecom UI request must not strand the
-            // keypad or expose Home. Reopen an actual known call once, otherwise
-            // release the gate only when Telecom confirms no call is underway.
-            if (CallManager.hasActiveCall()) {
-                if (hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-                    runCatching { startActivity(CallActivity.getStartIntent(this)) }
-            } else {
-                val inCall = runCatching {
-                    getSystemService(android.telecom.TelecomManager::class.java)?.isInCall
-                }.getOrNull()
-                if (inCall == false) outgoingUiHandoff.clear()
+    private var outgoingRecoveryAt = 0L
+    private var outgoingRecoveryChecks = 0
+    private var outgoingRecoveryOpened = false
+    private var outgoingRecoveryHinted = false
+    private val awaitCallScreen = object : Runnable {
+        override fun run() {
+            if (!callStarted || isFinishing || isDestroyed ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+            if (!recoverSubmittedCall()) return
+            // One bounded period of automatic checks, not a service/persistent
+            // poll. A later focus/entry or explicit key can check again.
+            if (++outgoingRecoveryChecks < 10) outgoingUiHandler.postDelayed(this, 2_000L)
+        }
+    }
+
+    private fun clearOutgoingUiHandoff() {
+        outgoingUiHandoff.clear()
+        outgoingUiHandler.removeCallbacks(awaitCallScreen)
+        outgoingRecoveryAt = 0L
+        outgoingRecoveryChecks = 0
+        outgoingRecoveryOpened = false
+        outgoingRecoveryHinted = false
+    }
+
+    /** Return true while placement remains accepted but the real screen has
+     * not covered us. Unknown/active Telecom state never permits a retry. */
+    private fun recoverSubmittedCall(): Boolean {
+        if (!callStarted) return false
+        if (SystemClock.elapsedRealtime() < outgoingRecoveryAt) return true
+        val resumed = hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (CallManager.hasActiveCall()) {
+            if (resumed && !outgoingRecoveryOpened) {
+                outgoingRecoveryOpened = true
+                runCatching { startActivity(CallActivity.getStartIntent(this)) }
             }
+        } else {
+            val inCall = runCatching {
+                getSystemService(android.telecom.TelecomManager::class.java)?.isInCall
+            }.getOrNull()
+            if (inCall == false) {
+                clearOutgoingUiHandoff()
+                return false
+            }
+        }
+        if (resumed && outgoingRecoveryChecks >= 9 && !outgoingRecoveryHinted) {
+            outgoingRecoveryHinted = true
+            toast(R.string.port_call_handoff_wait)
+        }
+        return true
+    }
+
+    private fun recoverOnReturn() {
+        if (callStarted && SystemClock.elapsedRealtime() >= outgoingRecoveryAt) {
+            outgoingUiHandler.removeCallbacks(awaitCallScreen)
+            outgoingUiHandler.post(awaitCallScreen)
         }
     }
     private val cursorHandler = Handler(Looper.getMainLooper())
@@ -359,6 +399,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         }
         loadContacts()
         updateSuggestions(number)
+        recoverOnReturn()
     }
 
     private fun updateColors() {
@@ -421,8 +462,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         rawFocusNeedsUser = false
         val generation = ++entryGeneration
         draftRevision++
-        outgoingUiHandoff.clear()
-        outgoingUiHandler.removeCallbacks(awaitCallScreen)
+        clearOutgoingUiHandoff()
         localComposition.reset()
         homeShortcutDialog?.dismiss()
         homeShortcutDialog = null
@@ -463,6 +503,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         val key = OpeningDigitKey.from(event)
         val fresh = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         if (fresh) {
+            if (callStarted && event.keyCode != KeyEvent.KEYCODE_BACK) recoverSubmittedCall()
             pendingPublicAction = null
             resetMessageHandoff()
             cancelMessageAction()
@@ -660,7 +701,9 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         when (keyCode) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DEL -> {
                 if (event.isTracking && !event.isCanceled && !backLongPressed) {
-                    if (number.isEmpty()) {
+                    if (number.isEmpty() || (callStarted && keyCode == KeyEvent.KEYCODE_BACK)) {
+                        // Explicit Back can leave the accepted call safely;
+                        // it does not cancel or repeat Telecom placement.
                         finish()
                     } else {
                         setNumber(number.dropLast(1))
@@ -976,6 +1019,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     /** The menu works on the focused suggestion when there is one, else on the typed number. */
     private fun showMenu() {
+        if (callStarted) return
         val suggestion = (focusedTarget() ?: return).suggestion
         val contact = suggestion?.contact
         val typedNumber = number
@@ -1065,6 +1109,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         if (hasFocus && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             resetMessageHandoff()
             if (resumeContactFocus != null) updateSuggestions(number)
+            recoverOnReturn()
         }
     }
 
@@ -1289,6 +1334,10 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                     OutgoingUiHandoff.Acceptance.STALE -> Unit
                     OutgoingUiHandoff.Acceptance.CLOSE_STOPPED -> finish()
                     OutgoingUiHandoff.Acceptance.KEEP_VISIBLE -> {
+                        outgoingRecoveryAt = SystemClock.elapsedRealtime() + 8_000L
+                        outgoingRecoveryChecks = 0
+                        outgoingRecoveryOpened = false
+                        outgoingRecoveryHinted = false
                         outgoingUiHandler.removeCallbacks(awaitCallScreen)
                         outgoingUiHandler.postDelayed(awaitCallScreen, 8_000L)
                     }
@@ -1343,7 +1392,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             telecomManager.placeCall(Uri.fromParts(android.telecom.PhoneAccount.SCHEME_VOICEMAIL, "", null), Bundle())
             submitted()
         } catch (e: Exception) {
-            outgoingUiHandoff.clear()
+            clearOutgoingUiHandoff()
             toast(R.string.port_voicemail_failed)
         }
     }

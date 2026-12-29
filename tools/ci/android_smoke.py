@@ -225,9 +225,10 @@ def assert_no_home_resume(marker, target, what):
     lines = result.splitlines()
     assert marker in lines, "Activity event boundary lost before checking " + what
     current = lines[lines.index(marker) + 1:]
-    home = home_package() + "/"
+    home = home_package()
     assert any(target in line for line in current), (what, "destination resume not recorded", current)
-    assert not any(home in line for line in current), (what, "Home resumed during handoff", current)
+    assert not any(home + "/" in line or home + "." in line for line in current), (
+        what, "Home resumed during handoff", current)
     print("PASS: no Android Home activity resume during " + what, flush=True)
 
 

@@ -11,4 +11,5 @@
     <string name="port_call_confirm_display">%1$s (%2$s)</string>
     <string name="port_call_choose_account_for">Choose line for %1$s</string>
     <string name="port_call_account_label">Calling account</string>
+    <string name="port_call_handoff_wait">Call submitted. Wait for the call screen, or press Back to leave the keypad.</string>
 </resources>
