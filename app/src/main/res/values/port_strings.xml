@@ -102,6 +102,8 @@
     <string name="port_answer_with_any">Any key (End, Back, Menu and volume keep their jobs)</string>
     <!-- flip -->
     <string name="port_flip_open_answer">Open flip to answer</string>
+    <string name="port_flip_native_sync_failed">Could not update the TCL system flip-answer setting. Opening the flip may still follow the system setting.</string>
+    <string name="port_flip_native_sync_ok">TCL system flip-answer setting synchronized.</string>
     <string name="port_flip_close_end">Close flip to end the call</string>
     <string name="port_flip_close_end_off">Off</string>
     <string name="port_flip_close_end_always">Always</string>

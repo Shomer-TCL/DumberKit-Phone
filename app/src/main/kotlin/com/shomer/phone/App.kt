@@ -4,6 +4,7 @@ import android.app.Activity
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
 import com.shomer.phone.helpers.RecentsCache
+import com.shomer.phone.helpers.NativeFlipOpenAnswer
 import com.shomer.phone.helpers.MessageKey
 import com.shomer.phone.helpers.PhoneTaskScreens
 import com.shomer.phone.helpers.TclMenuBar
@@ -62,6 +63,8 @@ class App : FossifyApp() {
 
     override fun onCreate() {
         super.onCreate()
+        // Migrate the existing private switch into TCL Telecom at process start, including boot/update.
+        NativeFlipOpenAnswer.syncPreference(this)
         // Commons' check for old installs with an orange icon switches the icon to green, never wanted here
         baseConfig.wasOrangeIconChecked = true
         useSystemThemeByDefault()

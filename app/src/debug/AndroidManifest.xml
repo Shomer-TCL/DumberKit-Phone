@@ -16,6 +16,9 @@
             </intent-filter>
         </service>
 
+        <!-- adb's shell user holds DUMP; synthetic emulator finding only, absent from release. -->
+        <receiver android:name="com.shomer.phone.testing.NativeFlipAnswerFixtureReceiver"
+            android:exported="true" android:permission="android.permission.DUMP" />
         <!-- adb's shell user holds DUMP, other apps don't -->
         <receiver
             android:name="com.shomer.phone.testing.FakeLineReceiver"

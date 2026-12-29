@@ -531,6 +531,31 @@ def old_failure():
     print(f"SHOWN: {os.path.basename(APK)} saves neither a contact nor a typed number", flush=True)
 
 
+def native_flip_answer_setting():
+    # This is a disposable AOSP emulator. Exercise the same real Global read/write code
+    # with the exact known TCL identity injected only by the DUMP-protected debug receiver.
+    name = "flip_open_to_answer_call"
+    receiver = PACKAGE + "/com.shomer.phone.testing.NativeFlipAnswerFixtureReceiver"
+    grant = "android.permission.WRITE_SECURE_SETTINGS"
+    original = shell("settings", "get", "global", name)
+    try:
+        shell("settings", "put", "global", name, "1")
+        shell("pm", "grant", PACKAGE, grant)
+        result = shell("am", "broadcast", "-n", receiver)
+        assert "result=1" in result and "PASS real Global off on and unrelated device untouched" in result, result
+        assert shell("settings", "get", "global", name) == "1"
+        shell("pm", "revoke", PACKAGE, grant)
+        result = shell("am", "broadcast", "-n", receiver, "--ez", "denied", "true")
+        assert "result=1" in result and "PASS denied native write preserves system setting" in result, result
+        assert shell("settings", "get", "global", name) == "1"
+        passed("native TCL flip-answer Global off/on readback, unsupported identity, denied write")
+    finally:
+        if original == "null":
+            shell("settings", "delete", "global", name)
+        else:
+            shell("settings", "put", "global", name, original)
+
+
 def main():
     install()
     if BUILD == "old":
@@ -543,9 +568,9 @@ def main():
         assert BUILD == "debug"
         parts = (hold_not_reported,)
     elif group == "standard":
-        parts = (picker, speed_dial, hold)
+        parts = (picker, speed_dial, hold) + ((native_flip_answer_setting,) if BUILD == "debug" else ())
     elif group == "all":
-        parts = (picker, speed_dial, hold) + ((hold_not_reported,) if BUILD == "debug" else ())
+        parts = (picker, speed_dial, hold) + ((hold_not_reported, native_flip_answer_setting) if BUILD == "debug" else ())
     else:
         raise AssertionError(f"Unknown Phone features group: {group}")
     for part in parts:

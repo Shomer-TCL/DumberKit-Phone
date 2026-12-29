@@ -5,7 +5,9 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Binder
 import com.shomer.phone.BuildConfig
+import com.shomer.phone.extensions.config
 import com.shomer.phone.helpers.*
 import org.fossify.commons.extensions.getSharedPrefs
 
@@ -93,17 +95,30 @@ class CallSettingsProvider : ContentProvider() {
         values ?: return 0
         val e = prefs().edit()
         var n = 0
+        var changed = false
         for (key in values.keySet()) {
             if (!isSupported(key)) continue
             val v = clean(key, values.get(key)) ?: continue
+            if (key == FLIP_OPEN_ANSWER) {
+                // The external Settings screen must share the very same native write/read-back path.
+                changed = true
+                // The manifest's signature|privileged guard has already admitted this caller.
+                // The native write must run with Phone's own granted permission, not the caller's identity.
+                val token = Binder.clearCallingIdentity()
+                val result = try { context!!.config.changeFlipOpenAnswer(v as Boolean) }
+                    finally { Binder.restoreCallingIdentity(token) }
+                if (result != NativeFlipOpenAnswer.Result.FAILED) n++
+                continue
+            }
             when (v) {
                 is Boolean -> e.putBoolean(key, v)
                 is Int -> e.putInt(key, v)
             }
             n++
+            changed = true
         }
         e.apply()
-        if (n > 0) context!!.contentResolver.notifyChange(OPTIONS, null)
+        if (changed) context!!.contentResolver.notifyChange(OPTIONS, null)
         return n
     }
 

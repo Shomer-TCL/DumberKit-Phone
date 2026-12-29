@@ -167,7 +167,7 @@ removes it again. Without it the screen only dims after 10 seconds.
 
 ### Flip phones
 
-- **Open flip to answer** – opening the flip answers a ringing call (on by default).
+- **Open flip to answer** – opening the flip answers a ringing call (on by default). On the supported TCL Flip 2 ROM, the Phone option also mirrors the stock Telecom global setting `flip_open_to_answer_call` so OFF disables the independent native answer path. If the app lacks the system permission or is not the default dialer, it warns when it cannot synchronize; the ROM may still follow its native setting.
 - **Close flip to end the call** – off, always, or only when the speaker is off (the default). Closing the flip
   while a call rings does nothing. Answering or ending by the lid requires a real sensor or lid event;
   a screen going dark or waking up can update the outer display but never changes a call.

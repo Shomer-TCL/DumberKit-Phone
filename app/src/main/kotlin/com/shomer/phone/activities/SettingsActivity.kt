@@ -327,8 +327,9 @@ class SettingsActivity : SimpleActivity() {
     private fun setupFlip(): ActivitySettingsBinding = binding.apply {
         settingsFlipOpenAnswer.isChecked = config.flipOpenAnswer
         settingsFlipOpenAnswerHolder.setOnClickListener {
-            settingsFlipOpenAnswer.toggle()
-            config.flipOpenAnswer = settingsFlipOpenAnswer.isChecked
+            val result = config.changeFlipOpenAnswer(!config.flipOpenAnswer)
+            if (result == NativeFlipOpenAnswer.Result.FAILED) toast(R.string.port_flip_native_sync_failed)
+            setupFlip()
         }
 
         val items = arrayListOf(
@@ -344,10 +345,15 @@ class SettingsActivity : SimpleActivity() {
             }
         }
 
-        settingsFlipStatus.text = FlipWatcher.describe(this@SettingsActivity)
-        settingsFlipStatusHolder.setOnClickListener {
-            toast(FlipWatcher.describe(this@SettingsActivity))
+        val nativeSync = NativeFlipOpenAnswer.syncPreference(this@SettingsActivity)
+        val flipStatus = FlipWatcher.describe(this@SettingsActivity) + when (nativeSync) {
+            NativeFlipOpenAnswer.Result.FAILED -> "\n" + getString(R.string.port_flip_native_sync_failed)
+            NativeFlipOpenAnswer.Result.MATCHED, NativeFlipOpenAnswer.Result.UPDATED ->
+                "\n" + getString(R.string.port_flip_native_sync_ok)
+            NativeFlipOpenAnswer.Result.NOT_APPLICABLE -> ""
         }
+        settingsFlipStatus.text = flipStatus
+        settingsFlipStatusHolder.setOnClickListener { toast(flipStatus) }
 
         settingsOuterScreenCaller.isChecked = config.outerScreenCaller
         settingsOuterScreenCaller.setText(R.string.phone_cover_caller_signal)

@@ -216,7 +216,11 @@ class Config(context: Context) : BaseConfig(context) {
     /** On a flip phone, opening the flip answers a ringing call. */
     var flipOpenAnswer: Boolean
         get() = prefs.getBoolean(FLIP_OPEN_ANSWER, true)
-        set(flipOpenAnswer) = prefs.edit().putBoolean(FLIP_OPEN_ANSWER, flipOpenAnswer).apply()
+        set(enabled) { changeFlipOpenAnswer(enabled) }
+
+    /** Persist before mirroring TCL Telecom. A local preference alone cannot stop the OEM answering. */
+    internal fun changeFlipOpenAnswer(enabled: Boolean): NativeFlipOpenAnswer.Result =
+        NativeFlipOpenAnswer.changePreference(context, enabled)
 
     /** On a flip phone, closing the flip ends the call: never, always, or only when the speaker is off. */
     var flipCloseEnd: Int

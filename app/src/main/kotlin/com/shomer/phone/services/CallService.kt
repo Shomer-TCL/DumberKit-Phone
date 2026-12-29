@@ -19,6 +19,7 @@ import com.shomer.phone.helpers.CallNotificationManager
 import com.shomer.phone.helpers.CallRecorder
 import com.shomer.phone.helpers.FlipWatcher
 import com.shomer.phone.helpers.LidCallPolicy
+import com.shomer.phone.helpers.NativeFlipOpenAnswer
 import com.shomer.phone.helpers.OuterCallScreen
 import com.shomer.phone.helpers.OUTER_SCREEN_CALLER
 import com.shomer.phone.helpers.PowerKeyHangup
@@ -51,6 +52,8 @@ open class CallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
+        // Reconcile if the stock system preference was changed while our process remained alive.
+        NativeFlipOpenAnswer.syncPreference(this)
         HistoryViewer.callCameOrWent()
         CallManager.onCallAdded(this, call, ::refreshCallSurfaces)
         refreshCallSurfaces()
