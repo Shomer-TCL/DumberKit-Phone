@@ -23,6 +23,9 @@ internal class CallerNames(contacts: List<Contact>, private val key: (String) ->
     private fun nameOf(people: List<Contact>): String? =
         people.takeIf { it.isNotEmpty() }?.joinToString(" / ", limit = 2, truncated = "...") { it.getNameToDisplay().trim() }
 
+    /** Exact visible owners whose names can contribute to the rendered label. */
+    internal fun labelOwners(number: String): List<Contact> = peopleForKey(key(number))
+
     /** The contact with this number; copies of one contact (a repeated import) count as one, two people as none. */
     fun contact(number: String): Contact? = peopleForKey(key(number)).singleOrNull()
 

@@ -19,10 +19,11 @@ import org.fossify.commons.helpers.IS_PRIVATE
 import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.ON_CLICK_CALL_CONTACT
 import org.fossify.commons.helpers.ON_CLICK_VIEW_CONTACT
-import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.phone.activities.SimpleActivity
+import com.shomer.phone.helpers.openExactPublicContact
+import com.shomer.phone.helpers.preferredPublicContactsPackage
 import com.shomer.phone.receivers.ScreenOffAdminReceiver
 import com.shomer.phone.R
 
@@ -87,32 +88,12 @@ internal fun Activity.startContactDetailsIntent(
             }
         }
     } else {
-        if (contact.isPrivate()) return
-        ensureBackgroundThread {
-            val lookupKey =
-                SimpleContactsHelper(this).getContactLookupKey((contact).rawId.toString())
-            val publicUri =
-                Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_LOOKUP_URI, lookupKey)
-            runOnUiThread {
-                if (stillCurrent()) launchViewContactIntent(publicUri, dumberKitContacts())
-            }
-        }
+        openExactPublicContact(contact, stillCurrent = stillCurrent)
     }
 }
 
 /** DumberKit Contacts, when installed, opens and edits contacts without asking which app to use. */
-fun Context.dumberKitContacts(): String? = DUMBERKIT_CONTACTS.firstOrNull { isPackageInstalled(it) }
-
-private val DUMBERKIT_CONTACTS = listOf("com.shomer.contacts", "com.shomer.contacts.debug")
-
-fun Activity.launchViewContactIntent(uri: Uri, packageName: String?) {
-    Intent().apply {
-        action = ContactsContract.QuickContact.ACTION_QUICK_CONTACT
-        data = uri
-        packageName?.let { `package` = it }
-        startActivityOnTop(this)
-    }
-}
+fun Context.dumberKitContacts(): String? = preferredPublicContactsPackage { isPackageInstalled(it) }
 
 /**
  * Unlike Commons' launchActivityIntent() without a new task: the contacts app opens on top of the phone app, so

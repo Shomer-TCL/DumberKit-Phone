@@ -68,6 +68,7 @@ class RecentsFragment(
     private val searchGeneration = RecentsSearchGeneration()
     private var historyLimit = RecentsHelper.QUERY_LIMIT
     private var historyLoading = false
+    private var pageRequest: RecentsHelper.PageRequest? = null
     private var hasMoreHistory = true
 
     /** Which calls the list shows (all, missed, incoming, outgoing, from contacts); not kept after the app closes. */
@@ -201,6 +202,8 @@ class RecentsFragment(
     }
 
     internal fun suspendRefresh() {
+        pageRequest?.cancel()
+        pageRequest = null
         refreshGeneration++
         historyLoading = false
         reloadQueued = false
@@ -209,6 +212,8 @@ class RecentsFragment(
     }
 
     override fun onDetachedFromWindow() {
+        pageRequest?.cancel()
+        pageRequest = null
         searchGeneration.invalidate()
         refreshGeneration++
         historyLoading = false
@@ -420,8 +425,11 @@ class RecentsFragment(
         val started = invalidations
         val policyEpoch = PhoneContactsIndex.prepare(context)
         val sourceEpoch = PhoneContactsIndex.sourceRevision()
+        val warm = PhoneContactsIndex.currentRetainedHistory(context)
         val generation = ++refreshGeneration
         val owner = activity ?: return
+        val request = RecentsHelper.PageRequest()
+        pageRequest = request
         historyLoading = true
         val query = searchQuery
         val filter = callFilter
@@ -441,10 +449,10 @@ class RecentsFragment(
             val combined = page.rows
             val prepared = groupCallsByDate(if (grouped) recentsHelper.groupSubsequentCalls(combined) else combined)
             owner.runOnUiThread {
-                if (generation != refreshGeneration || activity !== owner || !isAttachedToWindow ||
-                    owner.isFinishing || owner.isDestroyed) return@runOnUiThread
+                if (generation != refreshGeneration || pageRequest !== request || !request.active() ||
+                    activity !== owner || !isAttachedToWindow || owner.isFinishing || owner.isDestroyed) return@runOnUiThread
                 val current = started == invalidations && (query != null) == (searchQuery != null) && filter == callFilter &&
-                    page.projectionGeneration == PhoneContactsIndex.prepare(context) && sourceEpoch == PhoneContactsIndex.sourceRevision() &&
+                    PhoneContactsIndex.isPolicyCurrent(context, page.projectionGeneration) && sourceEpoch == PhoneContactsIndex.sourceRevision() &&
                     grouped == context.config.groupSubsequentCalls && ignored == context.baseConfig.ignoredContactSources.toSet() &&
                     permittedContacts == context.hasPermission(PERMISSION_READ_CONTACTS)
                 val allowed = context.hasPermission(PERMISSION_READ_CALL_LOG)
@@ -466,6 +474,8 @@ class RecentsFragment(
                     if (final) { val waiting = loadingCallbacks.toList(); loadingCallbacks.clear(); waiting.forEach { it() } }
                 }
                 if (final) {
+                    request.cancel()
+                    pageRequest = null
                     historyLoading = false
                     if (current && allowed && before != null)
                         historyLimit = (effectivePrefix.size + limit).coerceAtMost(RecentsHelper.MAX_HISTORY_READ)
@@ -481,7 +491,7 @@ class RecentsFragment(
         // Search and filters depend on contact names; do not publish false empty/raw matches.
         val early: ((RecentsHelper.RecentPage) -> Unit)? = if (query == null && filter == CALL_FILTER_ALL)
             { rows -> publish(rows, final = false, unavailable = false) } else null
-        recentsHelper.loadRecentPage(limit, before, effectivePrefix, policyEpoch, early) { result ->
+        recentsHelper.loadRecentPage(limit, before, effectivePrefix, policyEpoch, warm, request, early) { result ->
             publish(result.getOrDefault(RecentsHelper.RecentPage(emptyList(), 0, policyEpoch)), final = true, unavailable = result.isFailure)
         }
     }

@@ -30,6 +30,7 @@ import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.views.MyRecyclerView
 import com.shomer.phone.theme.shomerLook
 import com.shomer.phone.R
+import com.shomer.phone.helpers.openExactPublicContact
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.extensions.areMultipleSIMsAvailable
 import com.shomer.phone.extensions.hasVerifiedSimPair
@@ -298,17 +299,8 @@ class ContactsAdapter(
             activity.startContactDetailsIntent(contact, true) { contactAllowed(contact) && contacts.any { it === contact } }
             return
         }
-        if (contact.isPrivate()) return
-        ensureBackgroundThread {
-            val lookupKey = SimpleContactsHelper(activity).getContactLookupKey(contact.rawId.toString())
-            val uri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_LOOKUP_URI, lookupKey)
-            activity.runOnUiThread {
-                Intent(Intent.ACTION_EDIT).apply {
-                    setDataAndType(uri, ContactsContract.Contacts.CONTENT_ITEM_TYPE)
-                    activity.dumberKitContacts()?.let { `package` = it }
-                    activity.startActivityOnTop(this)
-                }
-            }
+        activity.openExactPublicContact(contact, edit = true) {
+            contactAllowed(contact) && contacts.any { it === contact }
         }
     }
 

@@ -482,6 +482,86 @@ def assert_older_calls_named(when):
     print(f"PASS: older calls in every number format show their contacts' names {when}", flush=True)
 
 
+def warm_history_keeps_name_and_type():
+    """Already authorized warm history should not flash its known caller as a number."""
+    number, _, wanted = OLDER_CALLS[0]
+    suffix = digits(number)[-10:]
+
+    def inspect(ui, strict=True):
+        # ShomerDump is an instantaneous accessibility sample, not a pixel/frame-rate benchmark.
+        names = resource(ui, "item_recents_name")
+        if strict:
+            assert not any(digits(node.get("text", "")).endswith(suffix) for node in names), \
+                "Warm history flashed the known caller as raw digits"
+        for index, node in enumerate(ui):
+            if node in names and wanted in node.get("text", ""):
+                for detail in ui[index + 1:]:
+                    if detail.get("resource-id", "").endswith(":id/item_recents_name"):
+                        break
+                    if detail.get("resource-id", "").endswith(":id/item_recents_date_time"):
+                        mobile = "Mobile" in detail.get("text", "")
+                        if strict:
+                            assert mobile, "Warm caller lost its Mobile label"
+                        return mobile
+        return False
+
+    # Cold startup is allowed to show a safe number while the first index builds.
+    wait_until("known caller name and mobile type", lambda ui: inspect(ui, strict=False), seconds=45)
+    def perf_counts():
+        try:
+            pid = shell("pidof", PACKAGE).split()[0]
+            records = adb("logcat", "-d", "--pid=" + pid, "-s", "PhonePerf:D", "*:S")
+            return {name: int(value) for name, value in re.findall(r"PhonePerf:\s+([a-z_]+)=(\d+)", records)}
+        except (IndexError, subprocess.SubprocessError):
+            return {}
+    before = perf_counts()
+    query = suffix[-4:]
+    durations = []
+    for _ in range(3):
+        key("SOFT_RIGHT")  # Main's own Dialpad, retains the same foreground process and current index.
+        wait_until("empty dialpad launched from warm history", lambda ui: has_number(ui, ""))
+        tick = time.monotonic()
+        for digit in query:
+            key(digit)
+        wait_until("same latest synthetic dialpad result after entering Recents", lambda ui:
+                   has_number(ui, query) and shows(ui, wanted) and resource(ui, "dialpad_list"))
+        durations.append(round((time.monotonic() - tick) * 1000))
+        for _ in query:
+            key("DEL")
+        wait_until("empty dialpad before returning to Recents", lambda ui: has_number(ui, ""))
+        key("BACK")
+        until = time.monotonic() + 12
+        observed = 0
+        while time.monotonic() < until and observed < 4:
+            try:
+                observed += int(inspect(snapshot()))
+            except (ET.ParseError, subprocess.SubprocessError):
+                pass
+        assert observed == 4, "Warm history did not restore its named caller"
+
+    # A new older call invalidates CallLog, not the clean caller index. Same visible
+    # known caller should keep its label/type during the provider observer refresh.
+    now = int(shell("date", "+%s")) * 1000
+    shell("su", "0", "content", "insert", "--uri", "content://call_log/calls",
+          "--bind", "number:s:5550198", "--bind", f"date:l:{now - 3600000}",
+          "--bind", "type:i:2", "--bind", "duration:i:3", "--bind", "presentation:i:1", "--bind", "new:i:0")
+    until = time.monotonic() + 8
+    observed = 0
+    while time.monotonic() < until:
+        try:
+            observed += int(inspect(snapshot()))
+        except (ET.ParseError, subprocess.SubprocessError):
+            pass
+    assert observed > 0
+    after = perf_counts()
+    counts = {name: after.get(name, 0) - before.get(name, 0) for name in
+              ("index_build", "index_reuse", "dialpad_warm_public", "dialpad_publish",
+               "recents_warm_publish", "recents_raw_publish", "recents_warm_final", "recents_abandoned")}
+    print(f"TIMING (emulator key injection/UI sampling, not on-device latency): warm dialpad sequences {durations} ms", flush=True)
+    print(f"COUNTS (debug, synthetic warm sequence): {counts}", flush=True)
+    print("PASS: warm Recents retained known caller name and Mobile label on repeated keypad return and call-log observer refresh", flush=True)
+
+
 def older_calls_get_names_after_an_import():
     shell("am", "force-stop", PACKAGE)
     now = int(shell("date", "+%s")) * 1000
@@ -504,6 +584,7 @@ def older_calls_get_names_after_an_import():
     assert_older_calls_named("with the list left open")
     shell("am", "force-stop", PACKAGE)
     launcher()
+    warm_history_keeps_name_and_type()
     assert_older_calls_named("after reopening Phone")
 
 

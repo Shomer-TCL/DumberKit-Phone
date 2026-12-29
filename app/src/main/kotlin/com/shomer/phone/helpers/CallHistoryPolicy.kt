@@ -51,6 +51,12 @@ internal object CallHistoryPolicy {
         return exact(raw)
     }
 
+    /** No retained label authority survives a source, permission or private-provider
+     * mismatch. A current public/companion projection still needs fresh visibility. */
+    fun <Rows, Status> canUseHistoryLabels(current: Boolean,
+        indexedRows: Rows, indexedStatus: Status, freshRows: Rows, freshStatus: Status): Boolean =
+        current && indexedRows == freshRows && indexedStatus == freshStatus
+
     /** A continuation is not exempt from current visibility. Strip/re-project *both*
      * previously shown and new leaves against the same fresh privacy snapshot. */
     fun <T> privacyPage(prefix: List<T>, next: List<T>, allowed: (T) -> Boolean, unlabelled: (T) -> T): List<T> =

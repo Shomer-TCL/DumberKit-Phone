@@ -34,6 +34,17 @@ class CallHistoryPolicyTest {
         assertEquals(listOf(missed), CallHistoryPolicy.leafMatches(listOf(displayed), { it.grouped }) { it.type == 3 })
     }
 
+    @Test fun warmHistoryLabelsRequireCurrentProjectionAndFreshPrivateProof() {
+        val shared = listOf("private-row-a")
+        assertTrue(CallHistoryPolicy.canUseHistoryLabels(true, shared, "ready", shared, "ready"))
+        assertTrue(CallHistoryPolicy.canUseHistoryLabels(true, emptyList<String>(), "absent", emptyList(), "absent"))
+        assertFalse(CallHistoryPolicy.canUseHistoryLabels(false, shared, "ready", shared, "ready"))
+        assertFalse(CallHistoryPolicy.canUseHistoryLabels(true, shared, "ready", emptyList(), "ready")) // opt-out
+        assertFalse(CallHistoryPolicy.canUseHistoryLabels(true, shared, "ready", listOf("replacement"), "ready"))
+        assertFalse(CallHistoryPolicy.canUseHistoryLabels(true, emptyList<String>(), "absent", emptyList(), "denied"))
+        assertFalse(CallHistoryPolicy.canUseHistoryLabels(true, emptyList<String>(), "ready", emptyList(), "error"))
+    }
+
     @Test fun continuationRechecksOldRowsAndRetractsAllStaleLabels() {
         data class Row(val id: Int, val number: String, val label: String)
         val old = listOf(Row(5, "private", "Previously shared name"), Row(4, "allowed", "Old label"))

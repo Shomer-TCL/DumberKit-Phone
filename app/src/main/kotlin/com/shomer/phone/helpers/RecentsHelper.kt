@@ -13,6 +13,7 @@ import com.shomer.phone.R
 import com.shomer.phone.activities.SimpleActivity
 import com.shomer.phone.extensions.getAvailableSIMCardLabels
 import com.shomer.phone.extensions.readShomerPrivateContacts
+import com.shomer.phone.extensions.PrivateContactsStatus
 import com.shomer.phone.extensions.isOwnDefaultDialer
 import android.provider.BlockedNumberContract.BlockedNumbers
 import org.fossify.commons.models.BlockedNumber
@@ -66,7 +67,7 @@ class RecentsHelper(private val context: Context) {
         contact.phoneNumbers.mapNotNull { nameKey(it.value) }.toSet()
 
     private data class Visibility(val privateContacts: List<Contact>, val hidden: Set<String>,
-        val blocked: ArrayList<org.fossify.commons.models.BlockedNumber>)
+        val privateStatus: PrivateContactsStatus, val blocked: ArrayList<org.fossify.commons.models.BlockedNumber>)
 
     private fun privacy(): Visibility {
         val hidePrivate = SMT_PRIVATE in context.baseConfig.ignoredContactSources
@@ -87,9 +88,13 @@ class RecentsHelper(private val context: Context) {
                 }
             }
         }
-        return if (hidePrivate) Visibility(emptyList(), privateContacts.flatMap(::contactsKey).toSet(), blocked)
-        else Visibility(privateContacts, emptySet(), blocked)
+        return if (hidePrivate) Visibility(emptyList(), privateContacts.flatMap(::contactsKey).toSet(), PrivateContactsStatus.READY, blocked)
+        else Visibility(privateContacts, emptySet(), privateRead.status, blocked)
     }
+
+    private fun currentCallers(snapshot: PhoneContactsIndex.Snapshot?, visibility: Visibility): PhoneContactsIndex.Snapshot? =
+        snapshot?.takeIf { CallHistoryPolicy.canUseHistoryLabels(PhoneContactsIndex.isCurrent(context, it) && PhoneContactsIndex.regionMatchesCurrent(context),
+            it.privateRows, it.privateStatus, visibility.privateContacts, visibility.privateStatus) }
 
     private fun allowed(call: RecentCall, visibility: Visibility): Boolean =
         call.isUnknownNumber || (nameKey(call.phoneNumber) !in visibility.hidden &&
@@ -180,8 +185,7 @@ class RecentsHelper(private val context: Context) {
                         check(context.hasPermission(PERMISSION_READ_CALL_LOG))
                         val visibility = privacy()
                         val rows = found.filter { allowed(it, visibility) }
-                        val current = snapshot?.takeIf { PhoneContactsIndex.isCurrent(context, it) &&
-                            it.privateRows == visibility.privateContacts }
+                        val current = currentCallers(snapshot, visibility)
                         latestSnapshot = current?.let { java.lang.ref.WeakReference(it) }
                         current?.let { named(rows, it.callers) } ?: rows
                     }.getOrElse {
@@ -195,57 +199,154 @@ class RecentsHelper(private val context: Context) {
         }
     }
 
+    /** Screen ownership can disappear while the provider/archive worker is busy.
+     * Already admitted history preservation finishes, but abandoned screens do not
+     * start another shared contacts read or label projection. */
+    internal class PageRequest {
+        @Volatile private var current = true
+        fun active() = current
+        fun cancel() { current = false }
+    }
+
     internal data class RecentPage(val rows: List<RecentCall>, val newCount: Int, val projectionGeneration: Long)
 
     /**
-     * Screen-only fast path. Fresh, visibility-checked number-only rows are drawn before
-     * preservation/names. Every continuation revalidates old prefix rows against the fresh
-     * privacy snapshot as well as the new page, strips old labels and then re-enriches both.
+     * Screen-only fast path. Fresh, visibility-checked rows are drawn before preservation.
+     * A warm, still-current caller index may name that first frame only after a fresh
+     * matching privacy proof. Otherwise draw numbers only. Every continuation revalidates
+     * the prefix and new rows, strips old labels and re-enriches both.
      * Preservation remains under the exact provider/archive lock used by delete/clear/import.
      */
     internal fun loadRecentPage(limit: Int, before: HistoryIdentity.Live? = null,
         prefix: List<RecentCall> = emptyList(), requestGeneration: Long,
+        warm: PhoneContactsIndex.RetainedHistory? = null,
+        request: PageRequest,
         early: ((RecentPage) -> Unit)? = null,
         complete: (Result<RecentPage>) -> Unit) {
         ensureBackgroundThread {
+            if (!request.active()) { PhonePerf.record("recents_abandoned"); return@ensureBackgroundThread }
+            // A retained history index may be older than the short raw proof window.
+            // Revalidate just the contributing public owners (typically the visible
+            // page, not the whole rich phonebook) before showing their warm labels.
+            val covered = HashSet<Long>()
+            var subsetProvedAt = 0L
+            var warmFailed = false
+            fun authorizedWarm(rows: List<RecentCall>, visibility: Visibility): PhoneContactsIndex.Snapshot? {
+                if (warm == null || warmFailed || !request.active()) return null
+                val current = currentCallers(warm.snapshot, visibility) ?: return null
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (PublicWarmLease(current.generation, warm.provedAt).active(now, PhoneContactsIndex.currentGeneration()))
+                    return current
+                // Limit the proof to unique label owners (not one repeated copy per
+                // call). Exceptionally huge ambiguity falls back to the normal shared
+                // index read; no unbounded label-owner accumulation on 20k calls.
+                val numbers = HashSet<String>()
+                val owners = java.util.IdentityHashMap<Contact, Boolean>()
+                for (call in rows) {
+                    if (call.isUnknownNumber || !numbers.add(call.phoneNumber)) continue
+                    for (owner in current.callers.labelOwners(call.phoneNumber)) {
+                        owners[owner] = true
+                        if (owners.size > 1_000) return null
+                    }
+                }
+                // Private companion identities are independently proved by the fresh
+                // visibility snapshot. Do not use unverified Phone-local private rows.
+                if (owners.keys.any { it.isPrivate() && current.privateRows.none { row -> row === it } }) return null
+                val public = owners.keys.filterNot { it.isPrivate() }.distinctBy { it.rawId }
+                val ids = public.mapTo(HashSet()) { it.rawId.toLong() }
+                if (covered.containsAll(ids) &&
+                    PublicWarmLease(current.generation, subsetProvedAt).active(now, PhoneContactsIndex.currentGeneration()))
+                    return current
+                val expected = warm.publicProof.filterKeys { it in ids }
+                val proof = runCatching { context.publicRawProof(public) }.getOrNull()
+                if (expected.size != ids.size || proof != expected) {
+                    warmFailed = true
+                    PhoneContactsIndex.invalidate()
+                    return null
+                }
+                covered.clear()
+                covered.addAll(ids)
+                subsetProvedAt = android.os.SystemClock.elapsedRealtime()
+                return current.takeIf { PhoneContactsIndex.isCurrent(context, it) && request.active() }
+            }
             val found = runCatching {
                 check(context.hasPermission(PERMISSION_READ_CALL_LOG))
                 synchronized(CallArchive.providerAndArchiveLock) {
+                    // At lock admission no page has been read for this screen yet.
+                    if (!request.active()) { PhonePerf.record("recents_abandoned"); return@ensureBackgroundThread }
                     Trace.beginSection("Phone.history.provider")
-                    val (rows, projected) = try {
-                        val visibility = privacy()
-                        val next = providerRows(limit.coerceIn(1, MAX_HISTORY_READ), before) { allowed(it, visibility) }
-                        next to CallHistoryPolicy.privacyPage(prefix, next, { allowed(it, visibility) }, ::unlabelled)
+                    val (rows, projected, visibility) = try {
+                        val fresh = privacy()
+                        val next = providerRows(limit.coerceIn(1, MAX_HISTORY_READ), before) { allowed(it, fresh) }
+                        val raw = CallHistoryPolicy.privacyPage(prefix, next, { allowed(it, fresh) }, ::unlabelled)
+                        Triple(next, raw, fresh)
                     } finally { Trace.endSection() }
                     val safe = RecentPage(projected, rows.size, requestGeneration)
-                    early?.invoke(safe)
+                    if (early != null && request.active()) {
+                        Trace.beginSection("Phone.history.warm_labels")
+                        try {
+                            val current = authorizedWarm(projected, visibility)
+                            val namedRows = current?.let { named(projected, it.callers) } ?: projected
+                            // Keep the base Page strictly unlabelled. If authorization disappears
+                            // before final enrichment, no warm name can become its fallback.
+                            if (request.active()) {
+                                PhonePerf.record(if (current != null) "recents_warm_publish" else "recents_raw_publish")
+                                early(safe.copy(rows = namedRows))
+                            }
+                        } finally { Trace.endSection() }
+                    }
                     Trace.beginSection("Phone.history.archive")
                     try { runCatching { CallArchive.get(context).preserve(rows, ::exactNumber) } }
                     finally { Trace.endSection() }
                     safe
                 }
             }
+            if (!request.active()) { PhonePerf.record("recents_abandoned"); return@ensureBackgroundThread }
             val page = found.getOrElse { complete(Result.failure(it)); return@ensureBackgroundThread }
             if (!context.hasPermission(PERMISSION_READ_CONTACTS)) {
                 complete(Result.success(page))
                 return@ensureBackgroundThread
             }
-            PhoneContactsIndex.load(context) { snapshot ->
+            // Usually Main has already kept the current caller index warm. A second
+            // freshly read visibility snapshot can authorize that same retained index
+            // for final labels without queuing another full/shared contact load.
+            if (warm != null && PhoneContactsIndex.isCurrent(context, warm.snapshot) && request.active()) {
+                val warmFinal = runCatching {
+                    check(context.hasPermission(PERMISSION_READ_CALL_LOG))
+                    val visibility = privacy()
+                    val rows = page.rows.filter { allowed(it, visibility) }
+                    val current = authorizedWarm(rows, visibility) ?: return@runCatching null
+                    RecentPage(named(rows, current.callers), page.newCount, current.generation)
+                }
+                val finalPage = warmFinal.getOrNull()
+                if (!request.active()) { PhonePerf.record("recents_abandoned"); return@ensureBackgroundThread }
+                if (warmFinal.isFailure) {
+                    complete(Result.failure(warmFinal.exceptionOrNull()!!))
+                    return@ensureBackgroundThread
+                }
+                if (finalPage != null) {
+                    PhonePerf.record("recents_warm_final")
+                    complete(Result.success(finalPage))
+                    return@ensureBackgroundThread
+                }
+            }
+            if (!request.active()) { PhonePerf.record("recents_abandoned"); return@ensureBackgroundThread }
+            PhoneContactsIndex.load(context, request, request::active) { snapshot ->
                 val projectionGeneration = PhoneContactsIndex.currentGeneration()
                 ensureBackgroundThread {
+                    if (!request.active()) { PhonePerf.record("recents_abandoned"); return@ensureBackgroundThread }
                     Trace.beginSection("Phone.history.names")
                     val enriched = try {
                         runCatching {
                             check(context.hasPermission(PERMISSION_READ_CALL_LOG))
                             val visibility = privacy()
                             val rows = page.rows.filter { allowed(it, visibility) }
-                            val current = snapshot?.takeIf { PhoneContactsIndex.isCurrent(context, it) &&
-                                it.privateRows == visibility.privateContacts }
+                            val current = currentCallers(snapshot, visibility)
                             RecentPage(current?.let { named(rows, it.callers) } ?: rows,
                                 page.newCount, projectionGeneration)
                         }
                     } finally { Trace.endSection() }
-                    complete(enriched)
+                    if (request.active()) complete(enriched) else PhonePerf.record("recents_abandoned")
                 }
             }
         }
@@ -340,8 +441,7 @@ class RecentsHelper(private val context: Context) {
         }
         // Stored historical labels are not current authorization. Re-project both lists
         // from a current caller index and the fresh provider opt-in, or show number only.
-        val snapshot = latestSnapshot?.get()?.takeIf { PhoneContactsIndex.isCurrent(context, it) &&
-            it.privateRows == visibility.privateContacts }
+        val snapshot = currentCallers(latestSnapshot?.get(), visibility)
         val rows = live + archive
         val projected = snapshot?.let { named(rows, it.callers) } ?: rows
         return projected.sortedByDescending { it.startTS }.drop(offset).take(limit)

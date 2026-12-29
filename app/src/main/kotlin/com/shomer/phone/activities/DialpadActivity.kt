@@ -20,6 +20,8 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.shomer.phone.helpers.PhoneContactsIndex
+import com.shomer.phone.helpers.PhonePerf
+import com.shomer.phone.helpers.PublicWarmLease
 import com.shomer.phone.helpers.DialpadLookup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -116,9 +118,45 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private data class FocusedTarget(val suggestion: Suggestion?)
     private var shownContacts = IdentityHashMap<Contact, Boolean>()
     private var contactsSnapshot: PhoneContactsIndex.Snapshot? = null
+    private var publicOnly = false
+    private var publicLease: PublicWarmLease? = null
+    private val publicLeaseHandler = Handler(Looper.getMainLooper())
+    private val expirePublicLease = object : Runnable {
+        override fun run() {
+            if (!clearExpiredProvisional() && publicOnly) {
+                // Handler uptime and elapsed realtime can round differently. Never lose
+                // the expiry timer if the first message ran just before its deadline.
+                val remaining = (publicLease?.expiresAt ?: 0L) - SystemClock.elapsedRealtime()
+                publicLeaseHandler.postDelayed(this, remaining.coerceAtLeast(1L))
+            }
+        }
+    }
+
+    private fun clearPublicLease() {
+        publicLeaseHandler.removeCallbacks(expirePublicLease)
+        publicLease = null
+        publicOnly = false
+    }
+
+    /** Every query, publication and action independently rejects expired proof,
+     * even if a blocked provider flight or a sleeping main loop delayed the timer. */
+    private fun clearExpiredProvisional(): Boolean {
+        if (!publicOnly) return false
+        if (publicLease?.active(SystemClock.elapsedRealtime(), PhoneContactsIndex.currentGeneration()) == true) return false
+        clearPublicLease()
+        contactsSnapshot = null
+        lastLookup = null
+        suggestionJob?.cancel()
+        ++suggestionGeneration
+        applySuggestions(number, emptyList(), null)
+        PhonePerf.record("dialpad_warm_expired")
+        return true
+    }
+
     private var lastLookup: DialpadLookup.Result<PhoneContactsIndex.Entry>? = null
     private val contactsChanged: (PhoneContactsIndex.Change) -> Unit = { change ->
         contactsSnapshot = (change as? PhoneContactsIndex.Change.ProjectionReplaced)?.snapshot
+        clearPublicLease()
         lastLookup = null
         suggestionJob?.cancel()
         ++suggestionGeneration
@@ -195,6 +233,17 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         // speed dials changed in the settings while the dialer stayed open count right away
         speedDialValues = config.getSpeedDialValues()
         PhoneContactsIndex.addListener(contactsChanged)
+        clearPublicLease()
+        val warm = PhoneContactsIndex.recentPublicDialpadSnapshot(this)
+        contactsSnapshot = warm?.snapshot
+        publicLease = warm?.lease
+        publicOnly = warm != null
+        lastLookup = null
+        if (warm != null) {
+            PhonePerf.record("dialpad_warm_public")
+            publicLeaseHandler.postDelayed(expirePublicLease,
+                (warm.lease.expiresAt - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+        }
         loadContacts()
         updateSuggestions(number)
     }
@@ -526,6 +575,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun suggestionFor(contact: Contact): Suggestion? {
+        if (clearExpiredProvisional()) return null
         if (!PhoneContactsIndex.isCurrent(this, contactsSnapshot)) return null
         val privateProvider = shownContacts[contact] ?: return null
         val recipient = DialpadRecipient(
@@ -652,7 +702,10 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         PhoneContactsIndex.load(this, this) { snapshot ->
             if (request != contactLoadGeneration || isFinishing || isDestroyed ||
                 !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@load
-            if (contactsSnapshot === snapshot && snapshot != null) return@load
+            val sameLookup = contactsSnapshot === snapshot && snapshot != null &&
+                (!publicOnly || snapshot.publicDialpad === snapshot.dialpad)
+            clearPublicLease()
+            if (sameLookup) return@load
             lastLookup = null
             contactsSnapshot = snapshot
             updateSuggestions(number)
@@ -672,6 +725,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         suggestionGeneration++
         PhoneContactsIndex.removeListener(contactsChanged)
         contactsSnapshot = null
+        clearPublicLease()
         lastLookup = null
         contactLoadGeneration++
         applySuggestions(number, emptyList(), null)
@@ -737,6 +791,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun updateSuggestions(text: String) {
+        if (clearExpiredProvisional()) return
         val generation = ++suggestionGeneration
         suggestionJob?.cancel()
         val snapshot = contactsSnapshot
@@ -746,21 +801,24 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             return
         }
         val previous = lastLookup
+        val lookup = if (publicOnly) snapshot.publicDialpad else snapshot.dialpad
         suggestionJob = lifecycleScope.launch {
             val old = (binding.dialpadList.adapter as? ContactsAdapter)?.contacts.orEmpty()
             val oldQuery = shownSuggestions
             val (result, diff) = withContext(Dispatchers.Default) {
                 android.os.Trace.beginSection("Phone.dialpad.search")
                 try {
-                    val matches = snapshot.dialpad.search(text, previous) { ensureActive() }
+                    val matches = lookup.search(text, previous) { ensureActive() }
                     val changes = ContactsAdapter.dialpadDiff(old, matches.matches.map { it.contact }, oldQuery != text)
                     matches to changes
                 } finally { android.os.Trace.endSection() }
             }
+            if (clearExpiredProvisional()) return@launch
             if (generation == suggestionGeneration && number == text && !isFinishing &&
                 PhoneContactsIndex.isCurrent(this@DialpadActivity, snapshot) &&
                 contactsSnapshot === snapshot && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 lastLookup = result
+                PhonePerf.record("dialpad_publish")
                 applySuggestions(text, result.matches, result.exact?.contact, diff)
             }
         }

@@ -14,4 +14,5 @@
     <string name="phone_history_load_more">Show more calls</string>
     <string name="phone_history_clear_unverified">Could not verify that Call History was cleared.</string>
     <string name="phone_history_clear_partial">Removed some calls, but could not verify that all Call History was cleared.</string>
+    <string name="phone_public_contact_changed">This contact changed or is no longer available. Refreshing contacts.</string>
 </resources>

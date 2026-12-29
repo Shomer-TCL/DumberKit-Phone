@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.Trace
 import android.telephony.TelephonyManager
 import android.provider.ContactsContract
@@ -38,15 +39,18 @@ internal object PhoneContactsIndex {
     private data class Policy(val ignored: Set<String>, val merge: Boolean, val sorting: Int,
         val surnameFirst: Boolean, val locale: String, val permission: Boolean, val region: String)
     data class Entry(val contact: Contact, val privateProvider: Boolean)
-    data class Snapshot(val generation: Long, val dialpad: DialpadLookup<Entry>, val list: List<Entry>,
+    data class Snapshot(val generation: Long, val dialpad: DialpadLookup<Entry>, val publicDialpad: DialpadLookup<Entry>, val list: List<Entry>,
         val callers: CallerNames, val privateRows: List<Contact>, val privateStatus: PrivateContactsStatus)
-    private data class PublicRows(val policy: Policy, val rows: List<Contact>)
-    private data class Flight(val generation: Long, val policy: Policy,
+    private data class PublicRows(val policy: Policy, val rows: List<Contact>,
+        val proof: Map<Long, PublicContactOwner.LiveRaw>)
+    private data class Flight(@Volatile var generation: Long, val policy: Policy,
         val callbacks: LinkedHashMap<Any, (Snapshot?) -> Unit>, @Volatile var expired: Boolean = false)
     private val epoch = ContactProjectionEpoch()
     private val generation get() = epoch.generation
     private var publicRows: PublicRows? = null
     private var latest: Snapshot? = null
+    private var publicProofAt = 0L
+    private val regionAdmission = RegionRefreshAdmission()
     private var flight: Flight? = null
     private var listening = false
     @Volatile private var currentPolicy: Policy? = null
@@ -91,16 +95,55 @@ internal object PhoneContactsIndex {
         epoch.invalidate()
         publicRows = null
         latest = null
+        publicProofAt = 0L
         main.removeCallbacks(notify)
         // Clearing action authority is immediate via isCurrent(). UI reload coalesces bursts.
         main.post(notify)
     }
 
+    fun isPolicyCurrent(context: Context, expectedGeneration: Long): Boolean =
+        expectedGeneration == generation && currentPolicy == policy(context)
     fun isCurrent(context: Context, snapshot: Snapshot?): Boolean =
-        snapshot != null && snapshot.generation == generation && currentPolicy == policy(context)
+        snapshot != null && isPolicyCurrent(context, snapshot.generation)
+
+    // Recheck telephony region at a worker boundary before reusing a history projection;
+    // never make a SIM/network Binder query for each UI frame/publish.
+    fun regionMatchesCurrent(context: Context): Boolean = currentPolicy?.region == currentRegion(context)
 
     fun sourceRevision(): Long = epoch.source
     fun currentGeneration(): Long = epoch.generation
+
+    /** Only a currently authorized bounded index is eligible for a warm history page.
+     * The worker must still prove fresh private/blocked visibility before naming any row. */
+    fun currentRetainedSnapshot(context: Context): Snapshot? {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        return latest?.takeIf { listening && isCurrent(context, it) }
+    }
+
+    data class RetainedHistory(val snapshot: Snapshot,
+        val publicProof: Map<Long, PublicContactOwner.LiveRaw>, val provedAt: Long)
+
+    fun currentRetainedHistory(context: Context): RetainedHistory? =
+        currentRetainedSnapshot(context)?.let { RetainedHistory(it, publicRows?.proof.orEmpty(), publicProofAt) }
+
+    /** A selected public row can require its exact indexed version/account type too.
+     * Oversize/unretained projections still receive the strict fresh raw/data query. */
+    data class ActionRawProof(val retained: Boolean, val row: PublicContactOwner.LiveRaw?)
+    fun currentPublicRawProof(context: Context, owner: PublicContactOwner): ActionRawProof {
+        if (currentRetainedSnapshot(context) == null) return ActionRawProof(false, null)
+        return ActionRawProof(true, publicRows?.proof?.get(owner.rawId)?.takeIf {
+            owner.accepts(it, policy(context).ignored)
+        })
+    }
+
+    /** A fixed, monotonic lease; a later proof cannot silently extend a previously
+     * supplied provisional projection. Private rows always wait for the fresh read. */
+    data class WarmPublic(val snapshot: Snapshot, val lease: PublicWarmLease)
+    fun recentPublicDialpadSnapshot(context: Context): WarmPublic? {
+        val snapshot = currentRetainedSnapshot(context) ?: return null
+        val lease = PublicWarmLease(snapshot.generation, publicProofAt)
+        return WarmPublic(snapshot, lease).takeIf { lease.active(SystemClock.elapsedRealtime(), generation) }
+    }
 
     fun prepare(context: Context): Long {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -112,93 +155,180 @@ internal object PhoneContactsIndex {
             currentPolicy = wanted
             publicRows = null
             latest = null
+            publicProofAt = 0L
         }
         return generation
     }
 
-    fun load(context: Context, owner: Any? = null, callback: (Snapshot?) -> Unit) {
-        if (Looper.myLooper() != Looper.getMainLooper()) { main.post { load(context.applicationContext, owner, callback) }; return }
+    fun load(context: Context, owner: Any? = null, callback: (Snapshot?) -> Unit) =
+        load(context, owner, { true }, callback)
+
+    fun load(context: Context, owner: Any?, needed: () -> Boolean, callback: (Snapshot?) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { load(context.applicationContext, owner, needed, callback) }
+            return
+        }
+        if (!needed()) return
+        // A changing network/region must never create a self-sustaining chain of
+        // failed projection re-admissions. One immediate retry then short fail-closed
+        // cooldown; a later explicit/source request can retry normally.
+        if (!regionAdmission.canLoad(SystemClock.elapsedRealtime())) { callback(null); return }
         val callbackKey = owner ?: callback
         val app = context.applicationContext
+        val existing = flight
+        // A matching admitted flight has already checked region at its request boundary.
+        // Coalesce Main/Contacts/Recents without repeated telephony Binder calls.
+        if (existing != null && existing.generation == generation && existing.policy == policy(app)) {
+            existing.callbacks[callbackKey] = { if (needed()) callback(it) }
+            return
+        }
         prepare(app)
         val wanted = policy(app)
         if (!wanted.permission) { callback(null); return }
-        val existing = flight
         if (existing != null && existing.generation == generation && existing.policy == wanted) {
-            existing.callbacks[callbackKey] = callback
+            existing.callbacks[callbackKey] = { if (needed()) callback(it) }
             return
         }
         // One active provider read. New callers after an invalidation wait for it to finish.
         if (existing != null) {
-            existing.callbacks[callbackKey] = { load(app, owner, callback) }
+            existing.callbacks[callbackKey] = { load(app, owner, needed, callback) }
             return
         }
-        val request = Flight(generation, wanted, linkedMapOf(callbackKey to callback))
+        val request = Flight(generation, wanted, linkedMapOf(callbackKey to { snapshot: Snapshot? -> if (needed()) callback(snapshot) }))
         flight = request
         val timeout = Runnable {
             if (flight === request) {
                 flight = null
                 request.expired = true
-                finish(request, null, null, null, app)
+                finish(request, null, null, null, null, 0L, app)
             }
         }
         main.postDelayed(timeout, 30_000L)
         val prior = latest
         val ready = publicRows?.takeIf { it.policy == wanted }
-        fun complete(rows: List<Contact>?) {
+        fun complete(rows: List<Contact>?, fromCache: Boolean) {
             if (request.expired) return
             try { worker.execute {
                 if (request.expired) return@execute
+                Trace.beginSection("Phone.contacts.raw_proof")
+                val proof = try { rows?.let { runCatching { app.publicRawProof(it) }.getOrNull() } }
+                    finally { Trace.endSection() }
+                val proofCompletedAt = SystemClock.elapsedRealtime()
+                if (request.expired) return@execute
+                if (fromCache && proof != null && ready != null && proof != ready.proof) {
+                    // A missed provider notification must not leave a ghost row visible.
+                    // Revoke the old generation and make one rich provider read. Active
+                    // consumers join this existing flight rather than each starting a read.
+                    main.post {
+                        if (flight !== request || request.expired) return@post
+                        if (generation != request.generation || policy(app) != wanted) {
+                            main.removeCallbacks(timeout)
+                            flight = null
+                            finish(request, null, null, null, null, 0L, app)
+                            return@post
+                        }
+                        epoch.invalidate()
+                        publicRows = null
+                        latest = null
+                        publicProofAt = 0L
+                        request.generation = generation
+                        main.removeCallbacks(notify)
+                        listeners.toList().forEach { it(Change.SourceInvalidated) }
+                        try {
+                            app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { complete(it, false) }
+                        } catch (_: Exception) { complete(null, false) }
+                    }
+                    return@execute
+                }
+                // The retained rows were already deduplicated, sorted and validated. Exact
+                // unchanged proof needs no second rich sort/filter or object reconstruction.
+                val verified = if (rows != null && proof != null) {
+                    if (fromCache && ready != null && ready.proof == proof) ready.rows
+                    else runCatching { visiblePublicRows(rows, proof, wanted.ignored) }.getOrNull()
+                } else null
                 Trace.beginSection("Phone.contacts.index")
                 val result = runCatching {
-                    if (rows == null) return@runCatching null
+                    if (verified == null) return@runCatching null
                     // Never reuse a companion result without asking the real sharing provider again.
                     // Older Contacts versions do not publish private-data change notifications.
                     val privateRead = if (SMT_PRIVATE in wanted.ignored) PrivateContactsRead(emptyList(), PrivateContactsStatus.READY)
                     else app.readShomerPrivateContacts()
                     val privateRows = privateRead.contacts
-                    if (ready != null && prior != null && prior.privateRows == privateRows && prior.privateStatus == privateRead.status)
+                    if (fromCache && ready != null && prior != null && prior.privateRows == privateRows &&
+                        prior.privateStatus == privateRead.status) {
+                        PhonePerf.record("index_reuse")
                         return@runCatching prior
+                    }
                     val visiblePrivate = if (SMT_PRIVATE in wanted.ignored) emptyList() else privateRows
-                    val unmerged = rows
+                    val unmerged = verified
                     val display = if (wanted.merge)
                         LocalContactSource.shown(unmerged.map { it.copy(groups = ArrayList(it.groups)) },
                             unmerged.mapTo(HashSet()) { it.source }, true, true)
                     else unmerged
                     val entries = (display.map { Entry(it, false) } + visiblePrivate.map { Entry(it, true) })
                         .sortedBy { it.contact }
-                    val lookup = DialpadLookup(entries.map { entry ->
+                    PhonePerf.record("index_build")
+                    val lookupRows = entries.map { entry ->
                         val contact = entry.contact
                         DialpadLookup.Row(entry, listOf(contact.getNameToDisplay(), contact.name, contact.nickname)
                             .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct(),
                             contact.phoneNumbers.map { DialpadLookup.Phone(it.value, it.normalizedNumber, it.value.normalizePhoneNumber()) })
-                    }, PhoneNumberUtils::compare)
-                    Snapshot(request.generation, lookup, entries,
+                    }
+                    val lookup = DialpadLookup(lookupRows, PhoneNumberUtils::compare)
+                    // Reuse the immutable normalized rows, never duplicate normalization
+                    // or provider I/O. Externally shared/private rows cannot be provisional.
+                    val public = lookupRows.filter { !it.target.privateProvider && !it.target.contact.isPrivate() }
+                    val publicLookup = if (public.size == lookupRows.size) lookup else DialpadLookup(public, PhoneNumberUtils::compare)
+                    Snapshot(request.generation, lookup, publicLookup, entries,
                         RecentsHelper(app).callerNames(unmerged + visiblePrivate), privateRows, privateRead.status)
                 }.getOrNull()
                 Trace.endSection()
+                val regionStillCurrent = currentRegion(app) == wanted.region
                 main.post {
                     if (flight !== request) return@post
                     main.removeCallbacks(timeout)
                     flight = null
-                    finish(request, result, prior, rows, app)
+                    if (!regionStillCurrent && generation == request.generation && currentPolicy == wanted) {
+                        // A coalesced flight may have started before a network/SIM country
+                        // change. Confirm at this rare boundary, revoke old aliases, and let
+                        // current consumers re-admit under the new region.
+                        val reAdmit = regionAdmission.mismatch(SystemClock.elapsedRealtime())
+                        val beforeRegion = generation
+                        prepare(app)
+                        if (generation == beforeRegion) {
+                            // Even a transient change during normalization isn't proof of
+                            // the old region. Fail closed once and rebuild the active view.
+                            epoch.invalidate()
+                            publicRows = null
+                            latest = null
+                            publicProofAt = 0L
+                        }
+                        main.removeCallbacks(notify)
+                        listeners.toList().forEach {
+                            it(if (reAdmit) Change.SourceInvalidated else Change.ProjectionReplaced(null))
+                        }
+                        finish(request, null, null, null, null, 0L, app)
+                    } else {
+                        finish(request, result, prior, verified, proof, proofCompletedAt, app)
+                    }
                 }
             } } catch (_: RejectedExecutionException) {
                 main.post {
                     if (flight === request) {
                         main.removeCallbacks(timeout)
                         flight = null
-                        finish(request, null, null, null, app)
+                        finish(request, null, null, null, null, 0L, app)
                     }
                 }
             }
         }
-        if (ready != null) complete(ready.rows)
+        if (ready != null) complete(ready.rows, true)
         else try {
-            app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { complete(it) }
-        } catch (_: Exception) { complete(null) }
+            app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { complete(it, false) }
+        } catch (_: Exception) { complete(null, false) }
     }
-    private fun finish(request: Flight, result: Snapshot?, prior: Snapshot?, rows: List<Contact>?, app: Context) {
+    private fun finish(request: Flight, result: Snapshot?, prior: Snapshot?, rows: List<Contact>?,
+        proof: Map<Long, PublicContactOwner.LiveRaw>?, proofCompletedAt: Long, app: Context) {
         // A stale flight cannot revoke a newer policy. A current timeout/failure can and must
         // revoke previously published data even when it exceeded the retention budget.
         val valid = generation == request.generation && policy(app) == request.policy
@@ -207,14 +337,20 @@ internal object PhoneContactsIndex {
             if (result.generation == accepted.generation) result else result.copy(generation = accepted.generation)
         } else null
         if (accepted != null) {
-            if (delivered != null && rows != null && listening &&
+            if (delivered != null && rows != null && proof != null && listening &&
                 rows.size + delivered.privateRows.size <= MAX_CACHED_CONTACTS &&
                 rows.sumOf { it.phoneNumbers.size } + delivered.privateRows.sumOf { it.phoneNumbers.size } <= MAX_CACHED_NUMBERS) {
-                publicRows = if (rows.isNotEmpty()) PublicRows(request.policy, rows) else null
+                // Only the retained public IDs matter. Otherwise a known ghost removed
+                // during the fresh read would make every subsequent warm proof differ.
+                val retainedIds = rows.asSequence().filterNot { it.isPrivate() }.map { it.rawId.toLong() }.toHashSet()
+                publicRows = if (rows.isNotEmpty()) PublicRows(request.policy, rows,
+                    proof.filterKeys { it in retainedIds }) else null
                 latest = delivered
+                publicProofAt = proofCompletedAt
             } else {
                 latest = null
                 publicRows = null
+                publicProofAt = 0L
             }
             if (accepted.revokedPrevious) {
                 // Notify before delivering request callbacks, with an already authorized result.
