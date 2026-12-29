@@ -207,7 +207,11 @@ def keypad_task():
 def leave_successful_thread(origin_task):
     # Pinned released Messages 0.2.2 opens recipient-only ThreadActivity
     # within its caller's task when Phone deliberately omits NEW_TASK.
-    # Its Back finishes the thread (not its task) and returns to the keypad.
+    # Its explicit toolbar Back finishes the thread (not its task) and
+    # returns to the keypad. Physical Back while the empty composer owns
+    # focus belongs to text/IME, and its empty message list cannot navigate
+    # into the header; this pinned older companion is not the subject of the
+    # Phone key tests. Use its real visible Back control for fixture cleanup.
     # Force-stopping Phone with that foreign activity still on top leaves an
     # orphaned Phone-affinity task foreground; the launcher alias then brings
     # that existing foreign top forward. Exit normally BEFORE resetting Phone
@@ -216,15 +220,25 @@ def leave_successful_thread(origin_task):
     assert MSG + "/" in resumed and "ThreadActivity" in resumed and task == origin_task, (
         "Pinned Messages thread did not preserve the Phone origin task", resumed, origin_task)
     before = addresses()
-    physical_key("BACK")
+    # No new text, Send, database change, or task manipulation. The hardware
+    # Envelope and chooser assertions already passed before this cleanup;
+    # tap only the verified visible on-screen Back button in the wiped emulator.
+    back = [node.attrib for node in nodes().iter("node")
+            if node.get("package") == MSG and node.get("resource-id") == MSG + ":id/btnBack"
+            and node.get("enabled") == "true" and node.get("clickable") == "true"]
+    assert len(back) == 1 and phone.bounds(back[0]), ("Expected exact Messages toolbar Back", back)
+    left, top, right, bottom = phone.bounds(back[0])
+    assert left < right and top < bottom, back
+    print("Fixture cleanup: click verified Messages toolbar Back", flush=True)
+    phone.shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
     def exact_return():
         resumed, task = resumed_task()
         return phone.PACKAGE + "/" in resumed and "DialpadActivity" in resumed and task == origin_task and any(
             n.get("package") == phone.PACKAGE and
             n.get("resource-id", "").endswith(":id/dialpad_number") and
             not phone.digits(n.get("text", "")) for n in nodes().iter("node"))
-    wait("Back from exact Messages thread restores its own cleared Phone keypad", exact_return)
-    assert addresses() == before, "Back unexpectedly changed conversation addresses"
+    wait("Toolbar Back from exact Messages thread restores its own cleared Phone keypad", exact_return)
+    assert addresses() == before, "Toolbar Back unexpectedly changed conversation addresses"
 
 
 def no_thread_or_new_addresses(before, seconds=3):
