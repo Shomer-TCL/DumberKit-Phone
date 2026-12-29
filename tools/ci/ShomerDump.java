@@ -1,6 +1,10 @@
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.graphics.Rect;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.KeyCharacterMap;
+import android.view.InputDevice;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.File;
@@ -18,6 +22,18 @@ public final class ShomerDump {
         wrapper.getMethod("connect").invoke(shell);
         try {
             UiAutomation automation = (UiAutomation) wrapper.getMethod("getUiAutomation").invoke(shell);
+            if (args.length == 1 && args[0].equals("--cancel-call-sequence")) {
+                // Real Android key events with matching downTimes: a fresh navigation
+                // before the held Call key releases must cancel that contact action.
+                long held = SystemClock.uptimeMillis();
+                injectKey(automation, KeyEvent.KEYCODE_CALL, KeyEvent.ACTION_DOWN, held);
+                long navigation = SystemClock.uptimeMillis();
+                injectKey(automation, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_DOWN, navigation);
+                injectKey(automation, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_UP, navigation);
+                injectKey(automation, KeyEvent.KEYCODE_CALL, KeyEvent.ACTION_UP, held);
+                System.out.println("canceled call sequence injected");
+                return;
+            }
             if (args.length > 3) {
                 printAllWindows(automation);
                 return;
@@ -36,6 +52,12 @@ public final class ShomerDump {
         } finally {
             wrapper.getMethod("disconnect").invoke(shell);
         }
+    }
+
+    private static void injectKey(UiAutomation automation, int code, int action, long down) {
+        KeyEvent event = new KeyEvent(down, SystemClock.uptimeMillis(), action, code, 0, 0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
+        if (!automation.injectInputEvent(event, true)) throw new IllegalStateException("key injection failed");
     }
 
     /** The notification shade is never the active window: print the texts of every window, with their bounds. */

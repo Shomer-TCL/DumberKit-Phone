@@ -76,6 +76,18 @@ if [[ -n ${QA_INPUTS:-} ]]; then
       SHOMER_PACKAGE=com.shomer.phone.debug SHOMER_CONTACTS_PACKAGE=com.shomer.contacts \
         python3 tools/ci/public_detail_joint.py
       ;;
+    message-key)
+      # Signed alike by the throwaway run key; actual signature-protected APP_EMAIL
+      # handoff, with no production signing keys and no real SMS/calls.
+      adb root
+      timeout 60s adb wait-for-device
+      adb install -g "$QA_INPUTS/messages-key-test.apk"
+      adb install -g "$QA_INPUTS/release-test.apk"
+      adb shell cmd role add-role-holder android.app.role.SMS com.shomer.messages
+      adb shell pm disable-user --user 0 com.android.email || true
+      adb shell pm disable-user --user 0 com.android.messaging || true
+      SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/message_key_joint.py
+      ;;
     features-debug)
       SHOMER_FEATURES_GROUP=standard SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/features_smoke.py debug "$QA_INPUTS/debug.apk"
       ;;

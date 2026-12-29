@@ -72,15 +72,37 @@ def seed(label, number, organization=False, groupable=False):
     return raw
 
 
-def open_card(raw, number, expected_other=None):
+def focus_exact_result(label):
+    def row_focused():
+        phone.shell("rm", "-f", phone.DUMP_PATH)
+        if "dumped to" not in phone.dump_screen():
+            return False
+        root = ET.fromstring(phone.adb("exec-out", "cat", phone.DUMP_PATH))
+        return any(n.get("package") == phone.PACKAGE and n.get("focused") == "true" and
+                   any(child.get("resource-id", "").endswith(":id/item_contact_name") and child.get("text") == label
+                       for child in n.iter("node"))
+                   for n in root.iter("node"))
+
+    # Wait for the actual bound row rather than the RecyclerView container, which
+    # can exist before initial layout/diff settles. Never press OK on input.
+    phone.wait_until("actual exact contact row bound", lambda ui:
+                     any(n.get("text") == label for n in phone.resource(ui, "item_contact_name")))
+    for _ in range(4):
+        if row_focused():
+            return
+        ui = phone.snapshot()
+        if any(n.get("focused") == "true" for n in phone.number_field(ui)) or any(
+                n.get("focused") == "true" and n.get("resource-id", "").endswith(":id/item_contact_frame") for n in ui):
+            phone.key("DPAD_DOWN")
+        time.sleep(0.25)
+    wait("exact contact row owns focus before OK", row_focused, timeout=4)
+
+
+def open_card(raw, number, label, expected_other=None):
     phone.start("-a", "android.intent.action.DIAL", "-d", "tel:" + number, "-p", phone.PACKAGE)
     phone.wait_until("dialpad with an exact suggestion", lambda ui:
                      phone.has_number(ui, number) and phone.resource(ui, "dialpad_list"))
-    phone.key("DPAD_DOWN")
-    # Do not press OK on the typed number (which would place a call).
-    phone.wait_until("focus moved onto the contact result", lambda ui:
-                     phone.resource(ui, "dialpad_list") and
-                     not any(n.get("focused") == "true" for n in phone.number_field(ui)))
+    focus_exact_result(label)
     phone.key("DPAD_CENTER")
     expect_card(raw, number, expected_other)
 
@@ -112,25 +134,9 @@ def open_case_variant(label, raw, number, other):
                      lambda ui: phone.has_number(ui, "2273") and
                      any(n.get("text") == "Case Fixture" for n in ui) and
                      any(n.get("text") == "case fixture" for n in ui))
-    def focused_label():
-        phone.shell("rm", "-f", phone.DUMP_PATH)
-        if "dumped to" not in phone.dump_screen():
-            return False
-        root = ET.fromstring(phone.adb("exec-out", "cat", phone.DUMP_PATH))
-        return any(n.get("package") == phone.PACKAGE and n.get("focused") == "true" and
-                   any(child.get("text") == label for child in n.iter("node"))
-                   for n in root.iter("node"))
-    # Exact focused record guard: never press the typed-number OK.
-    for _ in range(3):
-        phone.key("DPAD_DOWN")
-        try:
-            if focused_label():
-                phone.key("DPAD_CENTER")
-                expect_card(raw, number, other)
-                return
-        except (ET.ParseError, subprocess.SubprocessError):
-            continue
-    raise AssertionError("Could not focus the exact synthetic case-variant row")
+    focus_exact_result(label)
+    phone.key("DPAD_CENTER")
+    expect_card(raw, number, other)
 
 
 @contextmanager
@@ -172,8 +178,8 @@ def main():
     # The exact number search distinguishes records while preserving the existing merge preference.
     individual = seed("Route Fixture Person", "9229910101")
     organization = seed("route fixture organization", "9229910102", organization=True)
-    open_card(individual, "9229910101", "9229910102")
-    open_card(organization, "9229910102", "9229910101")
+    open_card(individual, "9229910101", "Route Fixture Person", "9229910102")
+    open_card(organization, "9229910102", "route fixture organization", "9229910101")
     print("PASS: organization-only public result opens its own detail, not the other similarly named row")
 
     if phone.PACKAGE.endswith(".debug"):
@@ -196,8 +202,8 @@ def main():
     phone.content("update", "--uri", BASE + "aggregation_exceptions", "--bind", "type:i:1",
                   "--bind", f"raw_contact_id1:i:{first}", "--bind", f"raw_contact_id2:i:{second}")
     wait("provider linked the two public raws", lambda: aggregate(first) == aggregate(second))
-    open_card(first, "9229910103", "9229910104")
-    open_card(second, "9229910104", "9229910103")
+    open_card(first, "9229910103", "Route Linked First", "9229910104")
+    open_card(second, "9229910104", "Route Linked Second", "9229910103")
     print("PASS: linked aggregate opens each selected raw with its own phone number")
 
     # Live deleted rows must not linger as callable suggestions; don't hit OK once

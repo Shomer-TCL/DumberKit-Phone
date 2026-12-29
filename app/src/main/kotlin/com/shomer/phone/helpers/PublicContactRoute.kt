@@ -117,7 +117,7 @@ private fun Context.canReadPublicContacts() =
 /** Resolve only the selected row, twice across its small data read. No broad contacts query,
  * name search, or lookup-key inference is needed to open a contact in Shomer Contacts. */
 private fun Context.resolvePublicRoute(owner: PublicContactOwner, ignored: Set<String>,
-    companion: String?, indexedProof: PublicContactOwner.LiveRaw?): ExactPublicRoute? = runCatching {
+    companion: String?, indexedProof: PublicContactOwner.LiveRaw?, allowFallback: Boolean = true): ExactPublicRoute? = runCatching {
     if (!canReadPublicContacts() || owner.rawId <= 0 || owner.aggregateId <= 0) return null
     val rawUri = ContentUris.withAppendedId(RawContacts.CONTENT_URI, owner.rawId)
     fun rawRevision(): PublicContactOwner.LiveRaw? =
@@ -162,7 +162,7 @@ private fun Context.resolvePublicRoute(owner: PublicContactOwner, ignored: Set<S
         }
         return owner.soleMember(members)
     }
-    val fallback = if (companion == null && soleMember()) {
+    val fallback = if (allowFallback && companion == null && soleMember()) {
         val aggregateUri = ContentUris.withAppendedId(Contacts.CONTENT_URI, owner.aggregateId)
         val key = contentResolver.query(aggregateUri, arrayOf(Contacts._ID, Contacts.LOOKUP_KEY),
             null, null, null)?.use { cursor ->
@@ -181,6 +181,12 @@ private fun Context.resolvePublicRoute(owner: PublicContactOwner, ignored: Set<S
     if (rawRevision() != revision || !canReadPublicContacts()) return null
     ExactPublicRoute(rawUri, fallback, revision.accountKey, companion)
 }.getOrNull()
+
+/** One selected SMS contact is a raw identity too; it does not need a viewer URI. */
+internal fun Context.verifyPublicMessageOwner(owner: PublicContactOwner, ignored: Set<String>,
+    indexedProof: PhoneContactsIndex.ActionRawProof): Boolean =
+    (!indexedProof.retained || indexedProof.row != null) &&
+        resolvePublicRoute(owner, ignored, null, indexedProof.row, allowFallback = false) != null
 
 /** One outstanding public detail action per activity; never let a slow response take over
  * another keypad selection, a changed provider generation, or a permission-lost screen. */

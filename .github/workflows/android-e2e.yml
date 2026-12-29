@@ -56,7 +56,7 @@ jobs:
           import json, os, re
           groups = ["features-debug", "features-debug-fake-line", "features-release"]
           if os.environ["FEATURES_ONLY"] != "true":
-              groups += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies", "public-details-joint"]
+              groups += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies", "public-details-joint", "message-key"]
           if os.environ["OLD_TAG"]:
               assert re.fullmatch(r"v?[0-9]+(?:\.[0-9]+)+", os.environ["OLD_TAG"])
               groups += ["features-old"]
@@ -138,10 +138,41 @@ jobs:
             badging=$("$build_tools/aapt2" dump badging "$out/contacts-public-0.1.8.apk")
             grep -F "package: name='com.shomer.contacts' versionCode='9' versionName='0.1.8'" <<<"$badging"
             grep -E "^(minSdkVersion|sdkVersion):'26'$" <<<"$badging"
+            # Actual physical Messages-key trampoline; published original bytes and cert
+            # are verified, then only a scratch copy is re-signed by the SAME ephemeral
+            # CI key as release-test Phone. Neither production key nor Messages build.
+            messages_url='https://github.com/Shomer-TCL/releases/releases/download/com.shomer.messages-0.2.2/shomer-messages-0.2.2.apk'
+            messages_sha='f70e0196fff24d71534108e075ebdf015a175c2d02e923269a529489e897d86d'
+            curl --proto '=https' -fsSL --retry 3 'https://api.github.com/repos/Shomer-TCL/releases/releases/assets/959136466' |
+              jq -e --arg url "$messages_url" --arg digest "sha256:$messages_sha" '
+                .id == 959136466 and .name == "shomer-messages-0.2.2.apk" and
+                .size == 8280638 and .digest == $digest and .browser_download_url == $url' >/dev/null
+            original="$RUNNER_TEMP/messages-public-original.apk"
+            curl --proto '=https' -fsSL --retry 3 "$messages_url" -o "$original"
+            echo "$messages_sha  $original" | sha256sum -c -
+            test "$(stat -c%s "$original")" = 8280638
+            "$build_tools/apksigner" verify --print-certs "$original" |
+              grep -F 'certificate SHA-256 digest: 10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda'
+            badging=$("$build_tools/aapt2" dump badging "$original")
+            grep -F "package: name='com.shomer.messages' versionCode='11' versionName='0.2.2'" <<<"$badging"
+            grep -E "^(minSdkVersion|sdkVersion):'23'$" <<<"$badging"
+            "$build_tools/zipalign" -p -f 4 "$original" "$RUNNER_TEMP/messages-aligned.apk"
+            "$build_tools/apksigner" sign --ks "$RUNNER_TEMP/throwaway.p12" --ks-pass pass:android \
+              --out "$out/messages-key-test.apk" "$RUNNER_TEMP/messages-aligned.apk"
+            cert() { "$build_tools/apksigner" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print $NF}' | sort -u; }
+            phone_cert=$(cert "$out/release-test.apk")
+            test "${#phone_cert}" = 64
+            test "$(cert "$out/messages-key-test.apk")" = "$phone_cert"
+            test "$phone_cert" != '10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda'
+            printf '%s\n' 'asset=959136466' "sha256=$messages_sha" 'size=8280638' \
+              'original_cert=10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda' \
+              "test_cert=$phone_cert" > "$out/messages-key-origin.txt"
+            rm -f "$original" "$RUNNER_TEMP/messages-aligned.apk"
           fi
           printf '%s\n' "$GITHUB_SHA" > "$out/commit.txt"
           printf '%s\n' "$GITHUB_RUN_ID" > "$out/run.txt"
-          (cd "$out"; sha256sum -- *.apk shomerdump.jar commit.txt run.txt > SHA256SUMS)
+          (cd "$out"; extras=(); if [[ -f messages-key-origin.txt ]]; then extras+=(messages-key-origin.txt); fi
+            sha256sum -- *.apk shomerdump.jar commit.txt run.txt "${extras[@]}" > SHA256SUMS)
           if [[ "$FEATURES_ONLY" != true ]]; then
             grep -Fx 'c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61  contacts-public-0.1.8.apk' "$out/SHA256SUMS"
           fi
@@ -200,12 +231,25 @@ jobs:
           test "$(cat commit.txt)" = "$GITHUB_SHA"
           test "$(cat run.txt)" = "$GITHUB_RUN_ID"
           sha256sum -c SHA256SUMS
-          cmp SHA256SUMS <(sha256sum -- *.apk shomerdump.jar commit.txt run.txt)
+          extras=(); if [[ -f messages-key-origin.txt ]]; then extras+=(messages-key-origin.txt); fi
+          cmp SHA256SUMS <(sha256sum -- *.apk shomerdump.jar commit.txt run.txt "${extras[@]}")
           test -f debug.apk && test -f release-test.apk && test -f shomerdump.jar
           if [[ "$SHOMER_CHECKS" == features-old ]]; then test -f old.apk; fi
           if [[ "$SHOMER_CHECKS" == public-details-joint ]]; then
             test -f contacts-public-0.1.8.apk
             grep -Fx 'c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61  contacts-public-0.1.8.apk' SHA256SUMS
+          fi
+          if [[ "$SHOMER_CHECKS" == message-key ]]; then
+            test -f messages-key-test.apk && test -f messages-key-origin.txt
+            grep -Fx 'asset=959136466' messages-key-origin.txt
+            grep -Fx 'sha256=f70e0196fff24d71534108e075ebdf015a175c2d02e923269a529489e897d86d' messages-key-origin.txt
+            grep -Fx 'original_cert=10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda' messages-key-origin.txt
+            tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+            cert() { "$tools/apksigner" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print $NF}' | sort -u; }
+            test_cert=$(cert release-test.apk)
+            test "${#test_cert}" = 64
+            test "$(cert messages-key-test.apk)" = "$test_cert"
+            grep -Fx "test_cert=$test_cert" messages-key-origin.txt
           fi
       - name: Restore immutable Android 11 emulator image
         id: image
@@ -255,8 +299,8 @@ jobs:
           import json, os
           required = ["features-debug", "features-debug-fake-line", "features-release"]
           if os.environ["FEATURES_ONLY"] != "true":
-              required += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies", "public-details-joint"]
-              assert len(required) == 9
+              required += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies", "public-details-joint", "message-key"]
+              assert len(required) == 10
           if os.environ["OLD_TAG"]:
               required += ["features-old"]
           actual = json.loads(os.environ["PLAN"])
