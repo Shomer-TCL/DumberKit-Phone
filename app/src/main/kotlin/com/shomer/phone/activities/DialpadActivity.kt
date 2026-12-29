@@ -860,7 +860,23 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                 action.choosing = true
                 armMessageDeadline(action, 60_000L)
                 action.chooser = chooseContactRecipientNumbers(recipient.numbers, source.typed, smsOnly = true,
-                    onCancel = { if (messageAction === action) cancelMessageAction() }) { destination ->
+                    onCancel = {
+                        if (messageAction === action) {
+                            // The dialog temporarily owns window focus. A query
+                            // refresh may already have consumed the old focus
+                            // handoff while its window was in front; re-arm only
+                            // the still-authorized exact original recipient.
+                            if (messageActionCurrent(action)) {
+                                resumeContactFocus = ResumeContactFocus(source.typed, source.draft,
+                                    source.generation, recipient)
+                            }
+                            cancelMessageAction()
+                            binding.root.post {
+                                if (hasWindowFocus() && resumeContactFocus != null &&
+                                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) updateSuggestions(number)
+                            }
+                        }
+                    }) { destination ->
                     if (!messageActionCurrent(action) || destination !in validNumbers) {
                         if (messageAction === action) cancelMessageAction()
                         return@chooseContactRecipientNumbers
@@ -1007,7 +1023,10 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             cancelKeysAndTone()
         }
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) resetMessageHandoff()
+        if (hasFocus && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            resetMessageHandoff()
+            if (resumeContactFocus != null) updateSuggestions(number)
+        }
     }
 
     override fun onPause() {
@@ -1187,13 +1206,13 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                 val matching = filtered.indices.filter {
                     recipientOf(filtered[it].contact, filtered[it].privateProvider) == saved.recipient
                 }
-                if (matching.size == 1) {
+                if (matching.size == 1 && hasWindowFocus()) {
                     resumeContactFocus = null
                     val list = binding.dialpadList
                     val selected = currentFocus?.let(list::findContainingItemView)?.let(list::getChildAdapterPosition)
                     if (selected != matching.single() || list.hasPendingAdapterUpdates())
                         list.focusItem(matching.single(), waitForLayout = true)
-                } else if (!publicOnly) resumeContactFocus = null
+                } else if (matching.size != 1 && !publicOnly) resumeContactFocus = null
             }
         }
     }

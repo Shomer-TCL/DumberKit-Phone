@@ -16,6 +16,22 @@ class ContactProjectionEpochTest {
         assertEquals(1L, epoch.generation)
     }
 
+    @Test fun publicPromotionKeepsChooserAuthorityOnlyForExactPublicRecipients() {
+        val epoch = ContactProjectionEpoch()
+        val row = DialpadRecipient(false, "Phone", 42, 17, "Milo Key", listOf(
+            DialpadRecipient.Number("2025550122", "2025550122", 2, null),
+            DialpadRecipient.Number("2025550123", "2025550123", 2, null)))
+        epoch.complete(0, available = true, sameSnapshot = true)
+        assertFalse(epoch.complete(0, available = true,
+            sameSnapshot = publicPromotionMatches(listOf(row), listOf(row.copy())))!!.revokedPrevious)
+        assertFalse(publicPromotionMatches(listOf(row), listOf(row.copy(numbers = row.numbers.reversed()))))
+        assertFalse(publicPromotionMatches(listOf(row), listOf(row.copy(name = "Changed"))))
+        assertFalse(publicPromotionMatches(listOf(row), emptyList()))
+        assertTrue(epoch.complete(0, available = true,
+            sameSnapshot = publicPromotionMatches(listOf(row), listOf(row.copy(rawId = 43))))!!.revokedPrevious)
+        assertEquals(1L, epoch.generation)
+    }
+
     @Test fun freshUnretainedReplacementRevokesButExactSameRetainedSnapshotDoesNot() {
         val epoch = ContactProjectionEpoch()
         epoch.complete(0, available = true, sameSnapshot = false)

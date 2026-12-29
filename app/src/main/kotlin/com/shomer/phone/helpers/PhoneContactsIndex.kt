@@ -189,8 +189,8 @@ internal object PhoneContactsIndex {
      * supplied provisional projection. Private rows always wait for the fresh read. */
     data class WarmPublic(val snapshot: Snapshot, val lease: PublicWarmLease)
     fun recentPublicDialpadSnapshot(context: Context): WarmPublic? {
-        val snapshot = authorizedPublic?.snapshot?.takeIf { listening && isCurrent(context, it) }
-            ?: currentRetainedSnapshot(context) ?: return null
+        val snapshot = currentRetainedSnapshot(context)
+            ?: authorizedPublic?.snapshot?.takeIf { listening && isCurrent(context, it) } ?: return null
         val lease = PublicWarmLease(snapshot.generation, publicProofAt)
         return WarmPublic(snapshot, lease).takeIf { lease.active(SystemClock.elapsedRealtime(), generation) }
     }
@@ -374,6 +374,16 @@ internal object PhoneContactsIndex {
                         unmerged.any { it.isPrivate() })
                 }.getOrNull()
                 Trace.endSection()
+                // Promotion from public-only to full is not a replacement of
+                // an already authorized public recipient when the exact lookup
+                // and complete public recipient values remain unchanged. A
+                // private duplicate can suppress a public row, so compare the
+                // actual full public recipients, not merely the separate lookup.
+                val publicPromotion = public != null && result != null &&
+                    result.publicDialpad === public.snapshot.publicDialpad &&
+                    publicPromotionMatches(public.snapshot.list.map { it.recipientIdentity() },
+                        result.list.filter { !it.privateProvider && !it.contact.isPrivate() }
+                            .map { it.recipientIdentity() })
                 val regionStillCurrent = currentRegion(app) == wanted.region
                 main.post {
                     if (flight !== request) return@post
@@ -402,7 +412,8 @@ internal object PhoneContactsIndex {
                         }
                         finish(request, null, null, null, null, 0L, app)
                     } else {
-                        finish(request, result, prior, verified, proof, proofCompletedAt, app, roster.takeIf { stableRoster })
+                        finish(request, result, prior, verified, proof, proofCompletedAt, app,
+                            roster.takeIf { stableRoster }, publicPromotion)
                     }
                 }
             } } catch (_: RejectedExecutionException) {
@@ -451,12 +462,23 @@ internal object PhoneContactsIndex {
                 .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct(),
                 contact.phoneNumbers.map { DialpadLookup.Phone(it.value, it.normalizedNumber, it.value.normalizePhoneNumber()) })
         }, PhoneNumberUtils::compare)
+    private fun Entry.recipientIdentity() = DialpadRecipient(privateProvider, contact.source,
+        contact.rawId, contact.contactId, contact.getNameToDisplay(),
+        contact.phoneNumbers.map { DialpadRecipient.Number(it.value, it.normalizedNumber, it.type, it.label) })
+
     private fun finish(request: Flight, result: Snapshot?, prior: Snapshot?, rows: List<Contact>?,
-        proof: Map<Long, PublicContactOwner.LiveRaw>?, proofCompletedAt: Long, app: Context, roster: PublicContactRoster? = null) {
+        proof: Map<Long, PublicContactOwner.LiveRaw>?, proofCompletedAt: Long, app: Context,
+        roster: PublicContactRoster? = null, publicPromotion: Boolean = false) {
         // A stale flight cannot revoke a newer policy. A current timeout/failure can and must
         // revoke previously published data even when it exceeded the retention budget.
         val valid = generation == request.generation && policy(app) == request.policy
-        val accepted = if (valid) epoch.complete(request.generation, result != null, result != null && result === prior) else null
+        val samePublicPromotion = prior == null && publicPromotion && result != null && roster != null &&
+            authorizedPublic?.let { authorized ->
+                authorized.snapshot.generation == request.generation && authorized.roster == roster &&
+                    authorized.snapshot.publicDialpad === result.publicDialpad
+            } == true
+        val accepted = if (valid) epoch.complete(request.generation, result != null,
+            result != null && (result === prior || samePublicPromotion)) else null
         val delivered = if (accepted != null && result != null) {
             if (result.generation == accepted.generation) result else result.copy(generation = accepted.generation)
         } else null
@@ -478,9 +500,10 @@ internal object PhoneContactsIndex {
                 authorizedPublic = null
                 publicProofAt = 0L
             }
-            // Full projection replacement invalidates the provisional generation;
-            // never carry over its display authority to the next lease silently.
-            if (accepted.revokedPrevious) authorizedPublic = null
+            // The full result now owns the generation (whether preserved or
+            // advanced); a later resume must prefer the full snapshot and not
+            // accidentally downgrade to an earlier provisional instance.
+            authorizedPublic = null
             if (accepted.revokedPrevious) {
                 // Notify before delivering request callbacks, with an already authorized result.
                 // A failed or unretained result cannot cause listeners to immediately load again.

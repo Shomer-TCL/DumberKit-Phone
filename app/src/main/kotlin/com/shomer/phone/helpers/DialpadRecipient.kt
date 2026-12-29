@@ -11,3 +11,8 @@ internal data class DialpadRecipient(
 ) {
     data class Number(val value: String, val normalized: String?, val type: Int, val label: String?)
 }
+
+/** A full promotion preserves public action authority only if every public
+ * recipient (including exact ordered phone choices and labels) is unchanged. */
+internal fun publicPromotionMatches(provisional: List<DialpadRecipient>, fullPublic: List<DialpadRecipient>): Boolean =
+    provisional == fullPublic
