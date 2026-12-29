@@ -12,6 +12,9 @@ ARTIFACT = 18105434210
 ZIP_DIGEST = "sha256:cfaedcf0c4132afe949d81034d6475204ad4ce8918b9a1805ade8fe6c2a63f3e"
 SIZE = 53115546
 GROUPS = ("features-debug", "public-details-joint", "message-key")
+REMAINING = ("public-details-joint",)
+PRIOR = 52434361469
+PRIOR_HEAD = "95bf4afd677be4fffb60e102822c352d0cfcc913"
 BUILD = "Build Phone QA APKs and fixtures once"
 OLD_RETEST = "Pinned original APK / fake-line-only retest (not full QA)"
 ORIGINAL_AGGREGATE = "Require all planned Phone QA groups"
@@ -59,7 +62,34 @@ def original(run, jobs, artifacts):
     print("Original exact build and seven native successes verified; only three recorded failed groups may retest.")
 
 
-def current(jobs, run, head):
+PRIOR_JOBS = {
+    PREFIX + "public-details-joint": (162201584702, "failure"),
+    PREFIX + "features-debug": (162201585244, "success"),
+    PREFIX + "message-key": (162201585276, "success"),
+    OLD_RETEST: (162201587157, "skipped"),
+    BUILD: (162201587213, "skipped"),
+    ORIGINAL_AGGREGATE: (162201587755, "skipped"),
+    "Android 11 / ${{ matrix.group }}": (162201588056, "skipped"),
+    CURRENT_AGGREGATE: (162203679612, "failure"),
+}
+
+
+def prior(run, jobs):
+    assert (run["id"], run["head_sha"], run["head_branch"], run["path"], run["event"],
+            run["status"], run["conclusion"], run["run_attempt"]) == (
+        PRIOR, PRIOR_HEAD, BRANCH, ".github/workflows/android-e2e.yml", "workflow_dispatch",
+        "completed", "failure", 1), "prior fixture-only retest identity changed"
+    actual = {}
+    assert len(jobs) == len(PRIOR_JOBS)
+    for job in jobs:
+        assert job["run_id"] == PRIOR and job["head_sha"] == PRIOR_HEAD and job["run_attempt"] == 1
+        assert job["status"] == "completed" and job["name"] not in actual
+        actual[job["name"]] = (job["id"], job["conclusion"])
+    assert actual == PRIOR_JOBS, "prior retest exact IDs/outcomes changed"
+    print("Prior pinned artifact features-debug and actual MessageKey successes verified; only public detail remains.")
+
+
+def current(jobs, run, head, groups=GROUPS):
     latest = {}
     for job in jobs:
         assert job["run_id"] == run and job["head_sha"] == head
@@ -67,7 +97,7 @@ def current(jobs, run, head):
         rank = (job["run_attempt"], job["id"])
         if name not in latest or rank > (latest[name]["run_attempt"], latest[name]["id"]):
             latest[name] = job
-    expected = {PREFIX + group for group in GROUPS}
+    expected = {PREFIX + group for group in groups}
     assert {name for name in latest if name.startswith(PREFIX)} == expected
     for name in expected:
         job = latest[name]
@@ -79,7 +109,7 @@ def current(jobs, run, head):
         if name in expected or name == CURRENT_AGGREGATE:
             continue
         assert name in allowed_skipped and job["conclusion"] == "skipped", (name, job["conclusion"])
-    print("All three exact retained-artifact native retests succeeded; normal build skipped.")
+    print(f"All {len(groups)} exact retained-artifact native retests succeeded; normal build skipped.")
 
 
 def load(path):
@@ -136,6 +166,20 @@ class GuardTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 current(rows, 123, "fixture-only")
 
+    def test_exact_prior_success_and_remaining_single_group(self):
+        run = dict(id=PRIOR, head_sha=PRIOR_HEAD, head_branch=BRANCH, path=".github/workflows/android-e2e.yml",
+                   event="workflow_dispatch", status="completed", conclusion="failure", run_attempt=1)
+        rows = [dict(name=name, id=id, conclusion=outcome, status="completed", run_id=PRIOR,
+                     head_sha=PRIOR_HEAD, run_attempt=1) for name, (id, outcome) in PRIOR_JOBS.items()]
+        prior(run, rows)
+        next(row for row in rows if row["name"] == PREFIX + "message-key")["conclusion"] = "failure"
+        with self.assertRaises(AssertionError):
+            prior(run, rows)
+        current([row for row in self.retest() if row["name"] in (PREFIX + REMAINING[0], BUILD)],
+                123, "fixture-only", REMAINING)
+        with self.assertRaises(AssertionError):
+            current(self.retest(), 123, "fixture-only", REMAINING)
+
     def test_latest_rerun_only_replaces_same_name(self):
         rows = self.retest()
         rows[0]["conclusion"] = "failure"
@@ -147,7 +191,10 @@ if __name__ == "__main__":
         unittest.main(argv=[sys.argv[0]])
     elif sys.argv[1] == "original":
         original(load(sys.argv[2]), jobs(sys.argv[3]), load(sys.argv[4])["artifacts"])
+    elif sys.argv[1] == "prior":
+        prior(load(sys.argv[2]), jobs(sys.argv[3]))
     elif sys.argv[1] == "current":
-        current(jobs(sys.argv[2]), int(os.environ["GITHUB_RUN_ID"]), os.environ["GITHUB_SHA"])
+        groups = REMAINING if os.environ.get("PUBLIC_ONLY") == "true" else GROUPS
+        current(jobs(sys.argv[2]), int(os.environ["GITHUB_RUN_ID"]), os.environ["GITHUB_SHA"], groups)
     else:
         raise AssertionError("unknown guard invocation")

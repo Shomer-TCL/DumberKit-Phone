@@ -162,8 +162,36 @@ def expect_card(raw, number, expected_other=None):
     phone.wait_until("back to Phone dialpad", phone.number_field)
 
 
-def open_case_variant(label, raw, number, other):
-    phone.start("-a", "android.intent.action.DIAL", "-d", "tel:2273", "-p", phone.PACKAGE)
+def retype_existing_dialpad(typed):
+    # Returning from the external full-screen detail intentionally stops the
+    # keypad and clears its draft. An identical shell am-start can bring its
+    # existing task forward without delivering a new intent. Use real keys
+    # on the already resumed empty keypad instead.
+    phone.wait_until("existing keypad blank after actual stop and Back", lambda ui: phone.has_number(ui, ""))
+    root = focus_tree("existing empty keypad before physical retyping")
+    for _ in range(3):
+        if raw_focused(root, ""):
+            break
+        print("KEYCODE_DPAD_UP to reacquire existing input", flush=True)
+        phone.key("DPAD_UP")
+        time.sleep(.3)
+        root = focus_tree("after UP on existing keypad")
+    assert raw_focused(root, ""), "Cannot acquire the actual empty keypad field"
+    prefix = ""
+    for digit in typed:
+        print("KEYCODE_" + digit + " on existing keypad", flush=True)
+        phone.key(digit)
+        prefix += digit
+        phone.wait_until("physical typed prefix " + prefix, lambda ui: phone.has_number(ui, prefix))
+    root = focus_tree("same query genuinely retyped")
+    assert raw_focused(root, typed), "Exact retyped query does not own field focus"
+
+
+def open_case_variant(label, raw, number, other, reuse=False):
+    if reuse:
+        retype_existing_dialpad("2273")
+    else:
+        phone.start("-a", "android.intent.action.DIAL", "-d", "tel:2273", "-p", phone.PACKAGE)
     phone.wait_until("both genuinely distinct case-only records in the same T9 result",
                      lambda ui: phone.has_number(ui, "2273") and
                      any(n.get("text") == "Case Fixture" for n in ui) and
@@ -228,7 +256,7 @@ def main():
         wait("case variants remain separate provider aggregates", lambda: aggregate(case_a) != aggregate(case_b))
         with keep_same_name_rows_in_debug():
             open_case_variant("Case Fixture", case_a, "9229910105", "9229910106")
-            open_case_variant("case fixture", case_b, "9229910106", "9229910105")
+            open_case_variant("case fixture", case_b, "9229910106", "9229910105", reuse=True)
         print("PASS: case-only public labels with merge off route to their own records")
 
     # Two raw rows in one Android aggregate. Exact raw URI must not open first linked sibling.
@@ -244,13 +272,15 @@ def main():
     # Live deleted rows must not linger as callable suggestions; don't hit OK once
     # focus returns to the typed number. The exact raw proof unit test covers an
     # observer-delayed deletion/reassignment before the actual route is launched.
-    phone.start("-a", "android.intent.action.DIAL", "-d", "tel:9229910102", "-p", phone.PACKAGE)
-    phone.wait_until("organization result before deletion", lambda ui: phone.resource(ui, "dialpad_list"))
+    retype_existing_dialpad("9229910102")
+    phone.wait_until("organization result before deletion", lambda ui:
+                     phone.has_number(ui, "9229910102") and any(n.get("text") == "route fixture organization"
+                     for n in phone.resource(ui, "item_contact_name")))
     phone.content("delete", "--uri", RAW, "--where", phone.quoted(f"_id={organization}"))
     phone.wait_until("deleted contact removed from live dialpad", lambda ui:
                      phone.has_number(ui, "9229910102") and not phone.resource(ui, "dialpad_list"))
     phone.shell("pm", "revoke", phone.PACKAGE, "android.permission.READ_CONTACTS")
-    phone.start("-a", "android.intent.action.DIAL", "-d", "tel:9229910101", "-p", phone.PACKAGE)
+    phone.start("-f", "0x10008000", "-a", "android.intent.action.DIAL", "-d", "tel:9229910101", "-p", phone.PACKAGE)
     phone.wait_until("revoked permission prevents a public contact route", lambda ui:
                      phone.has_number(ui, "9229910101") and not phone.resource(ui, "dialpad_list"))
     phone.shell("pm", "grant", phone.PACKAGE, "android.permission.READ_CONTACTS")

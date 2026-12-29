@@ -19,6 +19,10 @@ on:
         description: 'Retest ONLY the three recorded failed 5e groups using their exact retained APKs (no build)'
         type: boolean
         default: false
+      retest_pinned_public_detail_only:
+        description: 'Retest ONLY last remaining public-detail group after recorded two exact successes (no build)'
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
   push:
@@ -37,7 +41,7 @@ permissions:
 jobs:
   build:
     name: Build Phone QA APKs and fixtures once
-    if: ${{ !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus }}
+    if: ${{ !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -286,7 +290,7 @@ jobs:
     name: Require all planned Phone QA groups
     runs-on: ubuntu-24.04
     needs: [build, android-11]
-    if: ${{ always() && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus }}
+    if: ${{ always() && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -318,7 +322,7 @@ jobs:
 
   retest-fake-line:
     name: Pinned original APK / fake-line-only retest (not full QA)
-    if: ${{ inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus }}
+    if: ${{ inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -397,14 +401,14 @@ jobs:
 
   retest-pinned-companion-focus:
     name: Pinned 5e companion retest / ${{ matrix.group }}
-    if: ${{ inputs.retest_pinned_companion_focus }}
+    if: ${{ inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [features-debug, public-details-joint, message-key]
+        group: ${{ fromJSON(inputs.retest_pinned_public_detail_only && '["public-details-joint"]' || '["features-debug","public-details-joint","message-key"]') }}
     env:
       ANDROID_SERIAL: emulator-5554
       SHOMER_CHECKS: ${{ matrix.group }}
@@ -419,9 +423,12 @@ jobs:
           OLD_TAG: ${{ inputs.old_tag }}
           FEATURES_ONLY: ${{ inputs.features_only }}
           OLD_RETEST: ${{ inputs.retest_pinned_fake_line }}
+          THREE_RETEST: ${{ inputs.retest_pinned_companion_focus }}
+          PUBLIC_ONLY: ${{ inputs.retest_pinned_public_detail_only }}
         run: |
           set -euo pipefail
           [[ -z "$OLD_TAG" && "$FEATURES_ONLY" != true && "$OLD_RETEST" != true ]]
+          [[ "$THREE_RETEST" == true && "$PUBLIC_ONLY" != true || "$THREE_RETEST" != true && "$PUBLIC_ONLY" == true ]]
           base=5e2dd52977738bed07beefc07e4bf46cb8514098
           git merge-base --is-ancestor "$base" HEAD
           git diff --no-renames --name-only "$base" HEAD | while IFS= read -r path; do
@@ -435,6 +442,19 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/52427866318/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/original-jobs.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/52427866318/artifacts?name=phone-e2e-inputs" > "$RUNNER_TEMP/original-artifact.json"
           python3 tools/ci/check_pinned_focus_retest.py original "$RUNNER_TEMP/original-run.json" "$RUNNER_TEMP/original-jobs.json" "$RUNNER_TEMP/original-artifact.json"
+          if [[ "$PUBLIC_ONLY" == true ]]; then
+            prior=95bf4afd677be4fffb60e102822c352d0cfcc913
+            git merge-base --is-ancestor "$prior" HEAD
+            git diff --no-renames --name-only "$prior" HEAD | while IFS= read -r path; do
+              case "$path" in
+                .github/workflows/android-e2e.yml|tools/ci/public_detail_joint.py|tools/ci/check_pinned_focus_retest.py) ;;
+                *) echo "Not an approved remaining-joint fixture change: $path" >&2; exit 1 ;;
+              esac
+            done
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/52434361469" > "$RUNNER_TEMP/prior-run.json"
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/52434361469/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/prior-jobs.json"
+            python3 tools/ci/check_pinned_focus_retest.py prior "$RUNNER_TEMP/prior-run.json" "$RUNNER_TEMP/prior-jobs.json"
+          fi
       - name: Download and verify original immutable 5e APK fixture ZIP (no Gradle or signing)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -499,7 +519,7 @@ jobs:
 
   all-pinned-companion-focus:
     name: Require exact retained Phone QA evidence
-    if: ${{ always() && inputs.retest_pinned_companion_focus }}
+    if: ${{ always() && (inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only) }}
     needs: [retest-pinned-companion-focus]
     runs-on: ubuntu-24.04
     steps:
@@ -509,6 +529,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           RETEST: ${{ needs.retest-pinned-companion-focus.result }}
+          PUBLIC_ONLY: ${{ inputs.retest_pinned_public_detail_only }}
         run: |
           set -euo pipefail
           test "$RETEST" = success
@@ -516,6 +537,11 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/52427866318/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/original-jobs.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/52427866318/artifacts?name=phone-e2e-inputs" > "$RUNNER_TEMP/original-artifact.json"
           python3 tools/ci/check_pinned_focus_retest.py original "$RUNNER_TEMP/original-run.json" "$RUNNER_TEMP/original-jobs.json" "$RUNNER_TEMP/original-artifact.json"
+          if [[ "$PUBLIC_ONLY" == true ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/52434361469" > "$RUNNER_TEMP/prior-run.json"
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/52434361469/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/prior-jobs.json"
+            python3 tools/ci/check_pinned_focus_retest.py prior "$RUNNER_TEMP/prior-run.json" "$RUNNER_TEMP/prior-jobs.json"
+          fi
           for attempt in 1 2 3; do
             if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/current-jobs.json" &&
               python3 tools/ci/check_pinned_focus_retest.py current "$RUNNER_TEMP/current-jobs.json"; then
