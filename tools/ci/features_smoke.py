@@ -14,7 +14,8 @@ import traceback
 
 from android_smoke import (PACKAGE, adb, add_accountless_contact, add_mediatek_local_account_row, bounds, choose,
                            digits, highlighted, key, number_field, resource, resumed_activity, shell,
-                           shows, snapshot, start, wait_for_call_screen, wait_for_default_dialer, wait_until)
+                           shows, snapshot, start, wait_for_call_screen, wait_for_default_dialer, wait_until,
+                           settle_home, handoff_event_marker, assert_no_home_resume)
 
 from hold_message import message_box_visible
 
@@ -185,15 +186,22 @@ def end_calls():
 
 
 def dial_by_holding(digit, number):
+    # The launcher opens a NEW_TASK keypad, so there may be no Phone Main
+    # under it. That is the actual no-Home-gap scenario; existing calls use
+    # only the offline emulator modem and already exercise speed-dial holds.
+    settle_home()
     start("-a", "android.intent.action.DIAL", "-p", PACKAGE)
     wait_until("the empty dialpad", number_field)
     time.sleep(1.5)
+    before_handoff = handoff_event_marker()
     hold_key(digit)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and number not in modem():
         time.sleep(0.5)
     shot(f"hold-{digit}-dials")
     assert number in modem(), f"Holding {digit} did not call {number}: {modem()}, {resumed_activity()!r}"
+    wait_for_call_screen("speed dial outgoing destination")
+    assert_no_home_resume(before_handoff, "CallActivity", "keypad to outgoing CallActivity")
     end_calls()
 
 

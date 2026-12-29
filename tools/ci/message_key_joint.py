@@ -223,14 +223,18 @@ def test():
     gone_raw = seed("Vera Key", vanished)
 
     open_dial("5233", "Jade Key")
+    before_handoff = phone.handoff_event_marker()
     selected_key("Jade Key", "ENVELOPE")
     thread_open("Jade Key", single, excluded=("5233",))
+    phone.assert_no_home_resume(before_handoff, "ThreadActivity", "selected keypad row to Messages")
 
     # Explicit raw entry remains raw even after a contact-owned handoff.
     raw = "2025550193"
     open_dial(raw, selected=False)
+    before_handoff = phone.handoff_event_marker()
     typed_key(raw, "ENVELOPE")
     thread_open(raw, raw)
+    phone.assert_no_home_resume(before_handoff, "ThreadActivity", "typed keypad number to Messages")
 
     open_dial("6456", "Milo Key")
     selected_key("Milo Key", "CALL")  # multi-number chooser; never confirm a call

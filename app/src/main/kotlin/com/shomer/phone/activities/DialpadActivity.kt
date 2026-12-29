@@ -45,7 +45,8 @@ import org.fossify.commons.helpers.SMT_PRIVATE
 import com.shomer.phone.theme.ShomerRecolored
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
-import org.fossify.commons.extensions.launchSendSMSIntent
+import com.shomer.phone.extensions.startActivityOnTop
+import com.shomer.phone.helpers.OutgoingUiHandoff
 import org.fossify.commons.extensions.updateTextColors
 import org.fossify.commons.extensions.viewBinding
 import org.fossify.commons.extensions.getAlertDialogBuilder
@@ -247,7 +248,26 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private var speedDialValues = ArrayList<SpeedDial>()
     private var toneGeneratorHelper: ToneGeneratorHelper? = null
     private var backLongPressed = false
-    private var callStarted = false
+    private val outgoingUiHandoff = OutgoingUiHandoff()
+    private val callStarted get() = outgoingUiHandoff.owns(draftRevision)
+    private val outgoingUiHandler = Handler(Looper.getMainLooper())
+    private val awaitCallScreen = Runnable {
+        if (callStarted && !isFinishing && !isDestroyed &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            // A delayed/declined direct Telecom UI request must not strand the
+            // keypad or expose Home. Reopen an actual known call once, otherwise
+            // release the gate only when Telecom confirms no call is underway.
+            if (CallManager.hasActiveCall()) {
+                if (hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                    runCatching { startActivity(CallActivity.getStartIntent(this)) }
+            } else {
+                val inCall = runCatching {
+                    getSystemService(android.telecom.TelecomManager::class.java)?.isInCall
+                }.getOrNull()
+                if (inCall == false) outgoingUiHandoff.clear()
+            }
+        }
+    }
     private val cursorHandler = Handler(Looper.getMainLooper())
     private var cursorShown = true
     private var shownDialSoftkey = 0
@@ -360,6 +380,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         PhoneContactsIndex.removePublicListener(publicContactsReady)
         clearPublicLease()
         clearSuggestionsAndDetach()
+        outgoingUiHandler.removeCallbacks(awaitCallScreen)
         super.onStop()
         rawFocusNeedsUser = false
         homeShortcutDialog?.dismiss()
@@ -400,6 +421,8 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         rawFocusNeedsUser = false
         val generation = ++entryGeneration
         draftRevision++
+        outgoingUiHandoff.clear()
+        outgoingUiHandler.removeCallbacks(awaitCallScreen)
         localComposition.reset()
         homeShortcutDialog?.dismiss()
         homeShortcutDialog = null
@@ -495,6 +518,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun callOrReturn(suggestion: Suggestion?) {
+        if (callStarted) return
         pendingPublicAction = null
         if (suggestion != null) {
             callSuggestion(suggestion)
@@ -669,6 +693,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun setNumber(newNumber: String, localKeyDown: Boolean = false) {
+        if (callStarted) return
         openingHold.cancel()
         redial.invalidate()
         val keypadOnly = localComposition.replace(number, localKeyDown)
@@ -736,6 +761,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun callSuggestion(suggestion: Suggestion) {
+        if (callStarted) return
         val typed = number
         if (!isCurrent(suggestion, typed)) return
         chooseContactDialNumber(suggestion.contact) { destination ->
@@ -828,6 +854,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     /** Claim synchronously in the protected ordered broadcast, before the one-second
      * Messages deadline. Source verification is performed off the UI thread. */
     override fun onMessageKey(): Boolean {
+        if (callStarted) return true
         pendingPublicAction = null
         if (messageAction != null) return true
         val active = if (hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) messageSelection() else null
@@ -843,7 +870,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             chooseTargetNumber(null, source.typed, smsOnly = true) { destination ->
                 if (messageActionCurrent(action)) {
                     cancelMessageAction()
-                    launchSendSMSIntent(destination)
+                    openSmsFromKeypad(destination)
                 }
             }
             cancelMessageAction()
@@ -856,7 +883,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                 if (validNumbers.size == 1) {
                     // Already freshly verified the exact single choice; no second provider read.
                     cancelMessageAction()
-                    launchSendSMSIntent(validNumbers.single())
+                    openSmsFromKeypad(validNumbers.single())
                     return@verifyMessageContact
                 }
                 action.choosing = true
@@ -889,12 +916,22 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                     armMessageDeadline(action, 3_000L)
                     verifyMessageContact(action) {
                         cancelMessageAction()
-                        launchSendSMSIntent(destination)
+                        openSmsFromKeypad(destination)
                     }
                 }
             }
         }
         return true
+    }
+
+    /** Keep this visible activity as the origin while Android's default SMS
+     * app resolves its recipient-only route. Commons unconditionally adds
+     * NEW_TASK, which gives a NoDisplay external entry its own empty task;
+     * that extra task can expose the launcher on Flip devices. Do not change
+     * the default handler or send any message, only open the same smsto URI. */
+    private fun openSmsFromKeypad(destination: String) {
+        if (isFinishing || isDestroyed || callStarted) return
+        startActivityOnTop(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", destination, null)))
     }
 
     private fun verifyMessageContact(action: MessageAction, accepted: () -> Unit) {
@@ -943,7 +980,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         val contact = suggestion?.contact
         val typedNumber = number
 
-        fun targetIsCurrent() = number == typedNumber && !isFinishing && !isDestroyed &&
+        fun targetIsCurrent() = !callStarted && number == typedNumber && !isFinishing && !isDestroyed &&
             (suggestion == null || isCurrent(suggestion, typedNumber))
         val targetName = contact?.getNameToDisplay() ?: typedNumber
         val hasNumber = if (contact == null) typedNumber.isNotBlank() else contact.phoneNumbers.isNotEmpty()
@@ -989,7 +1026,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                         .setMessage(typedNumber)
                         .setPositiveButton(android.R.string.ok, null).show()
                     R.id.add_number_to_contact -> startAddContactIntent(typedNumber)
-                    R.id.dpad_send_sms -> chooseNumber(smsOnly = true) { destination -> launchSendSMSIntent(destination) }
+                    R.id.dpad_send_sms -> chooseNumber(smsOnly = true) { destination -> openSmsFromKeypad(destination) }
                     R.id.dpad_add_pause -> type(',')
                     R.id.dpad_add_wait -> type(';')
                     R.id.dpad_speed_dial -> startActivity(Intent(this@DialpadActivity, ManageSpeedDialActivity::class.java))
@@ -1052,6 +1089,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     override fun onDestroy() {
+        outgoingUiHandler.removeCallbacks(awaitCallScreen)
         resetMessageHandoff()
         cancelMessageAction()
         PhoneContactsIndex.removeListener(contactsChanged)
@@ -1241,17 +1279,26 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private fun submittedCallback(): () -> Unit {
         val revision = draftRevision
         return {
-            // Placement can finish after DialerActivity has already stopped this window. Close only the
-            // exact editing session which submitted it, never a new digit or a separately opened draft.
-            if (!isFinishing && !isDestroyed && draftRevision == revision) {
-                callStarted = true
-                number = ""
-                finish()
+            if (!isFinishing && !isDestroyed) {
+                // placeCall only submits to Telecom. It may take a moment for
+                // CallService to bring its UI forward. Keep the exact keypad
+                // visible behind the transparent transport until actual stop;
+                // finishing it now exposes Home between the two windows.
+                when (outgoingUiHandoff.accept(revision, draftRevision,
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))) {
+                    OutgoingUiHandoff.Acceptance.STALE -> Unit
+                    OutgoingUiHandoff.Acceptance.CLOSE_STOPPED -> finish()
+                    OutgoingUiHandoff.Acceptance.KEEP_VISIBLE -> {
+                        outgoingUiHandler.removeCallbacks(awaitCallScreen)
+                        outgoingUiHandler.postDelayed(awaitCallScreen, 8_000L)
+                    }
+                }
             }
         }
     }
 
     private fun initCall(number: String = this.number, name: String? = null) {
+        if (callStarted) return
         if (number.isNotEmpty()) {
             redial.invalidate()
             // A dismissed confirmation must not clear the number or mark the dialpad as having started a call.
@@ -1289,13 +1336,14 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun callVoicemail() {
+        if (callStarted) return
         val submitted = submittedCallback()
         try {
             val telecomManager = getSystemService(android.telecom.TelecomManager::class.java)
             telecomManager.placeCall(Uri.fromParts(android.telecom.PhoneAccount.SCHEME_VOICEMAIL, "", null), Bundle())
             submitted()
         } catch (e: Exception) {
-            callStarted = false
+            outgoingUiHandoff.clear()
             toast(R.string.port_voicemail_failed)
         }
     }

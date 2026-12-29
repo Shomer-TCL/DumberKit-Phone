@@ -207,6 +207,30 @@ def home_package():
     return out.splitlines()[-1].split("/")[0].strip()
 
 
+def handoff_event_marker():
+    """Retain the exact last lifecycle event; no log clearing or pixel claim."""
+    result = adb("logcat", "-b", "events", "-d", "-v", "epoch", "-s",
+                 "wm_on_resume_called:I", "wm_resume_activity:I",
+                 "am_on_resume_called:I", "am_resume_activity:I", "*:S")
+    lines = [line for line in result.splitlines() if "resume" in line]
+    assert lines, "Android activity-resume events unavailable"
+    return lines[-1]
+
+
+def assert_no_home_resume(marker, target, what):
+    """Fail if Home really resumed between the visible source and target."""
+    result = adb("logcat", "-b", "events", "-d", "-v", "epoch", "-s",
+                 "wm_on_resume_called:I", "wm_resume_activity:I",
+                 "am_on_resume_called:I", "am_resume_activity:I", "*:S")
+    lines = result.splitlines()
+    assert marker in lines, "Activity event boundary lost before checking " + what
+    current = lines[lines.index(marker) + 1:]
+    home = home_package() + "/"
+    assert any(target in line for line in current), (what, "destination resume not recorded", current)
+    assert not any(home in line for line in current), (what, "Home resumed during handoff", current)
+    print("PASS: no Android Home activity resume during " + what, flush=True)
+
+
 def phone_stays_closed(what, original, seconds=4):
     # CallButtonActivity is an exported, translucent, no-history *dispatcher* with no UI.
     # am start may return before its onCreate/finish completes. Only this exact component
