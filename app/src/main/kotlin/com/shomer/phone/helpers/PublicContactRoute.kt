@@ -1,6 +1,8 @@
 package com.shomer.phone.helpers
 
 import android.Manifest
+import android.accounts.AccountManager
+import android.content.ContentResolver
 import android.app.Activity
 import android.content.ContentUris
 import android.content.Context
@@ -19,6 +21,7 @@ import com.shomer.phone.extensions.config
 import com.shomer.phone.extensions.dumberKitContacts
 import com.shomer.phone.extensions.startActivityOnTop
 import org.fossify.commons.extensions.toast
+import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.contacts.Contact
 import java.util.WeakHashMap
@@ -65,6 +68,67 @@ internal fun <T : Any> verifiedPublicCandidates(candidates: List<PublicContactCa
                     item.displayName == first.displayName }
             }
         }
+
+/** Complete, bounded metadata roster: additions as well as deletions, account/source
+ * changes and raw versions invalidate the retained index. No contact Data fields are read. */
+internal data class PublicContactRoster(
+    val sources: Set<String>, val rows: Map<Long, PublicContactOwner.LiveRaw>
+) {
+    fun matchesIndexedRows(proof: Map<Long, PublicContactOwner.LiveRaw>, ignored: Set<String>): Boolean =
+        proof.all { (id, row) ->
+            row.accountKey in ignored || if (row.deleted) id !in rows else rows[id] == row
+        }
+}
+
+internal fun Context.publicContactRoster(maxRows: Int, ignored: Set<String>): PublicContactRoster {
+    check(canReadPublicContacts())
+    // Commons 6.1.6 computes its source list from AccountManager/syncability
+    // plus Groups, Settings and RawContacts. Its queryCursor may swallow a
+    // provider exception, so use strict cursors over those exact inputs rather
+    // than treating its partial source list as a successful warm proof.
+    if (!baseConfig.wasLocalAccountInitialized) contactSourcesWithLocal()
+    val sources = HashSet<String>()
+    fun source(kind: String, accountName: String, accountType: String) {
+        val key = "$accountName:$accountType"
+        if (key !in ignored) {
+            check(sources.size < maxRows || "$kind:$key" in sources)
+            sources.add("$kind:$key")
+        }
+    }
+    AccountManager.get(this).accounts.forEach { account ->
+        if ("${account.name}:${account.type}" !in ignored) {
+            val syncable = ContentResolver.getIsSyncable(account, ContactsContract.AUTHORITY)
+            source("account:$syncable", account.name, account.type)
+        }
+    }
+    listOf("groups" to ContactsContract.Groups.CONTENT_URI,
+        "settings" to ContactsContract.Settings.CONTENT_URI).forEach { (kind, uri) ->
+        checkNotNull(contentResolver.query(uri, arrayOf(RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE),
+            null, null, null)).use { cursor ->
+            while (cursor.moveToNext()) source(kind, cursor.getString(0).orEmpty(), cursor.getString(1).orEmpty())
+        }
+    }
+    val rows = HashMap<Long, PublicContactOwner.LiveRaw>()
+    checkNotNull(contentResolver.query(RawContacts.CONTENT_URI, arrayOf(RawContacts._ID, RawContacts.CONTACT_ID,
+        RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE, RawContacts.VERSION, RawContacts.DELETED, RawContacts.DATA_SET),
+        null, null, null)).use { cursor ->
+        while (cursor.moveToNext()) {
+            val accountName = cursor.getString(2).orEmpty()
+            val accountType = cursor.getString(3).orEmpty()
+            if ("$accountName:$accountType" in ignored) continue
+            source("raw", accountName, accountType)
+            check(!cursor.isNull(5))
+            if (cursor.getInt(5) != 0) continue
+            check(rows.size < maxRows && !cursor.isNull(0) && !cursor.isNull(4))
+            val id = cursor.getLong(0)
+            check(id > 0 && id !in rows)
+            rows[id] = PublicContactOwner.LiveRaw(id, if (cursor.isNull(1)) 0 else cursor.getLong(1),
+                accountName, accountType, cursor.getLong(4), false, cursor.getString(6))
+        }
+    }
+    check(canReadPublicContacts())
+    return PublicContactRoster(sources, rows)
+}
 
 /** Narrow provider membership/version proof, never rich Data fields. Batch only requested
  * raw IDs to stay beneath SQLite bind limits and avoid touching unrelated account rows.

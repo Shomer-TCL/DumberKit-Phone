@@ -199,7 +199,6 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AppForeground.install(application)
         setContentView(binding.root)
         appLaunched(BuildConfig.APPLICATION_ID)
         setupToolbar()

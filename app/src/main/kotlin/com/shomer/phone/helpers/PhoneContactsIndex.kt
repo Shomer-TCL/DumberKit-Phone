@@ -33,6 +33,7 @@ import java.util.concurrent.RejectedExecutionException
 internal object PhoneContactsIndex {
     private const val MAX_CACHED_CONTACTS = 10_000
     private const val MAX_CACHED_NUMBERS = 40_000
+    private const val MAX_ROSTER_ROWS = 20_000
     private val main = Handler(Looper.getMainLooper())
     private val worker = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
         ArrayBlockingQueue(1), ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
@@ -43,17 +44,22 @@ internal object PhoneContactsIndex {
         val callers: CallerNames, val privateRows: List<Contact>, val privateStatus: PrivateContactsStatus,
         val hasPhoneLocalPrivate: Boolean)
     private data class PublicRows(val policy: Policy, val rows: List<Contact>,
-        val proof: Map<Long, PublicContactOwner.LiveRaw>)
+        val proof: Map<Long, PublicContactOwner.LiveRaw>, val roster: PublicContactRoster?)
+    private data class PublicRetention(val policy: Policy, val roster: PublicContactRoster, val snapshot: Snapshot)
     private data class Flight(@Volatile var generation: Long, val policy: Policy,
         val callbacks: LinkedHashMap<Any, (Snapshot?) -> Unit>, @Volatile var expired: Boolean = false)
     private val epoch = ContactProjectionEpoch()
     private val generation get() = epoch.generation
     private var publicRows: PublicRows? = null
     private var latest: Snapshot? = null
+    private var publicRetention: PublicRetention? = null
+    private var authorizedPublic: PublicRetention? = null
+    private val publicListeners = LinkedHashSet<(WarmPublic) -> Unit>()
     private var publicProofAt = 0L
     private val regionAdmission = RegionRefreshAdmission()
     private var flight: Flight? = null
-    private var listening = false
+    @Volatile private var listening = false
+    private var foreground = false
     @Volatile private var currentPolicy: Policy? = null
     sealed interface Change {
         data object SourceInvalidated : Change
@@ -89,6 +95,38 @@ internal object PhoneContactsIndex {
 
     fun addListener(listener: (Change) -> Unit) { listeners.add(listener) }
     fun removeListener(listener: (Change) -> Unit) { listeners.remove(listener) }
+    fun addPublicListener(listener: (WarmPublic) -> Unit) { publicListeners.add(listener) }
+    fun removePublicListener(listener: (WarmPublic) -> Unit) { publicListeners.remove(listener) }
+
+    /** Revoke all display/action authority and release private payloads. Only the bounded,
+     * unprivileged public projection survives; it must pass a fresh roster proof on return. */
+    fun appStopped(context: Context) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        foreground = false
+        epoch.invalidate()
+        // Do not make the first keypad request after return wait behind a
+        // now-obsolete companion/rich read. The bounded worker still owns any
+        // in-progress provider call; its completion cannot cache or publish.
+        flight?.let { stopped ->
+            stopped.expired = true
+            stopped.callbacks.clear()
+        }
+        flight = null
+        latest = null
+        publicRows = null
+        authorizedPublic = null
+        publicProofAt = 0L
+        if (currentPolicy != policy(context, currentRegion(context))) publicRetention = null
+        if (publicRetention != null) PhonePerf.record("index_public_retained_background")
+        main.removeCallbacks(notify)
+    }
+
+    fun appStarted(context: Context, prewarm: Boolean) {
+        foreground = true
+        if (prewarm && latest == null) load(context, PREWARM_OWNER, { foreground }) { }
+    }
+
+    private val PREWARM_OWNER = Any()
 
     /** Drop projections and fence every outstanding callback before scheduling one UI reload. */
     fun invalidate() {
@@ -96,6 +134,8 @@ internal object PhoneContactsIndex {
         epoch.invalidate()
         publicRows = null
         latest = null
+        publicRetention = null
+        authorizedPublic = null
         publicProofAt = 0L
         main.removeCallbacks(notify)
         // Clearing action authority is immediate via isCurrent(). UI reload coalesces bursts.
@@ -138,8 +178,9 @@ internal object PhoneContactsIndex {
      * Oversize/unretained projections still receive the strict fresh raw/data query. */
     data class ActionRawProof(val retained: Boolean, val row: PublicContactOwner.LiveRaw?)
     fun currentPublicRawProof(context: Context, owner: PublicContactOwner): ActionRawProof {
-        if (currentRetainedSnapshot(context) == null) return ActionRawProof(false, null)
-        return ActionRawProof(true, publicRows?.proof?.get(owner.rawId)?.takeIf {
+        val verified = authorizedPublic?.takeIf { isCurrent(context, it.snapshot) }
+        if (currentRetainedSnapshot(context) == null && verified == null) return ActionRawProof(false, null)
+        return ActionRawProof(true, (publicRows?.proof?.get(owner.rawId) ?: verified?.roster?.rows?.get(owner.rawId))?.takeIf {
             owner.accepts(it, policy(context).ignored)
         })
     }
@@ -148,7 +189,8 @@ internal object PhoneContactsIndex {
      * supplied provisional projection. Private rows always wait for the fresh read. */
     data class WarmPublic(val snapshot: Snapshot, val lease: PublicWarmLease)
     fun recentPublicDialpadSnapshot(context: Context): WarmPublic? {
-        val snapshot = currentRetainedSnapshot(context) ?: return null
+        val snapshot = authorizedPublic?.snapshot?.takeIf { listening && isCurrent(context, it) }
+            ?: currentRetainedSnapshot(context) ?: return null
         val lease = PublicWarmLease(snapshot.generation, publicProofAt)
         return WarmPublic(snapshot, lease).takeIf { lease.active(SystemClock.elapsedRealtime(), generation) }
     }
@@ -159,10 +201,13 @@ internal object PhoneContactsIndex {
         install(app)
         val wanted = policy(app, currentRegion(app))
         if (currentPolicy != wanted) {
+            Contact.sorting = wanted.sorting
             epoch.invalidate()
             currentPolicy = wanted
             publicRows = null
             latest = null
+            publicRetention = null
+            authorizedPublic = null
             publicProofAt = 0L
         }
         return generation
@@ -214,16 +259,36 @@ internal object PhoneContactsIndex {
         main.postDelayed(timeout, 30_000L)
         val prior = latest
         val ready = publicRows?.takeIf { it.policy == wanted }
-        fun complete(rows: List<Contact>?, fromCache: Boolean) {
+        val retention = publicRetention?.takeIf { it.policy == wanted && listening }
+        fun publishPublic(retained: PublicRetention, provedAt: Long) {
+            main.post {
+                if (flight !== request || request.expired || generation != request.generation ||
+                    policy(app, currentRegion(app)) != wanted || !listening || !foreground) return@post
+                // Repeated proofs from the same flight do not reset the active
+                // query or its fixed lease; a later full result replaces it normally.
+                if (authorizedPublic?.let { it.snapshot.generation == generation && it.roster == retained.roster } == true)
+                    return@post
+                val authorized = retained.copy(snapshot = retained.snapshot.copy(generation = generation))
+                publicRetention = authorized
+                authorizedPublic = authorized
+                publicProofAt = provedAt
+                if (latest == null) recentPublicDialpadSnapshot(app)?.let { warm ->
+                    epoch.complete(request.generation, available = true, sameSnapshot = true)
+                    publicListeners.toList().forEach { it(warm) }
+                }
+            }
+        }
+        fun complete(rows: List<Contact>?, fromCache: Boolean, before: PublicContactRoster?) {
             if (request.expired) return
             try { worker.execute {
                 if (request.expired) return@execute
                 Trace.beginSection("Phone.contacts.raw_proof")
                 val proof = try { rows?.let { runCatching { app.publicRawProof(it) }.getOrNull() } }
                     finally { Trace.endSection() }
+                val roster = runCatching { app.publicContactRoster(MAX_ROSTER_ROWS, wanted.ignored) }.getOrNull()
                 val proofCompletedAt = SystemClock.elapsedRealtime()
                 if (request.expired) return@execute
-                if (fromCache && proof != null && ready != null && proof != ready.proof) {
+                if (fromCache && ready != null && (proof != ready.proof || roster == null || roster != ready.roster)) {
                     // A missed provider notification must not leave a ghost row visible.
                     // Revoke the old generation and make one rich provider read. Active
                     // consumers join this existing flight rather than each starting a read.
@@ -238,25 +303,48 @@ internal object PhoneContactsIndex {
                         epoch.invalidate()
                         publicRows = null
                         latest = null
+                        publicRetention = null
+                        authorizedPublic = null
                         publicProofAt = 0L
                         request.generation = generation
                         main.removeCallbacks(notify)
                         listeners.toList().forEach { it(Change.SourceInvalidated) }
                         try {
-                            app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { complete(it, false) }
-                        } catch (_: Exception) { complete(null, false) }
+                            app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { complete(it, false, roster) }
+                        } catch (_: Exception) { complete(null, false, roster) }
                     }
                     return@execute
                 }
                 // The retained rows were already deduplicated, sorted and validated. Exact
                 // unchanged proof needs no second rich sort/filter or object reconstruction.
-                val verified = if (rows != null && proof != null) {
+                val stableRoster = roster != null && before == roster && proof != null &&
+                    roster.matchesIndexedRows(proof, wanted.ignored)
+                val verified = if (rows != null && proof != null &&
+                    (before == null || stableRoster)) {
                     if (fromCache && ready != null && ready.proof == proof) ready.rows
                     else runCatching { visiblePublicRows(rows, proof, wanted.ignored) }.getOrNull()
                 } else null
+                // Build or reuse only public entries independently of local/companion-private
+                // data. Never let a private duplicate/groups merge enter retained public memory.
+                val public = if (verified != null && stableRoster && roster != null &&
+                    currentRegion(app) == wanted.region && listening) runCatching {
+                    retention?.takeIf { it.roster == roster } ?: run {
+                        val plain = verified.filterNot { it.isPrivate() }
+                        if (plain.size > MAX_CACHED_CONTACTS || plain.sumOf { it.phoneNumbers.size } > MAX_CACHED_NUMBERS)
+                            return@runCatching null
+                        val display = if (wanted.merge)
+                            LocalContactSource.shown(plain.map { it.copy(groups = ArrayList(it.groups)) },
+                                plain.mapTo(HashSet()) { it.source }, true, true) else plain
+                        val entries = display.map { Entry(it, false) }
+                        val lookup = buildLookup(entries)
+                        PublicRetention(wanted, roster, Snapshot(request.generation, lookup, lookup, entries,
+                            RecentsHelper(app).callerNames(emptyList()), emptyList(), PrivateContactsStatus.READY, false))
+                    }
+                }.getOrNull() else null
+                if (public != null) publishPublic(public, proofCompletedAt)
                 Trace.beginSection("Phone.contacts.index")
                 val result = runCatching {
-                    if (verified == null) return@runCatching null
+                    if (verified == null || request.expired) return@runCatching null
                     // Never reuse a companion result without asking the real sharing provider again.
                     // Older Contacts versions do not publish private-data change notifications.
                     val privateRead = if (SMT_PRIVATE in wanted.ignored) PrivateContactsRead(emptyList(), PrivateContactsStatus.READY)
@@ -276,17 +364,11 @@ internal object PhoneContactsIndex {
                     val entries = (display.map { Entry(it, false) } + visiblePrivate.map { Entry(it, true) })
                         .sortedBy { it.contact }
                     PhonePerf.record("index_build")
-                    val lookupRows = entries.map { entry ->
-                        val contact = entry.contact
-                        DialpadLookup.Row(entry, listOf(contact.getNameToDisplay(), contact.name, contact.nickname)
-                            .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct(),
-                            contact.phoneNumbers.map { DialpadLookup.Phone(it.value, it.normalizedNumber, it.value.normalizePhoneNumber()) })
-                    }
-                    val lookup = DialpadLookup(lookupRows, PhoneNumberUtils::compare)
-                    // Reuse the immutable normalized rows, never duplicate normalization
-                    // or provider I/O. Externally shared/private rows cannot be provisional.
-                    val public = lookupRows.filter { !it.target.privateProvider && !it.target.contact.isPrivate() }
-                    val publicLookup = if (public.size == lookupRows.size) lookup else DialpadLookup(public, PhoneNumberUtils::compare)
+                    val lookup = if (entries.all { !it.privateProvider && !it.contact.isPrivate() } &&
+                        public != null && entries == public.snapshot.list) public.snapshot.dialpad else buildLookup(entries)
+                    val publicLookup = public?.snapshot?.dialpad ?: buildLookup(entries.filter {
+                        !it.privateProvider && !it.contact.isPrivate()
+                    })
                     Snapshot(request.generation, lookup, publicLookup, entries,
                         RecentsHelper(app).callerNames(unmerged + visiblePrivate), privateRows, privateRead.status,
                         unmerged.any { it.isPrivate() })
@@ -310,6 +392,8 @@ internal object PhoneContactsIndex {
                             epoch.invalidate()
                             publicRows = null
                             latest = null
+                            publicRetention = null
+                            authorizedPublic = null
                             publicProofAt = 0L
                         }
                         main.removeCallbacks(notify)
@@ -318,7 +402,7 @@ internal object PhoneContactsIndex {
                         }
                         finish(request, null, null, null, null, 0L, app)
                     } else {
-                        finish(request, result, prior, verified, proof, proofCompletedAt, app)
+                        finish(request, result, prior, verified, proof, proofCompletedAt, app, roster.takeIf { stableRoster })
                     }
                 }
             } } catch (_: RejectedExecutionException) {
@@ -331,13 +415,44 @@ internal object PhoneContactsIndex {
                 }
             }
         }
-        if (ready != null) complete(ready.rows, true)
-        else try {
-            app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { complete(it, false) }
-        } catch (_: Exception) { complete(null, false) }
+        // A return after a true stop must not publish even a public label until the
+        // complete roster has been freshly proved. Start this metadata-only read first,
+        // not after a rich provider or private companion query.
+        try { worker.execute {
+            if (request.expired) return@execute
+            val before = runCatching { app.publicContactRoster(MAX_ROSTER_ROWS, wanted.ignored) }.getOrNull()
+            val provedAt = SystemClock.elapsedRealtime()
+            if (retention != null && retention.roster == before && currentRegion(app) == wanted.region) {
+                PhonePerf.record("index_public_retained")
+                publishPublic(retention, provedAt)
+            }
+            main.post {
+                if (flight !== request || request.expired) return@post
+                if (generation != request.generation || policy(app) != wanted) {
+                    main.removeCallbacks(timeout)
+                    flight = null
+                    finish(request, null, null, null, null, 0L, app)
+                } else if (ready != null) complete(ready.rows, true, before)
+                else try {
+                    app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false) { complete(it, false, before) }
+                } catch (_: Exception) { complete(null, false, before) }
+            }
+        } } catch (_: RejectedExecutionException) {
+            main.removeCallbacks(timeout)
+            flight = null
+            finish(request, null, null, null, null, 0L, app)
+        }
     }
+
+    private fun buildLookup(entries: List<Entry>): DialpadLookup<Entry> =
+        DialpadLookup(entries.map { entry ->
+            val contact = entry.contact
+            DialpadLookup.Row(entry, listOf(contact.getNameToDisplay(), contact.name, contact.nickname)
+                .map(DialpadNameKeys::digits).filter(String::isNotEmpty).distinct(),
+                contact.phoneNumbers.map { DialpadLookup.Phone(it.value, it.normalizedNumber, it.value.normalizePhoneNumber()) })
+        }, PhoneNumberUtils::compare)
     private fun finish(request: Flight, result: Snapshot?, prior: Snapshot?, rows: List<Contact>?,
-        proof: Map<Long, PublicContactOwner.LiveRaw>?, proofCompletedAt: Long, app: Context) {
+        proof: Map<Long, PublicContactOwner.LiveRaw>?, proofCompletedAt: Long, app: Context, roster: PublicContactRoster? = null) {
         // A stale flight cannot revoke a newer policy. A current timeout/failure can and must
         // revoke previously published data even when it exceeded the retention budget.
         val valid = generation == request.generation && policy(app) == request.policy
@@ -346,21 +461,26 @@ internal object PhoneContactsIndex {
             if (result.generation == accepted.generation) result else result.copy(generation = accepted.generation)
         } else null
         if (accepted != null) {
-            if (delivered != null && rows != null && proof != null && listening &&
+            if (foreground && delivered != null && rows != null && proof != null && listening &&
                 rows.size + delivered.privateRows.size <= MAX_CACHED_CONTACTS &&
                 rows.sumOf { it.phoneNumbers.size } + delivered.privateRows.sumOf { it.phoneNumbers.size } <= MAX_CACHED_NUMBERS) {
                 // Only the retained public IDs matter. Otherwise a known ghost removed
                 // during the fresh read would make every subsequent warm proof differ.
                 val retainedIds = rows.asSequence().filterNot { it.isPrivate() }.map { it.rawId.toLong() }.toHashSet()
-                publicRows = if (rows.isNotEmpty()) PublicRows(request.policy, rows,
-                    proof.filterKeys { it in retainedIds }) else null
+                publicRows = if (rows.isNotEmpty() && roster != null) PublicRows(request.policy, rows,
+                    proof.filterKeys { it in retainedIds }, roster) else null
                 latest = delivered
                 publicProofAt = proofCompletedAt
             } else {
                 latest = null
                 publicRows = null
+                if (delivered == null && foreground) publicRetention = null
+                authorizedPublic = null
                 publicProofAt = 0L
             }
+            // Full projection replacement invalidates the provisional generation;
+            // never carry over its display authority to the next lease silently.
+            if (accepted.revokedPrevious) authorizedPublic = null
             if (accepted.revokedPrevious) {
                 // Notify before delivering request callbacks, with an already authorized result.
                 // A failed or unretained result cannot cause listeners to immediately load again.

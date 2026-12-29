@@ -130,6 +130,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         val activityFocus: android.view.View?
     )
     private var confirmTarget: ConfirmTarget? = null
+    private var pendingPublicAction: Any? = null
     private data class Suggestion(val contact: Contact, val recipient: DialpadRecipient)
     private data class FocusedTarget(val suggestion: Suggestion?)
     private data class MessageSelection(
@@ -224,6 +225,21 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             }
         }
     }
+    private val publicContactsReady: (PhoneContactsIndex.WarmPublic) -> Unit = { warm ->
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            PhoneContactsIndex.isCurrent(this, warm.snapshot) &&
+            (contactsSnapshot == null || publicOnly)) {
+            clearPublicLease()
+            contactsSnapshot = warm.snapshot
+            publicLease = warm.lease
+            publicOnly = true
+            lastLookup = null
+            PhonePerf.record("dialpad_warm_public")
+            publicLeaseHandler.postDelayed(expirePublicLease,
+                (warm.lease.expiresAt - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+            updateSuggestions(number)
+        }
+    }
     private var suggestionJob: Job? = null
     private var suggestionGeneration = 0L
     private var shownSuggestions = ""
@@ -298,6 +314,8 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         // speed dials changed in the settings while the dialer stayed open count right away
         speedDialValues = config.getSpeedDialValues()
         PhoneContactsIndex.addListener(contactsChanged)
+        PhoneContactsIndex.addPublicListener(publicContactsReady)
+        PhoneContactsIndex.prepare(this)
         clearPublicLease()
         val warm = PhoneContactsIndex.recentPublicDialpadSnapshot(this)
         contactsSnapshot = warm?.snapshot
@@ -337,6 +355,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         resumeContactFocus = null
         rawFocusNeedsUser = false
         PhoneContactsIndex.removeListener(contactsChanged)
+        PhoneContactsIndex.removePublicListener(publicContactsReady)
         clearPublicLease()
         super.onStop()
         applySuggestions(number, emptyList(), null)
@@ -419,6 +438,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         val key = OpeningDigitKey.from(event)
         val fresh = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         if (fresh) {
+            pendingPublicAction = null
             resetMessageHandoff()
             cancelMessageAction()
             resumeContactFocus = null
@@ -473,6 +493,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun callOrReturn(suggestion: Suggestion?) {
+        pendingPublicAction = null
         if (suggestion != null) {
             callSuggestion(suggestion)
         } else if (number.isEmpty() && CallManager.hasActiveCall()) {
@@ -704,6 +725,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun openSuggestion(suggestion: Suggestion) {
+        pendingPublicAction = null
         val typed = number
         if (!isCurrent(suggestion, typed)) return
         startContactDetailsIntent(suggestion.contact, privateProvider = suggestion.recipient.privateProvider) {
@@ -715,9 +737,43 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         val typed = number
         if (!isCurrent(suggestion, typed)) return
         chooseContactDialNumber(suggestion.contact) { destination ->
-            if (isCurrent(suggestion, typed)) {
+            withVerifiedPublicSuggestion(suggestion, typed) {
                 startCallWithConfirmationCheck(destination, suggestion.recipient.name, onCallIntentLaunched = submittedCallback())
             }
+        }
+    }
+
+    /** A public row obtained from the fast retained index is only a suggestion.
+     * Recheck the selected raw identity/version and exact numbers before dispatch,
+     * including ordinary Call, SIM selection and menu SMS. Typed digits and the
+     * existing private-provider behavior stay on their own paths. */
+    private fun withVerifiedPublicSuggestion(suggestion: Suggestion?, typed: String, action: () -> Unit) {
+        pendingPublicAction = null
+        if (suggestion == null) { action(); return }
+        if (!isCurrent(suggestion, typed)) return
+        if (suggestion.recipient.privateProvider || suggestion.contact.isPrivate()) { action(); return }
+        val owner = suggestion.contact.publicContactOwner()
+        val indexed = PhoneContactsIndex.currentPublicRawProof(this, owner)
+        val generation = PhoneContactsIndex.currentGeneration()
+        val draft = draftRevision
+        val entry = entryGeneration
+        val ignored = config.ignoredContactSources.toSet()
+        val deadline = SystemClock.elapsedRealtime() + 3_000L
+        val token = Any()
+        pendingPublicAction = token
+        val app = applicationContext
+        MessageContactVerifier.verify({
+            PhoneContactsIndex.regionMatchesCurrent(app) && app.verifyPublicMessageOwner(owner, ignored, indexed)
+        }) { valid ->
+            if (pendingPublicAction !== token) return@verify
+            pendingPublicAction = null
+            if (SystemClock.elapsedRealtime() > deadline || draftRevision != draft || entryGeneration != entry ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !hasWindowFocus() ||
+                !PhoneContactsIndex.isPolicyCurrent(this, generation) || !isCurrent(suggestion, typed)) return@verify
+            if (!valid) {
+                PhoneContactsIndex.invalidateIfCurrent(generation)
+                toast(R.string.phone_public_contact_changed)
+            } else action()
         }
     }
 
@@ -770,6 +826,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     /** Claim synchronously in the protected ordered broadcast, before the one-second
      * Messages deadline. Source verification is performed off the UI thread. */
     override fun onMessageKey(): Boolean {
+        pendingPublicAction = null
         if (messageAction != null) return true
         val active = if (hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) messageSelection() else null
         val source = messageHandoff.claim(active, SystemClock.uptimeMillis()) ?: return true
@@ -874,7 +931,9 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         val hasNumber = if (contact == null) typedNumber.isNotBlank() else contact.phoneNumbers.isNotEmpty()
 
         fun chooseNumber(smsOnly: Boolean = false, action: (String) -> Unit) =
-            chooseTargetNumber(contact, typedNumber, smsOnly) { if (targetIsCurrent()) action(it) }
+            chooseTargetNumber(contact, typedNumber, smsOnly) { destination ->
+                if (targetIsCurrent()) withVerifiedPublicSuggestion(suggestion, typedNumber) { action(destination) }
+            }
 
         dpadPopupMenu(binding.dialpadNumber).apply {
             menu.apply {
@@ -956,6 +1015,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         rememberMessageDeparture()
         if (messageAction?.choosing == true) cancelMessageAction()
         entryGeneration++
+        pendingPublicAction = null
         cancelKeysAndTone()
         redial.invalidate()
         suggestionJob?.cancel()
@@ -974,6 +1034,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         resetMessageHandoff()
         cancelMessageAction()
         PhoneContactsIndex.removeListener(contactsChanged)
+        PhoneContactsIndex.removePublicListener(publicContactsReady)
         clearPublicLease()
         resumeContactFocus = null
         toneGeneratorHelper?.release()
@@ -1022,6 +1083,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private fun numberChanged() {
+        pendingPublicAction = null
         restartCursorBlink()
         // typing goes on in the number even when a contact below was picked
         if (!binding.dialpadNumber.isFocused) {

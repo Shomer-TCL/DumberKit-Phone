@@ -76,6 +76,22 @@ class PublicContactRoutePolicyTest {
         assertEquals(listOf("live"), verifiedPublicCandidates(cached, afterReassign, emptySet()))
     }
 
+    @Test fun retainedPublicRosterRequiresExactSourceAndCompleteRawVersions() {
+        val roster = PublicContactRoster(setOf("Phone:local"), mapOf(42L to live))
+        assertEquals(roster, roster.copy(rows = mapOf(42L to live.copy())))
+        assertNotEquals(roster, roster.copy(sources = emptySet()))
+        assertNotEquals(roster, roster.copy(rows = emptyMap()))
+        assertNotEquals(roster, roster.copy(rows = roster.rows + (43L to live.copy(rawId = 43))))
+        assertNotEquals(roster, roster.copy(rows = mapOf(42L to live.copy(version = 4))))
+        assertNotEquals(roster, roster.copy(rows = mapOf(42L to live.copy(aggregateId = 18))))
+        assertNotEquals(roster, roster.copy(rows = mapOf(42L to live.copy(accountType = "changed"))))
+        assertNotEquals(roster, roster.copy(rows = mapOf(42L to live.copy(dataSet = "changed"))))
+        val removed = live.copy(rawId = 43, deleted = true)
+        assertTrue(roster.matchesIndexedRows(mapOf(42L to live, 43L to removed), emptySet()))
+        assertFalse(roster.matchesIndexedRows(mapOf(42L to live, 43L to removed.copy(deleted = false)), emptySet()))
+        assertFalse(roster.matchesIndexedRows(mapOf(42L to live.copy(deleted = true)), emptySet()))
+    }
+
     @Test fun installedPublicVariantsKeepExistingReleaseFirstChooserAndDefault() {
         val release = "com.shomer.contacts"
         val debug = "com.shomer.contacts.debug"

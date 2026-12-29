@@ -3,6 +3,10 @@ package com.shomer.phone.helpers
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import com.shomer.phone.activities.MainActivity
+import com.shomer.phone.activities.DialpadActivity
+import com.shomer.phone.activities.DialEntryActivity
+import com.shomer.phone.activities.SplashActivity
 
 /**
  * Knows when the whole app went to the background (no screen of it showing), so the main screen can go back to the
@@ -21,13 +25,18 @@ object AppForeground {
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
                 started++
+                if (started == 1 || activity is MainActivity || activity is DialpadActivity ||
+                    activity is DialEntryActivity || activity is SplashActivity) {
+                    PhoneContactsIndex.appStarted(app, activity is MainActivity || activity is DialpadActivity ||
+                        activity is DialEntryActivity || activity is SplashActivity)
+                }
             }
 
             override fun onActivityStopped(activity: Activity) {
                 started = (started - 1).coerceAtLeast(0)
                 if (started == 0 && !activity.isChangingConfigurations) {
                     wasInBackground = true
-                    PhoneContactsIndex.invalidate()
+                    PhoneContactsIndex.appStopped(app)
                 }
             }
 

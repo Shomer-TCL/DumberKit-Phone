@@ -619,6 +619,25 @@ def large_contact_index_rapid_edits_and_revocation():
                and not shows(ui, "Qxz Fixture"), seconds=45)
     print(f"TIMING (emulator/UI sampling only): rapid dialpad sequence + final row {(time.monotonic()-tick)*1000:.0f} ms", flush=True)
 
+    # True app background, not a transition between Phone screens. Verify that the
+    # original process actually kept the public index and re-proved it on return.
+    def perf_count(event, pid):
+        records = adb("logcat", "-d", "--pid=" + pid, "-s", "PhonePerf:D", "*:S")
+        return max((int(value) for value in re.findall(r"PhonePerf:\s+" + event + r"=(\d+)", records)), default=0)
+
+    pid = shell("pidof", PACKAGE).split()[0]
+    prior_stops = perf_count("index_public_retained_background", pid)
+    prior_reuses = perf_count("index_public_retained", pid)
+    settle_home()
+    assert shell("pidof", PACKAGE).split()[0] == pid, "Phone process died during the true-background fixture"
+    assert perf_count("index_public_retained_background", pid) > prior_stops, "No bounded public index retained on last stop"
+    start("-a", "android.intent.action.DIAL", "-d", "tel:" + target, "-p", PACKAGE)
+    wait_until("same public result after a true background and fresh proof", lambda ui:
+               has_number(ui, target) and shows(ui, "Vvx Fixture Target"), seconds=45)
+    assert shell("pidof", PACKAGE).split()[0] == pid, "Phone process died before return"
+    assert perf_count("index_public_retained", pid) > prior_reuses, "Return did not re-prove the retained public index"
+    print("PASS: same-process public T9 index retained after Home and freshly proved on return", flush=True)
+
     # The same provider card changes while the dialpad remains open. Cached labels must not persist.
     stored = rows(content("query", "--uri", CONTACTS + "raw_contacts", "--projection", "_id",
                           "--where", quoted("display_name='Vvx Fixture Target'")))
@@ -630,16 +649,30 @@ def large_contact_index_rapid_edits_and_revocation():
                has_number(ui, target) and shows(ui, "Vvx Fixture Revised") and not shows(ui, "Vvx Fixture Target"))
     print("PASS: 1000-card dialpad rapid search and live contact revision", flush=True)
 
+    # A background change must not briefly restore an obsolete label from memory,
+    # even when the Phone process itself never dies.
+    settle_home()
+    assert shell("pidof", PACKAGE).split()[0] == pid, "Phone process died before background provider revision"
+    content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted("Vvx Fixture Background"),
+            "--where", quoted(f"raw_contact_id={raw} AND mimetype='vnd.android.cursor.item/name'"))
+    start("-a", "android.intent.action.DIAL", "-d", "tel:" + target, "-p", PACKAGE)
+    def fresh_background_label(ui):
+        assert not shows(ui, "Vvx Fixture Revised"), "Retained index flashed the obsolete background label"
+        return has_number(ui, target) and shows(ui, "Vvx Fixture Background")
+    wait_until("fresh public label after background provider change", fresh_background_label, seconds=45)
+    assert shell("pidof", PACKAGE).split()[0] == pid, "Phone process died during background revision"
+    print("PASS: background provider revision invalidates retained label before display", flush=True)
+
     # Android revokes permission and may kill the process. Reopening never restores the old label.
     shell("pm", "revoke", PACKAGE, "android.permission.READ_CONTACTS")
     start("-a", "android.intent.action.DIAL", "-d", "tel:" + target, "-p", PACKAGE)
     wait_until("unlabelled dialer after permission revocation", lambda ui:
-               has_number(ui, target) and not shows(ui, "Vvx Fixture Revised"))
+               has_number(ui, target) and not shows(ui, "Vvx Fixture Revised") and not shows(ui, "Vvx Fixture Background"))
     shell("pm", "grant", PACKAGE, "android.permission.READ_CONTACTS")
     shell("am", "force-stop", PACKAGE)
     start("-a", "android.intent.action.DIAL", "-d", "tel:" + target, "-p", PACKAGE)
     wait_until("contact available after new permission grant", lambda ui:
-               has_number(ui, target) and shows(ui, "Vvx Fixture Revised"))
+               has_number(ui, target) and shows(ui, "Vvx Fixture Background"))
     print("PASS: dialpad contact cache respects Android permission revocation and new grant", flush=True)
 
 
