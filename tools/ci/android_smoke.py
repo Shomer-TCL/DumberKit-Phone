@@ -597,6 +597,13 @@ def large_contact_index_rapid_edits_and_revocation():
     start("-n", PACKAGE + "/com.shomer.phone.testing.ContactsFixtureActivity")
     wait_until("1000 synthetic provider cards created", lambda ui: shows(ui, "CI fixture contacts ready 1000"),
                seconds=180)
+    # A valid detail suggestion requires a live Android aggregate, not an unaggregated raw-only row.
+    def fixture_aggregate_ready(ui):
+        stored = rows(content("query", "--uri", CONTACTS + "raw_contacts", "--projection", "contact_id",
+                              "--where", quoted("display_name='Vvx Fixture Target'")))
+        found = re.search(r"contact_id=(\d+)", stored[0]) if len(stored) == 1 else None
+        return found is not None and int(found.group(1)) > 0
+    wait_until("fixture target has a positive Android aggregate ID", fixture_aggregate_ready, seconds=30)
     shell("am", "force-stop", PACKAGE)
     target = "922000987651"
     # Enter the broad query, then rapidly extend/backspace; old result work cannot replace final rows.

@@ -82,7 +82,10 @@ def open_card(raw, number, expected_other=None):
                      phone.resource(ui, "dialpad_list") and
                      not any(n.get("focused") == "true" for n in phone.number_field(ui)))
     phone.key("DPAD_CENTER")
+    expect_card(raw, number, expected_other)
 
+
+def expect_card(raw, number, expected_other=None):
     def exact_card():
         activity = phone.shell("dumpsys", "activity", "activities")
         resumed = [line for line in activity.splitlines() if "topResumedActivity" in line or "mResumedActivity" in line]
@@ -101,6 +104,33 @@ def open_card(raw, number, expected_other=None):
     wait("exact raw contact detail in the installed Contacts variant", exact_card)
     phone.key("BACK")
     phone.wait_until("back to Phone dialpad", phone.number_field)
+
+
+def open_case_variant(label, raw, number, other):
+    phone.start("-a", "android.intent.action.DIAL", "-d", "tel:2273", "-p", phone.PACKAGE)
+    phone.wait_until("both genuinely distinct case-only records in the same T9 result",
+                     lambda ui: phone.has_number(ui, "2273") and
+                     any(n.get("text") == "Case Fixture" for n in ui) and
+                     any(n.get("text") == "case fixture" for n in ui))
+    def focused_label():
+        phone.shell("rm", "-f", phone.DUMP_PATH)
+        if "dumped to" not in phone.dump_screen():
+            return False
+        root = ET.fromstring(phone.adb("exec-out", "cat", phone.DUMP_PATH))
+        return any(n.get("package") == phone.PACKAGE and n.get("focused") == "true" and
+                   any(child.get("text") == label for child in n.iter("node"))
+                   for n in root.iter("node"))
+    # Exact focused record guard: never press the typed-number OK.
+    for _ in range(3):
+        phone.key("DPAD_DOWN")
+        try:
+            if focused_label():
+                phone.key("DPAD_CENTER")
+                expect_card(raw, number, other)
+                return
+        except (ET.ParseError, subprocess.SubprocessError):
+            continue
+    raise AssertionError("Could not focus the exact synthetic case-variant row")
 
 
 @contextmanager
@@ -156,8 +186,8 @@ def main():
                       "--bind", f"raw_contact_id1:i:{case_a}", "--bind", f"raw_contact_id2:i:{case_b}")
         wait("case variants remain separate provider aggregates", lambda: aggregate(case_a) != aggregate(case_b))
         with keep_same_name_rows_in_debug():
-            open_card(case_a, "9229910105", "9229910106")
-            open_card(case_b, "9229910106", "9229910105")
+            open_case_variant("Case Fixture", case_a, "9229910105", "9229910106")
+            open_case_variant("case fixture", case_b, "9229910106", "9229910105")
         print("PASS: case-only public labels with merge off route to their own records")
 
     # Two raw rows in one Android aggregate. Exact raw URI must not open first linked sibling.

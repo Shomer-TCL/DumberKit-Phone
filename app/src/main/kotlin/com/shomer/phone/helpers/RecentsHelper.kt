@@ -235,8 +235,12 @@ class RecentsHelper(private val context: Context) {
                 if (warm == null || warmFailed || !request.active()) return null
                 val current = currentCallers(warm.snapshot, visibility) ?: return null
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (PublicWarmLease(current.generation, warm.provedAt).active(now, PhoneContactsIndex.currentGeneration()))
-                    return current
+                val fullProofFresh = PublicWarmLease(current.generation, warm.provedAt)
+                    .active(now, PhoneContactsIndex.currentGeneration())
+                // Companion opt-in was checked by currentCallers. If this snapshot also
+                // contains Phone-local private rows, inspect the actual contributing owners
+                // even during the fast lease, since the companion never authorized them.
+                if (fullProofFresh && !current.hasPhoneLocalPrivate) return current
                 // Limit the proof to unique label owners (not one repeated copy per
                 // call). Exceptionally huge ambiguity falls back to the normal shared
                 // index read; no unbounded label-owner accumulation on 20k calls.
@@ -252,6 +256,7 @@ class RecentsHelper(private val context: Context) {
                 // Private companion identities are independently proved by the fresh
                 // visibility snapshot. Do not use unverified Phone-local private rows.
                 if (owners.keys.any { it.isPrivate() && current.privateRows.none { row -> row === it } }) return null
+                if (fullProofFresh) return current
                 val public = owners.keys.filterNot { it.isPrivate() }.distinctBy { it.rawId }
                 val ids = public.mapTo(HashSet()) { it.rawId.toLong() }
                 if (covered.containsAll(ids) &&
@@ -261,7 +266,7 @@ class RecentsHelper(private val context: Context) {
                 val proof = runCatching { context.publicRawProof(public) }.getOrNull()
                 if (expected.size != ids.size || proof != expected) {
                     warmFailed = true
-                    PhoneContactsIndex.invalidate()
+                    PhoneContactsIndex.invalidateIfCurrent(current.generation)
                     return null
                 }
                 covered.clear()

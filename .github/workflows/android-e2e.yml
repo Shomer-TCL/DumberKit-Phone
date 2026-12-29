@@ -56,7 +56,7 @@ jobs:
           import json, os, re
           groups = ["features-debug", "features-debug-fake-line", "features-release"]
           if os.environ["FEATURES_ONLY"] != "true":
-              groups += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies"]
+              groups += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies", "public-details-joint"]
           if os.environ["OLD_TAG"]:
               assert re.fullmatch(r"v?[0-9]+(?:\.[0-9]+)+", os.environ["OLD_TAG"])
               groups += ["features-old"]
@@ -101,6 +101,7 @@ jobs:
       - name: Package exact APKs and shared fixture, not runner signing keys
         env:
           OLD_TAG: ${{ inputs.old_tag }}
+          FEATURES_ONLY: ${{ inputs.features_only }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -119,9 +120,31 @@ jobs:
           if [[ -n "$OLD_TAG" ]]; then
             curl -fsSL -o "$out/old.apk"               "https://github.com/$GITHUB_REPOSITORY/releases/download/$OLD_TAG/shomer-phone-${OLD_TAG#v}.apk"
           fi
+          if [[ "$FEATURES_ONLY" != true ]]; then
+            # Stable signed companion fixture: public release asset ID and byte hash pinned.
+            # The 0.1.8 and current Contacts candidate use the identical exported raw-detail route.
+            # No signing keys or private share: only Android's public contact provider is exercised.
+            contacts_url='https://github.com/Shomer-TCL/releases/releases/download/com.shomer.contacts-0.1.8/shomer-contacts-0.1.8.apk'
+            contacts_sha='c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61'
+            curl --proto '=https' -fsSL --retry 3 'https://api.github.com/repos/Shomer-TCL/releases/releases/assets/961116846' |
+              jq -e --arg url "$contacts_url" --arg digest "sha256:$contacts_sha" '
+                .id == 961116846 and .name == "shomer-contacts-0.1.8.apk" and
+                .size == 4621197 and .digest == $digest and .browser_download_url == $url' >/dev/null
+            curl --proto '=https' -fsSL --retry 3 "$contacts_url" -o "$out/contacts-public-0.1.8.apk"
+            echo "$contacts_sha  $out/contacts-public-0.1.8.apk" | sha256sum -c -
+            test "$(stat -c%s "$out/contacts-public-0.1.8.apk")" = 4621197
+            "$build_tools/apksigner" verify --print-certs "$out/contacts-public-0.1.8.apk" |
+              grep -F 'certificate SHA-256 digest: 10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda'
+            badging=$("$build_tools/aapt2" dump badging "$out/contacts-public-0.1.8.apk")
+            grep -F "package: name='com.shomer.contacts' versionCode='9' versionName='0.1.8'" <<<"$badging"
+            grep -E "^(minSdkVersion|sdkVersion):'26'$" <<<"$badging"
+          fi
           printf '%s\n' "$GITHUB_SHA" > "$out/commit.txt"
           printf '%s\n' "$GITHUB_RUN_ID" > "$out/run.txt"
           (cd "$out"; sha256sum -- *.apk shomerdump.jar commit.txt run.txt > SHA256SUMS)
+          if [[ "$FEATURES_ONLY" != true ]]; then
+            grep -Fx 'c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61  contacts-public-0.1.8.apk' "$out/SHA256SUMS"
+          fi
       - name: Share exact native inputs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -180,6 +203,10 @@ jobs:
           cmp SHA256SUMS <(sha256sum -- *.apk shomerdump.jar commit.txt run.txt)
           test -f debug.apk && test -f release-test.apk && test -f shomerdump.jar
           if [[ "$SHOMER_CHECKS" == features-old ]]; then test -f old.apk; fi
+          if [[ "$SHOMER_CHECKS" == public-details-joint ]]; then
+            test -f contacts-public-0.1.8.apk
+            grep -Fx 'c7b7c8dcfa3a25fba4e64e2ec6308a83a4b4ba21e0c84e4e35eee9b19cccfa61  contacts-public-0.1.8.apk' SHA256SUMS
+          fi
       - name: Restore immutable Android 11 emulator image
         id: image
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -218,7 +245,24 @@ jobs:
       - env:
           BUILD: ${{ needs.build.result }}
           GROUPS: ${{ needs.android-11.result }}
-        run: test "$BUILD" = success && test "$GROUPS" = success
+          PLAN: ${{ needs.build.outputs.groups }}
+          FEATURES_ONLY: ${{ inputs.features_only }}
+          OLD_TAG: ${{ inputs.old_tag }}
+        run: |
+          set -euo pipefail
+          test "$BUILD" = success && test "$GROUPS" = success
+          python3 - <<'PYCODE'
+          import json, os
+          required = ["features-debug", "features-debug-fake-line", "features-release"]
+          if os.environ["FEATURES_ONLY"] != "true":
+              required += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies", "public-details-joint"]
+              assert len(required) == 9
+          if os.environ["OLD_TAG"]:
+              required += ["features-old"]
+          actual = json.loads(os.environ["PLAN"])
+          assert actual == required, (actual, required)
+          print("Required native groups passed:", ", ".join(required))
+          PYCODE
 
 
   retest-fake-line:

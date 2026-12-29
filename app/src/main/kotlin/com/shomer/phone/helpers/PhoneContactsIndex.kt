@@ -40,7 +40,8 @@ internal object PhoneContactsIndex {
         val surnameFirst: Boolean, val locale: String, val permission: Boolean, val region: String)
     data class Entry(val contact: Contact, val privateProvider: Boolean)
     data class Snapshot(val generation: Long, val dialpad: DialpadLookup<Entry>, val publicDialpad: DialpadLookup<Entry>, val list: List<Entry>,
-        val callers: CallerNames, val privateRows: List<Contact>, val privateStatus: PrivateContactsStatus)
+        val callers: CallerNames, val privateRows: List<Contact>, val privateStatus: PrivateContactsStatus,
+        val hasPhoneLocalPrivate: Boolean)
     private data class PublicRows(val policy: Policy, val rows: List<Contact>,
         val proof: Map<Long, PublicContactOwner.LiveRaw>)
     private data class Flight(@Volatile var generation: Long, val policy: Policy,
@@ -99,6 +100,13 @@ internal object PhoneContactsIndex {
         main.removeCallbacks(notify)
         // Clearing action authority is immediate via isCurrent(). UI reload coalesces bursts.
         main.post(notify)
+    }
+
+    /** An expired background worker must not revoke a newer already-authorized result. */
+    fun invalidateIfCurrent(expectedGeneration: Long) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { invalidateIfCurrent(expectedGeneration) }
+        } else if (generation == expectedGeneration) invalidate()
     }
 
     fun isPolicyCurrent(context: Context, expectedGeneration: Long): Boolean =
@@ -280,7 +288,8 @@ internal object PhoneContactsIndex {
                     val public = lookupRows.filter { !it.target.privateProvider && !it.target.contact.isPrivate() }
                     val publicLookup = if (public.size == lookupRows.size) lookup else DialpadLookup(public, PhoneNumberUtils::compare)
                     Snapshot(request.generation, lookup, publicLookup, entries,
-                        RecentsHelper(app).callerNames(unmerged + visiblePrivate), privateRows, privateRead.status)
+                        RecentsHelper(app).callerNames(unmerged + visiblePrivate), privateRows, privateRead.status,
+                        unmerged.any { it.isPrivate() })
                 }.getOrNull()
                 Trace.endSection()
                 val regionStillCurrent = currentRegion(app) == wanted.region

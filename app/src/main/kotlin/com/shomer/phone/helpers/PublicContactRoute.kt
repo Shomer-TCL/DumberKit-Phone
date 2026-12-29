@@ -31,7 +31,7 @@ internal data class PublicContactOwner(
     val phones: List<String>,
 ) {
     data class LiveRaw(val rawId: Long, val aggregateId: Long, val accountName: String,
-        val accountType: String, val version: Long, val deleted: Boolean) {
+        val accountType: String, val version: Long, val deleted: Boolean, val dataSet: String? = null) {
         val accountKey get() = "$accountName:$accountType"
     }
 
@@ -78,7 +78,7 @@ internal fun Context.publicRawProof(contacts: List<Contact>): Map<Long, PublicCo
         val selection = "${RawContacts._ID} IN (${chunk.joinToString(",") { "?" }})"
         val requested = chunk.toHashSet()
         checkNotNull(contentResolver.query(RawContacts.CONTENT_URI, arrayOf(RawContacts._ID, RawContacts.CONTACT_ID,
-            RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE, RawContacts.VERSION, RawContacts.DELETED),
+            RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE, RawContacts.VERSION, RawContacts.DELETED, RawContacts.DATA_SET),
             selection, chunk.map(Long::toString).toTypedArray(), null)).use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
@@ -86,7 +86,7 @@ internal fun Context.publicRawProof(contacts: List<Contact>): Map<Long, PublicCo
                 // A not-yet-aggregated raw contact is no valid identity for a detail action.
                 val row = PublicContactOwner.LiveRaw(id, if (cursor.isNull(1)) 0 else cursor.getLong(1),
                     cursor.getString(2).orEmpty(), cursor.getString(3).orEmpty(),
-                    if (cursor.isNull(4)) -1 else cursor.getLong(4), cursor.isNull(5) || cursor.getInt(5) != 0)
+                    if (cursor.isNull(4)) -1 else cursor.getLong(4), cursor.isNull(5) || cursor.getInt(5) != 0, cursor.getString(6))
                 proof[id] = row
             }
         }
@@ -122,11 +122,11 @@ private fun Context.resolvePublicRoute(owner: PublicContactOwner, ignored: Set<S
     val rawUri = ContentUris.withAppendedId(RawContacts.CONTENT_URI, owner.rawId)
     fun rawRevision(): PublicContactOwner.LiveRaw? =
         contentResolver.query(rawUri, arrayOf(RawContacts._ID, RawContacts.CONTACT_ID,
-            RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE, RawContacts.VERSION, RawContacts.DELETED),
+            RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE, RawContacts.VERSION, RawContacts.DELETED, RawContacts.DATA_SET),
             null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst() || cursor.isNull(0) || cursor.isNull(1) || cursor.isNull(4) || cursor.isNull(5)) return@use null
             val row = PublicContactOwner.LiveRaw(cursor.getLong(0), cursor.getLong(1),
-                cursor.getString(2).orEmpty(), cursor.getString(3).orEmpty(), cursor.getLong(4), cursor.getInt(5) != 0)
+                cursor.getString(2).orEmpty(), cursor.getString(3).orEmpty(), cursor.getLong(4), cursor.getInt(5) != 0, cursor.getString(6))
             row.takeUnless { cursor.moveToNext() }
         }
     val revision = rawRevision()?.takeIf { owner.accepts(it, ignored) &&
@@ -213,7 +213,7 @@ internal fun Activity.openExactPublicContact(contact: Contact, edit: Boolean = f
             if (route == null || !canReadPublicContacts() ||
                 route.accountKey in config.ignoredContactSources || ignored != config.ignoredContactSources.toSet() ||
                 generation != PhoneContactsIndex.currentGeneration()) {
-                PhoneContactsIndex.invalidate()
+                PhoneContactsIndex.invalidateIfCurrent(generation)
                 toast(R.string.phone_public_contact_changed)
                 return@runOnUiThread
             }

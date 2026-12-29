@@ -31,7 +31,7 @@ public final class ContactsFixtureActivity extends Activity {
                     for (int i = start; i < start + 50; i++) {
                         int raw = ops.size();
                         ops.add(ContentProviderOperation.newInsert(RawContacts.CONTENT_URI)
-                            .withValue(RawContacts.AGGREGATION_MODE, RawContacts.AGGREGATION_MODE_DISABLED).build());
+                            .withValue(RawContacts.AGGREGATION_MODE, RawContacts.AGGREGATION_MODE_DEFAULT).build());
                         ops.add(ContentProviderOperation.newInsert(Data.CONTENT_URI)
                             .withValueBackReference(Data.RAW_CONTACT_ID, raw)
                             .withValue(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)

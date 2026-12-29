@@ -68,6 +68,14 @@ if [[ -n ${QA_INPUTS:-} ]]; then
       adb install -g "$QA_INPUTS/debug.apk"
       python3 tools/ci/phone_copies.py
       ;;
+    public-details-joint)
+      # Existing signed public Contacts release is only installed in this wiped test emulator.
+      # It is not re-signed and will not share private rows with the debug Phone variant.
+      adb install -g "$QA_INPUTS/contacts-public-0.1.8.apk"
+      adb install -g "$QA_INPUTS/debug.apk"
+      SHOMER_PACKAGE=com.shomer.phone.debug SHOMER_CONTACTS_PACKAGE=com.shomer.contacts \
+        python3 tools/ci/public_detail_joint.py
+      ;;
     features-debug)
       SHOMER_FEATURES_GROUP=standard SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/features_smoke.py debug "$QA_INPUTS/debug.apk"
       ;;

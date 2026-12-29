@@ -71,6 +71,7 @@ class PublicContactRoutePolicyTest {
         assertNotEquals(old, afterDelete)
         assertNotEquals(old, afterReassign)
         assertNotEquals(old, afterEdit)
+        assertNotEquals(old, old + (42L to live.copy(dataSet = "changed-set")))
         assertEquals(listOf("live"), verifiedPublicCandidates(cached, afterDelete, emptySet()))
         assertEquals(listOf("live"), verifiedPublicCandidates(cached, afterReassign, emptySet()))
     }
