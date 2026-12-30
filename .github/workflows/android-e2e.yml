@@ -7,6 +7,10 @@ on:
         description: 'Retest ONLY the failed fake-line group against the exact previously built 52383863697 APKs'
         type: boolean
         default: false
+      retest_pinned_warm_recents:
+        description: 'Retest only the recorded warm Recents smoke fixture against exact retained APKs (no build)'
+        type: boolean
+        default: false
       old_tag:
         description: 'Also show the speed dial failure on this published release (for example v0.1.4)'
         type: string
@@ -41,7 +45,7 @@ permissions:
 jobs:
   build:
     name: Build Phone QA APKs and fixtures once
-    if: ${{ !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only }}
+    if: ${{ !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -290,7 +294,7 @@ jobs:
     name: Require all planned Phone QA groups
     runs-on: ubuntu-24.04
     needs: [build, android-11]
-    if: ${{ always() && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only }}
+    if: ${{ always() && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -322,7 +326,7 @@ jobs:
 
   retest-fake-line:
     name: Pinned original APK / fake-line-only retest (not full QA)
-    if: ${{ inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only }}
+    if: ${{ inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -401,7 +405,7 @@ jobs:
 
   retest-pinned-companion-focus:
     name: Pinned 5e companion retest / ${{ matrix.group }}
-    if: ${{ inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only }}
+    if: ${{ !inputs.retest_pinned_warm_recents && (inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -519,7 +523,7 @@ jobs:
 
   all-pinned-companion-focus:
     name: Require exact retained Phone QA evidence
-    if: ${{ always() && (inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only) }}
+    if: ${{ always() && !inputs.retest_pinned_warm_recents && (inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only) }}
     needs: [retest-pinned-companion-focus]
     runs-on: ubuntu-24.04
     steps:
@@ -548,5 +552,119 @@ jobs:
               exit 0
             fi
             sleep 3
+          done
+          exit 1
+
+  retest-pinned-warm-recents:
+    name: Pinned warm Recents smoke retest
+    if: ${{ inputs.retest_pinned_warm_recents && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.features_only && inputs.old_tag == '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_SERIAL: emulator-5554
+      SHOMER_CHECKS: smoke
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prove exact APK baseline and test-only diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=7d32fc2f81bb97d16df4be70a269eda2858a92c0
+          git merge-base --is-ancestor "$base" HEAD
+          git diff --no-renames --name-only "$base" HEAD | while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/android-e2e.yml|tools/ci/android_smoke.py) ;;
+              *) echo "Not an approved fixture-only change: $path" >&2; exit 1 ;;
+            esac
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52670428413" |
+            jq -e --arg base "$base" '.head_sha == $base and .head_branch == "shulem-phone-warm-recents-dec30" and .path == ".github/workflows/android-e2e.yml"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52670428413/jobs?per_page=100" |
+            jq -e 'any(.jobs[]; .id == 163000129990 and .name == "Build Phone QA APKs and fixtures once" and .conclusion == "success") and any(.jobs[]; .id == 163003164174 and .name == "Android 11 / smoke" and .conclusion == "failure")' >/dev/null
+          python3 tools/ci/test_hold_message.py
+      - name: Verify original ZIP digest and every retained native input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phone-e2e-inputs"
+          mkdir -p "$out"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52670428413/artifacts?name=phone-e2e-inputs" |
+            jq -e '[.artifacts[] | [.id,.expired,.digest]] == [[18207322529,false,"sha256:efa394b4471eddb01926dcf1e121d7c726a40a1dd228e18099569a4c56070726"]]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18207322529/zip" > "$RUNNER_TEMP/phone-e2e-original.zip"
+          echo "efa394b4471eddb01926dcf1e121d7c726a40a1dd228e18099569a4c56070726  $RUNNER_TEMP/phone-e2e-original.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/phone-e2e-original.zip" -d "$out"
+          cd "$out"
+          test "$(cat commit.txt)" = 7d32fc2f81bb97d16df4be70a269eda2858a92c0
+          test "$(cat run.txt)" = 52670428413
+          sha256sum -c SHA256SUMS
+          cmp SHA256SUMS <(sha256sum -- *.apk shomerdump.jar commit.txt run.txt messages-key-origin.txt)
+          test -f debug.apk && test -f release-test.apk && test -f shomerdump.jar
+          echo "QA_INPUTS=$out" >> "$GITHUB_ENV"
+      - name: Put Android tools on PATH
+        run: |
+          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
+            printf '%s\n' "$d" >> "$GITHUB_PATH"
+          done
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          mkdir -p "$HOME/.android/avd"
+          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
+      - name: Restore exact Android 11 system image
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
+          key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
+      - name: Install missing emulator dependencies with bounded retry
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sdkmanager 'emulator' 'system-images;android-30;default;x86_64'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Run the complete smoke group with the corrected fixture on original APKs
+        run: bash tools/ci/android-e2e.sh
+      - name: Keep pinned native retest diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phone-pinned-warm-recents-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/phone-features
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  all-pinned-warm-recents:
+    name: Require exact retained warm Recents QA evidence
+    if: ${{ always() && inputs.retest_pinned_warm_recents }}
+    needs: [retest-pinned-warm-recents]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RETEST: ${{ needs.retest-pinned-warm-recents.result }}
+        run: |
+          set -euo pipefail
+          test "$RETEST" = success
+          # Only the known fixture smoke failure can be substituted. All nine
+          # remaining native groups and the original host/build must pass.
+          for attempt in 1 2 3; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/52670428413" |
+              jq -e '.head_sha == "7d32fc2f81bb97d16df4be70a269eda2858a92c0" and .status == "completed"' >/dev/null &&
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/52670428413/jobs?per_page=100" |
+              jq -e '
+                any(.jobs[]; .id == 163000129990 and .name == "Build Phone QA APKs and fixtures once" and .conclusion == "success") and
+                any(.jobs[]; .id == 163003164174 and .name == "Android 11 / smoke" and .conclusion == "failure") and
+                ([.jobs[] | select(.name | startswith("Android 11 / ")) | select(.name != "Android 11 / smoke") | select(.conclusion == "success") | .name] | sort) ==
+                (["features-debug","features-debug-fake-line","features-release","missed-dismiss","missed-dead-process","missed-history","copies","public-details-joint","message-key"] | map("Android 11 / " + .) | sort)
+              ' >/dev/null; then
+              exit 0
+            fi
+            sleep 5
           done
           exit 1
