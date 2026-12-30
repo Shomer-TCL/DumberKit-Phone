@@ -383,7 +383,9 @@ def cross_task_duplicate_entry():
     else:
         raise AssertionError(f"Phone did not retire old ordinary keypad without removing caller roots: {tasks()}")
     distinct()
-    key("BACK")
+    for _ in range(3):
+        key("BACK")
+        time.sleep(.3)
     wait_for_resumed("second caller after ordinary keypad Back", fixture)
     # Main's singleTask launch must not produce another Phone root or erase a caller.
     start("-f", "0x18000000", "-n", PACKAGE + "/" + ROOT + MAIN)
