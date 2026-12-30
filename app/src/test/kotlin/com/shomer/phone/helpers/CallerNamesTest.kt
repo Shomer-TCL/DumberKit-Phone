@@ -62,12 +62,13 @@ class CallerNamesTest {
         val first = contact(1, "First", "2025550141")
         val second = contact(2, "Second", "2025550142")
         val matcher = CallerNames(listOf(first, second)) { calls++; key(it) }
+        assertEquals(2, calls) // each distinct saved spelling normalized at index construction
         calls = 0
         val match = matcher.match("+12025550141")
         assertEquals("First", match.name)
         assertEquals(first, match.contact)
         assertEquals("2025550141", match.entry?.value)
-        assertEquals(2, calls) // one lookup, one matching saved phone
+        assertEquals(1, calls) // normalize only the incoming lookup; saved phone key is indexed
         val shared = callers(first, contact(3, "Other", "2025550141")).match("+12025550141")
         assertEquals("First / Other", shared.name)
         assertNull(shared.contact)
