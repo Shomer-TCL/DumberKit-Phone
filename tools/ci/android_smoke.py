@@ -618,10 +618,21 @@ def warm_history_keeps_name_and_type():
                           "--where", quoted("display_name='" + wanted + "'")))
     assert len(stored) == 1, stored
     raw_id = int(re.search(r"_id=(\d+)", stored[0]).group(1))
+    def rename_fixture(given, middle, family):
+        # StructuredName components must be updated together. Updating only
+        # DISPLAY_NAME lets ContactsProvider retain a previously parsed middle name.
+        name = " ".join(part for part in (given, middle, family) if part)
+        content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted(name),
+                "--bind", "data2:s:" + quoted(given), "--bind", "data3:s:" + quoted(family),
+                "--bind", "data5:s:" + quoted(middle),
+                "--where", quoted(f"raw_contact_id={raw_id} AND mimetype='vnd.android.cursor.item/name'"))
+        observed = rows(content("query", "--uri", CONTACTS + "raw_contacts", "--projection", "display_name",
+                                "--where", quoted(f"_id={raw_id}")))
+        assert len(observed) == 1 and observed[0].endswith("display_name=" + name), observed
+        return name
+
     settle_home()
-    revised = "Olda Warm Revised"
-    content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted(revised),
-            "--where", quoted(f"raw_contact_id={raw_id} AND mimetype='vnd.android.cursor.item/name'"))
+    revised = rename_fixture("Olda", "Warm", "Revised")
     launcher()
     def revised_only(ui):
         assert not shows(ui, wanted), "Background-renamed contact flashed the old cached public label"
@@ -648,8 +659,7 @@ def warm_history_keeps_name_and_type():
     wait_until("deleted background call absent", deletion_visible, seconds=30)
     assert shell("pidof", PACKAGE).split()[0] == process
     # Preserve the original fixture expectations for assert_older_calls_named().
-    content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted(wanted),
-            "--where", quoted(f"raw_contact_id={raw_id} AND mimetype='vnd.android.cursor.item/name'"))
+    assert rename_fixture("Olda", "", "Plus") == wanted
     wait_until("original synthetic contact restored", lambda ui: shows(ui, wanted))
     print("PASS: real background Contacts rename and CallLog insert/delete invalidate retained data without stale identity", flush=True)
 
