@@ -564,6 +564,50 @@ def native_flip_answer_setting():
             shell("settings", "put", "global", name, original)
 
 
+def flat_dial_field():
+    # Force system light/dark, leaving the app's default Follow system policy intact.
+    # Only dial previews are used here; no call or SMS is submitted.
+    original = shell("settings", "get", "secure", "ui_night_mode")
+    try:
+        for night, page, accent in (
+            ("no", (226,236,247), (27,87,176)),
+            ("yes", (11,14,19), (61,139,255)),
+        ):
+            shell("cmd", "uimode", "night", night)
+            shell("am", "force-stop", PACKAGE)
+            for label, typed in (("fits", "202555019312"), ("overflow", "2025550193123456789012")):
+                start("-a", "android.intent.action.DIAL", "-d", "tel:" + typed, "-p", PACKAGE)
+                ui = wait_until("flat number preview " + label, lambda nodes: number_field(nodes) and
+                                digits(number_field(nodes)[0].get("text", "")) == typed)
+                field = number_field(ui)[0]
+                left, top, right, bottom = bounds(field)
+                assert left <= 8 and right >= 232, (left, right, field)
+                assert not resource(ui, "dialpad_number_icon") and not resource(ui, "dialpad_number_row")
+                # The field must accept actual raw navigation and use the line, not a focus box.
+                if field.get("focused") != "true":
+                    key("DPAD_UP")
+                    ui = wait_until("number explicitly focused", lambda nodes:
+                                    number_field(nodes) and number_field(nodes)[0].get("focused") == "true")
+                shot("dialfield-" + night + "-" + label)
+                raw = subprocess.check_output(("adb", "exec-out", "screencap"), timeout=25)
+                width, height = struct.unpack("<II", raw[:8])
+                assert (width, height) == (240, 320)
+                rgba = raw[len(raw)-4*width*height:]
+                def pixel(x,y):
+                    offset = 4*(y*width+x)
+                    return tuple(rgba[offset:offset+3])
+                # Read the untouched right/left field edges and the line below.
+                # The field edge is flat page color even while focused.
+                assert pixel(left, top+2) == page and pixel(right-1, top+2) == page, (night, left, top, pixel(left,top+2), pixel(right-1,top+2))
+                assert any(pixel(120,y) == accent for y in range(bottom, min(bottom+5,height))), (night, bottom)
+                print("Flat field", night, label, "bounds", (left,top,right,bottom), "full digits", len(typed), flush=True)
+                shell("am", "force-stop", PACKAGE)
+        passed("full-width number and accent underline in both system themes, full data retained on overflow")
+    finally:
+        shell("cmd", "uimode", "night", {"1":"no", "2":"yes"}.get(original, "auto"))
+        shell("am", "force-stop", PACKAGE)
+
+
 def main():
     install()
     if BUILD == "old":
@@ -576,9 +620,9 @@ def main():
         assert BUILD == "debug"
         parts = (hold_not_reported,)
     elif group == "standard":
-        parts = (picker, speed_dial, hold) + ((native_flip_answer_setting,) if BUILD == "debug" else ())
+        parts = (flat_dial_field, picker, speed_dial, hold) + ((native_flip_answer_setting,) if BUILD == "debug" else ())
     elif group == "all":
-        parts = (picker, speed_dial, hold) + ((hold_not_reported, native_flip_answer_setting) if BUILD == "debug" else ())
+        parts = (flat_dial_field, picker, speed_dial, hold) + ((hold_not_reported, native_flip_answer_setting) if BUILD == "debug" else ())
     else:
         raise AssertionError(f"Unknown Phone features group: {group}")
     for part in parts:

@@ -3,6 +3,7 @@ re-signed TEST COPY of released Messages. Wiped offline Android 11 only.
 All contacts and recipient addresses are synthetic. Never press Send or
 commit a valid outgoing call; no real SMS, call, private data, or production keys.
 """
+import os
 import re
 import subprocess
 import time
@@ -95,6 +96,13 @@ def focus_evidence(why):
                            if any(x in line for x in ("mCurrentFocus", "mFocusedApp", "mInTouchMode"))], flush=True)
 
 
+def shot(name):
+    directory = os.path.join(os.environ["RUNNER_TEMP"], "phone-features")
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, name + ".png"), "wb") as out:
+        out.write(subprocess.check_output(("adb", "exec-out", "screencap", "-p"), timeout=25))
+
+
 def physical_key(name):
     print("KEYCODE_" + name, flush=True)
     phone.key(name)
@@ -103,6 +111,9 @@ def physical_key(name):
 def selected_key(label, name):
     focus_evidence("immediately before exact selected hardware action")
     assert focused_label(label), "Exact selected row lost before hardware action; refusing raw fallback"
+    fields = [n for n in nodes().iter("node") if n.get("resource-id", "").endswith(":id/dialpad_number")]
+    assert fields and all(n.get("focusable") == "false" and n.get("focused") == "false" for n in fields), (
+        "Row owner must exclude dial field from automatic focus search", [n.attrib for n in fields])
     physical_key(name)
 
 
@@ -239,8 +250,12 @@ def test():
     open_dial("6456", "Milo Key")
     selected_key("Milo Key", "CALL")  # multi-number chooser; never confirm a call
     chooser(multi)
+    # Outlive a provisional public lease while the number chooser owns focus.
+    time.sleep(3.2)
     physical_key("BACK")
     wait("green-key cancellation retained exact focused T9 row", lambda: focused_label("Milo Key"))
+    assert not input_focused("6456")
+    shot("call-chooser-return-exact-row")
     phone.wait_until("green key leaves original query untouched", lambda ui: phone.has_number(ui, "6456"))
 
     # Inject physical Call DOWN, explicit navigation, then matching Call UP.
@@ -256,8 +271,11 @@ def test():
 
     selected_key("Milo Key", "ENVELOPE")
     chooser(multi)
+    time.sleep(3.2)
     physical_key("BACK")
     wait("Messages-key cancellation retained exact focused T9 row", lambda: focused_label("Milo Key"))
+    assert not input_focused("6456")
+    shot("message-chooser-return-exact-row")
     phone.wait_until("Messages key leaves original query untouched", lambda ui: phone.has_number(ui, "6456"))
     selected_key("Milo Key", "ENVELOPE")
     chooser(multi)

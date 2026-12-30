@@ -2,7 +2,6 @@ package com.shomer.phone.activities
 
 import android.content.Intent
 import org.fossify.commons.extensions.getProperPrimaryColor
-import org.fossify.commons.extensions.applyColorFilter
 import android.text.style.ForegroundColorSpan
 import android.text.SpannableStringBuilder
 import android.os.Looper
@@ -16,11 +15,11 @@ import android.telephony.TelephonyManager
 import android.view.KeyEvent
 import android.view.HapticFeedbackConstants
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.shomer.phone.helpers.PhoneContactsIndex
-import com.shomer.phone.helpers.listCardBackground
 import com.shomer.phone.helpers.PhonePerf
 import com.shomer.phone.helpers.PublicWarmLease
 import com.shomer.phone.helpers.DialpadLookup
@@ -44,6 +43,7 @@ import com.shomer.phone.extensions.verifiedShomerContactsPackage
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import org.fossify.commons.helpers.SMT_PRIVATE
 import com.shomer.phone.theme.ShomerRecolored
+import com.shomer.phone.theme.ShomerFocus
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
 import com.shomer.phone.extensions.startActivityOnTop
@@ -170,6 +170,26 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     // RecyclerView may move focus to the number input when a row disappears. That is
     // not a user selecting the typed digits; do not silently call/text them.
     private var rawFocusNeedsUser = false
+
+    // A selected row owns keyboard focus until intentional navigation/typing. During
+    // a projection replacement the unadorned root is the fallback, never the number.
+    private fun holdRowFocus() {
+        if (rawFocusNeedsUser && !binding.dialpadNumber.isFocusable && binding.root.isFocusable) return
+        rawFocusNeedsUser = true
+        binding.root.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        binding.root.isFocusable = true
+        binding.dialpadNumber.isFocusable = false
+        showNumber()
+    }
+
+    private fun allowDialFieldFocus() {
+        rawFocusNeedsUser = false
+        binding.dialpadNumber.isFocusable = true
+        // Moving off a parked root is explicit; avoid automatic focus search selecting a new row.
+        if (binding.root.isFocused) binding.dialpadNumber.requestFocus()
+        binding.root.isFocusable = false
+        showNumber()
+    }
     private var shownContacts = IdentityHashMap<Contact, Boolean>()
     private var contactsSnapshot: PhoneContactsIndex.Snapshot? = null
     private var publicOnly = false
@@ -325,6 +345,9 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         speedDialValues = config.getSpeedDialValues()
         toneGeneratorHelper = ToneGeneratorHelper(this, DIALPAD_TONE_LENGTH_MS)
 
+        // The number uses a flat underline; the parking root never paints a focus card.
+        ShomerFocus.keepOwn(binding.dialpadNumber)
+        ShomerFocus.keepOwn(binding.root)
         // the typed number holds the focus, ↓ moves into the matching contacts
         binding.dialpadNumber.requestFocusFromTouch()
         // Never animate a removed contact label across an invalidation.
@@ -353,7 +376,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                     // A row focus (including an automatic RecyclerView restore)
                     // owns the selection. A later automatic transfer to the typed
                     // field never grants raw recipient authority.
-                    rawFocusNeedsUser = true
+                    holdRowFocus()
                 }
             }
         }
@@ -406,11 +429,9 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private fun updateColors() {
         val textColor = getProperTextColor()
         binding.dialpadHolder.setBackgroundColor(getProperBackgroundColor())
-        binding.dialpadNumberRow.background = listCardBackground()
         updateTextColors(binding.dialpadHolder)
-        binding.dialpadDivider.setBackgroundColor(textColor)
         listOf(binding.dialpadNumber, binding.dialpadName).forEach { it.setTextColor(textColor) }
-        binding.dialpadNumberIcon.applyColorFilter(getProperPrimaryColor())
+        updateNumberUnderline()
         showStatusBar(getProperBackgroundColor())
     }
 
@@ -418,14 +439,14 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         resetMessageHandoff()
         cancelMessageAction()
         resumeContactFocus = null
-        rawFocusNeedsUser = false
+        allowDialFieldFocus()
         PhoneContactsIndex.removeListener(contactsChanged)
         PhoneContactsIndex.removePublicListener(publicContactsReady)
         clearPublicLease()
         clearSuggestionsAndDetach()
         outgoingUiHandler.removeCallbacks(awaitCallScreen)
         super.onStop()
-        rawFocusNeedsUser = false
+        allowDialFieldFocus()
         homeShortcutDialog?.dismiss()
         homeShortcutDialog = null
         // Restore the ordinary keypad behavior: leaving the screen never carries half a number
@@ -462,7 +483,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         resetMessageHandoff()
         cancelMessageAction()
         resumeContactFocus = null
-        rawFocusNeedsUser = false
+        allowDialFieldFocus()
         val generation = ++entryGeneration
         draftRevision++
         clearOutgoingUiHandoff()
@@ -602,7 +623,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             }
 
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (binding.dialpadNumber.isFocused) {
+                if (binding.dialpadNumber.isFocused || binding.root.isFocused) {
                     if (shownSuggestions == number) {
                         // A keypad click can precede RecyclerView's first layout. Save
                         // the actual first authorized row, not its changing ordinal.
@@ -611,7 +632,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                         if (first != null) {
                             resumeContactFocus = ResumeContactFocus(number, draftRevision,
                                 PhoneContactsIndex.currentGeneration(), first.recipient)
-                            rawFocusNeedsUser = true
+                            holdRowFocus()
                             binding.dialpadList.focusItem(0)
                         }
                     }
@@ -624,14 +645,15 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                 val focused = currentFocus
                 val row = focused?.let { list.findContainingItemView(it) }
                 if (row != null && list.getChildAdapterPosition(row) == 0) {
-                    rawFocusNeedsUser = false
+                    allowDialFieldFocus()
                     binding.dialpadNumber.requestFocus()
                     return true
                 }
-                if (binding.dialpadNumber.isFocused && rawFocusNeedsUser) {
+                if ((binding.dialpadNumber.isFocused || binding.root.isFocused) && rawFocusNeedsUser) {
                     // An explicit up press also lets the user select the typed field
                     // after a formerly selected row has disappeared.
-                    rawFocusNeedsUser = false
+                    allowDialFieldFocus()
+                    binding.dialpadNumber.requestFocus()
                     return true
                 }
             }
@@ -746,7 +768,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         resetMessageHandoff()
         cancelMessageAction()
         resumeContactFocus = null
-        rawFocusNeedsUser = false
+        allowDialFieldFocus()
         draftRevision++
         number = newNumber
         if (keypadOnly && runLocallyTypedCode(newNumber)) return
@@ -879,10 +901,10 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private fun rememberMessageDeparture() {
         if (isFinishing || isDestroyed) return
         val selected = messageSelection()
-        if (messageHandoff.remember(selected, SystemClock.uptimeMillis())) {
-            selected.recipient?.let {
-                resumeContactFocus = ResumeContactFocus(selected.typed, selected.draft, selected.generation, it)
-            }
+        messageHandoff.remember(selected, SystemClock.uptimeMillis())
+        // Focus restoration is independent of the one-shot Messages handoff ticket.
+        selected.recipient?.let {
+            resumeContactFocus = ResumeContactFocus(selected.typed, selected.draft, selected.generation, it)
         }
         messageHandler.removeCallbacks(expireMessageHandoff)
         messageHandler.postDelayed(expireMessageHandoff, 5_001L)
@@ -1111,7 +1133,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             resetMessageHandoff()
-            if (resumeContactFocus != null) updateSuggestions(number)
+            if (resumeContactFocus != null && contactsSnapshot != null) updateSuggestions(number)
             recoverOnReturn()
         }
     }
@@ -1168,9 +1190,16 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             shownDialSoftkey = right
             SoftKeys.setLabels(binding.dialpadSoftkeys.root, R.string.port_softkey_menu, right)
         }
-        val contactPicked = currentFocus?.let { binding.dialpadList.findContainingItemView(it) } != null
-        val cursorColor = if (!contactPicked && cursorShown) getProperPrimaryColor() else Color.TRANSPARENT
+        val cursorColor = if (binding.dialpadNumber.isFocused && !rawFocusNeedsUser && cursorShown)
+            getProperPrimaryColor() else Color.TRANSPARENT
+        updateNumberUnderline()
         binding.dialpadNumber.text = SpannableStringBuilder(number).append(CURSOR, ForegroundColorSpan(cursorColor), 0)
+    }
+
+    private fun updateNumberUnderline() {
+        val selected = binding.dialpadNumber.isFocused && !rawFocusNeedsUser
+        binding.dialpadDivider.setBackgroundColor(if (selected) getProperPrimaryColor() else getProperTextColor())
+        binding.dialpadDivider.alpha = if (selected) 1f else .25f
     }
 
     /** Typing keeps the cursor on, it starts blinking again after a pause. */
@@ -1239,17 +1268,17 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
      * not queue a range removal while the RecyclerView is GONE. Ordinary
      * same-generation query updates and transient chooser focus stay untouched. */
     private fun clearSuggestionsAndDetach() {
-        applySuggestions(number, emptyList(), null)
+        applySuggestions(number, emptyList(), null, clearingProjection = true)
         binding.dialpadList.adapter = null
     }
 
-    private fun applySuggestions(text: String, filtered: List<PhoneContactsIndex.Entry>, exact: Contact?, diff: androidx.recyclerview.widget.DiffUtil.DiffResult? = null) {
+    private fun applySuggestions(text: String, filtered: List<PhoneContactsIndex.Entry>, exact: Contact?, diff: androidx.recyclerview.widget.DiffUtil.DiffResult? = null, clearingProjection: Boolean = false) {
         cancelConfirmationKey()
         binding.root.cancelDpadFocusRetry()
         val list = binding.dialpadList
         val oldFocusedRow = currentFocus?.let(list::findContainingItemView)
         if (oldFocusedRow != null) {
-            rawFocusNeedsUser = true
+            holdRowFocus()
             // A same-query, same-source targeted update can replace the Contact
             // object without changing its exact identity. Restore only that row,
             // never a bare adapter position or an identity from a revoked epoch.
@@ -1261,6 +1290,12 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                         PhoneContactsIndex.currentGeneration(), recipientOf(contact, privateProvider))
                 } }
             }
+        }
+        if (filtered.isEmpty() && rawFocusNeedsUser && !binding.root.isFocused) {
+            // Do not let RecyclerView's disappearing row push focus onto the number.
+            binding.root.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            binding.root.requestFocus()
+            binding.root.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
         shownSuggestions = text
         shownGeneration = contactsSnapshot?.generation?.takeIf { filtered.isNotEmpty() }
@@ -1303,12 +1338,16 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                     recipientOf(filtered[it].contact, filtered[it].privateProvider) == saved.recipient
                 }
                 if (matching.size == 1 && hasWindowFocus()) {
-                    resumeContactFocus = null
-                    val list = binding.dialpadList
                     val selected = currentFocus?.let(list::findContainingItemView)?.let(list::getChildAdapterPosition)
-                    if (selected != matching.single() || list.hasPendingAdapterUpdates())
-                        list.focusItem(matching.single(), waitForLayout = true)
-                } else if (matching.size != 1 && !publicOnly) resumeContactFocus = null
+                    if (selected == matching.single() && !list.hasPendingAdapterUpdates()) {
+                        resumeContactFocus = null
+                    } else {
+                        list.focusItem(matching.single(), waitForLayout = true, onFinished = {
+                            if (resumeContactFocus === saved && focusedTarget()?.suggestion?.recipient == saved.recipient)
+                                resumeContactFocus = null
+                        })
+                    }
+                } else if (matching.size != 1 && !publicOnly && !clearingProjection) resumeContactFocus = null
             }
         }
     }

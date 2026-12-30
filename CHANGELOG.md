@@ -1,3 +1,8 @@
+## 0.1.17
+
+- The dialed number now uses a full-width, flat underlined field, with no handset icon or enclosing card.
+- Contact selection owns focus through temporary call and message handoffs; a removed contact cannot accidentally move focus onto the raw digits. Explicit Up and typing still select the dial field.
+
 ## 0.1.16
 
 - Recent calls now retains a bounded observed public named page in process memory: warm reentry displays it without a repeated call log scan or raw-number flash. Real changes to contacts, calls, blocked numbers, visibility, permissions and role invalidate the applicable cache.
