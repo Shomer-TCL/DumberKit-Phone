@@ -639,6 +639,7 @@ def warm_history_keeps_name_and_type():
         return shows(ui, revised)
     wait_until("updated public label after actual background rename", revised_only, seconds=45)
 
+    prior_store = perf_counts().get("recents_cache_store", 0)
     settle_home()
     newest = int(shell("date", "+%s")) * 1000 + 2000
     shell("su", "0", "content", "insert", "--uri", "content://call_log/calls",
@@ -648,15 +649,35 @@ def warm_history_keeps_name_and_type():
     def new_call(ui):
         return any(digits(n.get("text", "")) == "5550188" for n in resource(ui, "item_recents_name"))
     wait_until("new call inserted while Phone stopped", new_call, seconds=30)
+    # Ensure the newly inserted call is represented by a retained final page,
+    # not just by a transient early result, before challenging that cache.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and perf_counts().get("recents_cache_store", 0) <= prior_store:
+        time.sleep(.3)
+    assert perf_counts().get("recents_cache_store", 0) > prior_store, "No final retained page after actual call insertion"
     settle_home()
-    shell("su", "0", "content", "delete", "--uri", "content://call_log/calls",
-          "--where", quoted(f"number='5550188' AND date={newest}"))
+    where = quoted(f"number='5550188' AND date={newest}")
+    def stored_call():
+        return rows(shell("su", "0", "content", "query", "--uri", "content://call_log/calls",
+                          "--projection", "_id", "--where", where))
+    assert len(stored_call()) == 1, "Fixture call missing before delete"
+    reads_before_delete = perf_counts().get("recents_provider_read", 0)
+    shell("su", "0", "content", "delete", "--uri", "content://call_log/calls", "--where", where)
+    assert not stored_call(), "Provider did not delete the exact synthetic row"
     launcher()
+    # Android can defer observer dispatch to a background UID. Warm UI must
+    # not block on a provider query merely to race this system notification.
+    # Require real membership invalidation, then forbid any resurrection in
+    # subsequent frames; no arbitrary sleep can substitute for that proof.
     def deletion_visible(ui):
         names = resource(ui, "item_recents_name")
-        assert not new_call(ui), "Background-deleted call was resurrected from warm membership"
-        return bool(names) and shows(ui, revised)
-    wait_until("deleted background call absent", deletion_visible, seconds=30)
+        return (bool(names) and shows(ui, revised) and not new_call(ui) and
+                perf_counts().get("recents_provider_read", 0) > reads_before_delete)
+    wait_until("observer refresh removes exact deleted background call", deletion_visible, seconds=35)
+    for _ in range(4):
+        sample = snapshot()
+        assert not new_call(sample), "Observer-invalidated call resurrected after a fresh provider scan"
+    print("PASS: verified provider deletion triggered a new observer-driven scan and removed the cached row", flush=True)
     assert shell("pidof", PACKAGE).split()[0] == process
     # Preserve the original fixture expectations for assert_older_calls_named().
     assert rename_fixture("Olda", "", "Plus") == wanted
