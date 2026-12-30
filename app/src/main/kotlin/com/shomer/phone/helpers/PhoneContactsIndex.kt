@@ -262,8 +262,21 @@ internal object PhoneContactsIndex {
             hot.privateStatus == PrivateContactsStatus.ABSENT && !hot.hasPhoneLocalPrivate && regionMatchesCurrent(app) &&
             PublicWarmLease(hot.generation, publicProofAt).active(SystemClock.elapsedRealtime(), generation) &&
             !runCatching { app.hasShomerContacts() }.getOrDefault(true)) {
-            PhonePerf.record("index_hot_reuse")
-            callback(hot)
+            // Every successful delivery has the same asynchronous lifecycle
+            // boundary as a provider flight. In particular, an Activity calling
+            // load() from onResume is not yet RESUMED; inline delivery would
+            // be discarded, leaving only an expiring provisional public result.
+            val provedAt = publicProofAt
+            main.post {
+                if (!needed()) return@post
+                if (foreground && listening && latest === hot && isCurrent(app, hot) &&
+                    PublicWarmLease(hot.generation, provedAt).active(SystemClock.elapsedRealtime(), generation) &&
+                    regionMatchesCurrent(app) &&
+                    !runCatching { app.hasShomerContacts() }.getOrDefault(true)) {
+                    PhonePerf.record("index_hot_reuse")
+                    callback(hot)
+                } else load(app, owner, needed, callback)
+            }
             return
         }
         // A matching admitted flight has already checked region at its request boundary.
