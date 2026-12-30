@@ -216,9 +216,14 @@
             </intent-filter>
         </activity>
 
+        <!-- A standalone dial-entry task may later receive the launcher Main screen.
+             Let the real next screen become the task identity, so Android cannot
+             interpret a later DIAL as merely bringing that task's Main to front.
+             An external caller's own non-relinquishing root remains unchanged. -->
         <activity
             android:name=".activities.DialpadActivity"
             android:launchMode="singleTop"
+            android:relinquishTaskIdentity="true"
             android:configChanges="uiMode|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:label="@string/dialpad"
@@ -232,6 +237,7 @@
             android:name=".activities.DialEntryActivity"
             android:exported="true"
             android:noHistory="true"
+            android:relinquishTaskIdentity="true"
             android:label="@string/dialpad"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>

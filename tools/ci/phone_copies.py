@@ -398,6 +398,28 @@ def cross_task_duplicate_entry():
     print("PASS: external callers keep their own tasks; only one ordinary Phone screen per class survives", flush=True)
 
 
+def standalone_dial_task_identity():
+    """Exact regression: the first standalone ACTION_DIAL created the task,
+    its normal launcher entry showed Main, and Android then mistook the next
+    DIAL for simply moving that task with Main to the foreground.
+
+    Keep the original exhaustive order below too; this preflight fails early
+    and requires both the actual Main surface and passive, empty keypad.
+    """
+    reset()
+    enter("dial-app")
+    blank_entry("new standalone blank keypad")
+    enter("icon")
+    wait_top({MAIN})
+    distinct()
+    enter("dial-app")
+    blank_entry("second standalone DIAL after the real Main surface")
+    enter("icon")
+    wait_top({MAIN})
+    distinct()
+    print("PASS: standalone task ownership DIAL > icon > DIAL > icon", flush=True)
+
+
 def main():
     shell("cmd", "role", "add-role-holder", "android.app.role.DIALER", PACKAGE)
     wait_for_default_dialer()
@@ -417,6 +439,7 @@ def main():
         distinct()
         print("PASS: genuinely fresh launcher entry reached Main", flush=True)
         # The next test force-stops Phone and independently reopens its launcher.
+        standalone_dial_task_identity()
         fresh_entry_checks()
         external_role_routes()
         external_back()
