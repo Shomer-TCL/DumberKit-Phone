@@ -12,6 +12,9 @@
         android:id="@+id/dialpad_number_row"
         android:layout_width="match_parent"
         android:layout_height="@dimen/dpad_dial_number_height"
+        android:layout_marginHorizontal="4dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="@dimen/activity_margin"
@@ -38,7 +41,8 @@
             android:maxLines="1"
             android:singleLine="true"
             android:textDirection="ltr"
-            android:textSize="@dimen/dpad_dial_number_text_size" />
+            android:textSize="@dimen/dpad_dial_number_text_size"
+            android:fontFamily="sans-serif-medium" />
     </LinearLayout>
 
     <TextView

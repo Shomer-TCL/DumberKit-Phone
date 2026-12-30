@@ -8,10 +8,12 @@ import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.RawContacts
 import org.fossify.commons.extensions.baseConfig
+import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.getAllContactSources
 import org.fossify.commons.extensions.normalizePhoneNumber
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.helpers.ContactsHelper
+import org.fossify.commons.helpers.LocalContactsHelper
 import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.PhoneNumber
@@ -156,6 +158,72 @@ internal object LocalContactSource {
         }
     }
 
+    /**
+     * The dial/search index uses one bulk device Data read instead of Commons'
+     * separate per-field/provider/account queries followed by a second local-phonebook read.
+     * Structured names take precedence over organization anchors, and all existing
+     * searchable detail kinds are retained. This is not a lean phone-only replacement for
+     * a real contact: the normal Contacts menu/search still sees every prior field.
+     * Unsupported strict projections or an oversized provider fall back to the old path.
+     */
+    fun readIndexedContacts(context: Context, visibleSources: Set<String>, ignored: Set<String>): ArrayList<Contact> {
+        val names = HashMap<Int, Contact>()
+        val details = ArrayList<DetailRow>()
+        val structured = CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE
+        val organization = CommonDataKinds.Organization.CONTENT_ITEM_TYPE
+        val kinds = arrayOf(structured) + DETAIL_TYPES
+        val data = arrayOf(Data.DATA1, Data.DATA2, Data.DATA3, Data.DATA4, Data.DATA5,
+            Data.DATA6, Data.DATA7, Data.DATA8, Data.DATA9, Data.DATA10)
+        val columns = arrayOf(Data.RAW_CONTACT_ID, Data.CONTACT_ID, Data.MIMETYPE, Data.IS_PRIMARY,
+            RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE,
+            CommonDataKinds.StructuredName.PHOTO_URI, CommonDataKinds.StructuredName.PHOTO_THUMBNAIL_URI,
+            CommonDataKinds.StructuredName.STARRED, CommonDataKinds.StructuredName.CUSTOM_RINGTONE) + data
+        checkNotNull(context.contentResolver.query(Data.CONTENT_URI, columns,
+            "${Data.MIMETYPE} IN (${kinds.joinToString(",") { "?" }})", kinds, Data._ID)).use { cursor ->
+            var count = 0
+            while (cursor.moveToNext()) {
+                check(++count <= 80_000) { "Contact index projection exceeds bounded reader" }
+                val source = cursor.getString(4).orEmpty()
+                val accountType = cursor.getString(5).orEmpty()
+                if (source !in visibleSources || "$source:$accountType" in ignored) continue
+                val id = cursor.getInt(0)
+                val aggregate = cursor.getInt(1)
+                val mime = checkNotNull(cursor.getString(2))
+                if (id <= 0 || aggregate <= 0) continue
+                if (mime == structured || mime == organization) {
+                    val old = names[id]
+                    if (old == null || mime == structured || old.mimetype != structured) {
+                        val named = mime == structured
+                        names[id] = Contact(id = id, contactId = aggregate, source = source, mimetype = mime,
+                            prefix = if (named) cursor.getString(13).orEmpty() else "",
+                            firstName = if (named) cursor.getString(11).orEmpty() else "",
+                            middleName = if (named) cursor.getString(14).orEmpty() else "",
+                            surname = if (named) cursor.getString(12).orEmpty() else "",
+                            suffix = if (named) cursor.getString(15).orEmpty() else "",
+                            photoUri = cursor.getString(6).orEmpty(), thumbnailUri = cursor.getString(7).orEmpty(),
+                            starred = cursor.getInt(8), ringtone = cursor.getString(9))
+                    }
+                }
+                if (mime != structured) details += DetailRow(id, mime, cursor.getInt(3) != 0,
+                    data.indices.map { col -> cursor.getString(col + 10).also { check(it == null || it.length <= 65_536) } })
+            }
+        }
+        val groups = HashMap<Long, String>()
+        ContactsHelper(context).getStoredGroupsSync().forEach { it.id?.let { id -> groups[id] = it.title } }
+        val candidates = names.values.toList()
+        fillDetails(candidates, details, groups) { it.normalizePhoneNumber() }
+        // Preserve aggregate group visibility used for duplicate merged display candidates.
+        val aggregateGroups = candidates.filter { it.groups.isNotEmpty() }.groupBy { it.contactId }
+            .mapValues { (_, rows) -> ArrayList(rows.flatMap { it.groups }.distinctBy { it.id }) }
+        candidates.forEach { if (it.groups.isEmpty()) aggregateGroups[it.contactId]?.let { groupsForContact ->
+            it.groups = ArrayList(groupsForContact)
+        } }
+        check(context.hasPermission(org.fossify.commons.helpers.PERMISSION_READ_CONTACTS))
+        val localPrivate = if (SMT_PRIVATE in visibleSources) LocalContactsHelper(context).getAllContacts() else emptyList()
+        PhonePerf.record("index_bulk_contacts")
+        return shown(candidates + localPrivate, visibleSources, true, false)
+    }
+
     fun readDetails(context: Context): List<DetailRow> {
         val data = arrayOf(Data.DATA1, Data.DATA2, Data.DATA3, Data.DATA4, Data.DATA5, Data.DATA6, Data.DATA7, Data.DATA8, Data.DATA9, Data.DATA10)
         val rows = ArrayList<DetailRow>()
@@ -236,6 +304,26 @@ internal fun Context.getVisibleContacts(
                 }.getOrDefault(ArrayList())
                 Handler(Looper.getMainLooper()).post { callback(rows) }
             }
+        }
+    }
+}
+
+/** Index-only admission; retain old provider compatibility for OEMs that reject a strict bulk projection. */
+internal fun Context.getIndexedContacts(callback: (ArrayList<Contact>) -> Unit) {
+    val app = applicationContext
+    ensureBackgroundThread {
+        val config = app.baseConfig
+        val ignored = config.ignoredContactSources.toSet()
+        Contact.sorting = config.sorting
+        Contact.startWithSurname = config.startNameWithSurname
+        val result = runCatching {
+            val visible = app.visibleContactSourcesWithLocal().toSet()
+            LocalContactSource.readIndexedContacts(app, visible, ignored)
+        }
+        if (result.isSuccess) Handler(Looper.getMainLooper()).post { callback(result.getOrThrow()) }
+        else {
+            PhonePerf.record("index_bulk_fallback")
+            app.getVisibleContacts(onlyWithNumbers = true, mergeDuplicates = false, callback = callback)
         }
     }
 }

@@ -98,8 +98,8 @@ class ShomerLook(val page: Int, val text: Int, val accent: Int, lightFocus: Int)
 
     /** Chips, tiles and switch tracks: a blue of the page's own family in light, not the grey that faded lettering gives. */
     val chip = if (light) 0xFFD5E3F2.toInt() else ColorUtils.setAlphaComponent(text, 0x1F)
-    val bar = if (light) 0xFFCFDFF0.toInt() else 0xFF161B22.toInt()
-    val barText = if (light) 0xFF14202E.toInt() else 0xFFF2F4F7.toInt()
+    val bar = if (light) 0xFFCFDFF0.toInt() else if (shomer) 0xFF161B22.toInt() else page
+    val barText = if (light) 0xFF14202E.toInt() else if (shomer) 0xFFF2F4F7.toInt() else text
 
     fun sameAs(other: ShomerLook) = page == other.page && text == other.text && accent == other.accent
 
@@ -444,7 +444,7 @@ open class ShomerRing(private val context: Context, private val oval: Boolean = 
         paint.color = if (oval) look.text else look.accent.takeIf { ColorUtils.calculateContrast(it, look.focusFill) >= 1.5 } ?: look.text
         box.set(bounds)
         box.inset(paint.strokeWidth / 2, paint.strokeWidth / 2)
-        if (oval) canvas.drawOval(box, paint) else canvas.drawRoundRect(box, 10 * density, 10 * density, paint)
+        if (oval) canvas.drawOval(box, paint) else canvas.drawRoundRect(box, 6 * density, 6 * density, paint)
     }
 
     open val always = false
@@ -463,7 +463,7 @@ open class ShomerRing(private val context: Context, private val oval: Boolean = 
 
 /** Fill behind the focused item; takes the place (and the size and padding) of its own background. */
 private class ShomerFill(private val context: Context, val original: Drawable?) : Drawable() {
-    private val radius = 10 * context.resources.displayMetrics.density
+    private val radius = 6 * context.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
 
@@ -567,7 +567,8 @@ object ShomerFocus {
         override fun onGlobalFocusChanged(oldFocus: View?, newFocus: View?) = show(newFocus)
 
         override fun onGlobalLayout() {
-            if (root.context.shomerLook().shomer) tidy(root)
+            val look = root.context.shomerLook()
+            if (look.shomer) tidy(root, look)
         }
 
         override fun onPreDraw(): Boolean {
@@ -575,7 +576,7 @@ object ShomerFocus {
             if (current == null) show(root.findFocus())
             current?.let {
                 keepFill?.invoke()
-                letter(it, it)
+                letter(it, it, it.context.shomerLook())
             }
             return true
         }
@@ -601,7 +602,7 @@ object ShomerFocus {
             focusColors = ColorStateList.valueOf(focusText)
             focusIcon = PorterDuffColorFilter(focusText, PorterDuff.Mode.SRC_IN)
             undo = paint(view)
-            letter(view, view)
+            letter(view, view, view.context.shomerLook())
         }
 
         fun release() {
@@ -703,7 +704,7 @@ object ShomerFocus {
         }
 
         /** All lettering of the focused item, again before each frame: lists fill their rows in while they have the focus. */
-        private fun letter(view: View, focused: View) {
+        private fun letter(view: View, focused: View, look: ShomerLook) {
             if (view is TextView) {
                 val ours = focusColors ?: return
                 if (view.textColors !== ours && (view === focused || !isBadge(view))) {
@@ -711,18 +712,18 @@ object ShomerFocus {
                     view.setTextColor(ours)
                 }
                 // the small second lines are faded: not on the fill
-                if (view.isEnabled && view.alpha in 0.35f..0.99f && view.context.shomerLook().light) {
+                if (view.isEnabled && view.alpha in 0.35f..0.99f && look.light) {
                     faded[view] = view.alpha
                     view.alpha = 1f
                 }
             } else if (view is ImageView) {
                 // white icons (top bars) on a light fill
-                if (view !is FloatingActionButton && view.context.shomerLook().light && view.colorFilter == WHITE_ICON) {
+                if (view !is FloatingActionButton && look.light && view.colorFilter == WHITE_ICON) {
                     icons[view] = WHITE_ICON
                     view.colorFilter = focusIcon
                 }
             } else if (view is ViewGroup) {
-                for (i in 0 until view.childCount) letter(view.getChildAt(i), focused)
+                for (i in 0 until view.childCount) letter(view.getChildAt(i), focused, look)
             }
         }
 
@@ -734,8 +735,7 @@ object ShomerFocus {
         }
 
         /** Commons fades lettering, hints and switches to half the text color, too faint on the light page (and a little on the dark one). */
-        private fun tidy(view: View) {
-            val look = view.context.shomerLook()
+        private fun tidy(view: View, look: ShomerLook) {
             if (!look.light) {
                 if (view is TextView && view.isEnabled && view.alpha in 0.35f..0.55f) view.alpha = 0.6f
             } else when (view) {
@@ -762,7 +762,7 @@ object ShomerFocus {
                     if (view.isEnabled && view.alpha in 0.35f..0.74f) view.alpha = 0.88f // thin lettering fades more than its number says
                 }
             }
-            if (view is ViewGroup) for (i in 0 until view.childCount) tidy(view.getChildAt(i))
+            if (view is ViewGroup) for (i in 0 until view.childCount) tidy(view.getChildAt(i), look)
         }
     }
 }

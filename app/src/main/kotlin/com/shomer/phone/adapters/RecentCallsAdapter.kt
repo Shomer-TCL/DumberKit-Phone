@@ -125,6 +125,7 @@ class RecentCallsAdapter(
 
     /** Numbers in the "call back later" list, they get a star. */
     private var callBackNumbers = listOf<String>()
+    private val callBackMatches = HashMap<String, Boolean>()
 
     /** The look the row colors were taken from. */
     private var rowLook = activity.shomerLook()
@@ -463,7 +464,8 @@ class RecentCallsAdapter(
     @SuppressLint("NotifyDataSetChanged")
     fun updateItems(newItems: List<CallLogItem>, highlightText: String = "", committed: () -> Unit = {}) {
         if (refreshItemsListener != null) {
-            callBackNumbers = CallBackLater(activity).getEntries().map { it.number }
+            val numbers = CallBackLater(activity).getEntries().map { it.number }
+            if (numbers != callBackNumbers) { callBackNumbers = numbers; callBackMatches.clear() }
         }
 
         if (textToHighlight != highlightText) {
@@ -609,7 +611,7 @@ class RecentCallsAdapter(
                 root.background = activity.listCardBackground()
                 root.applyDpadFocusHighlight()
 
-                val currentFontSize = fontSize
+                val currentFontSize = fontSize * 0.94f
                 itemRecentsHolder.isSelected = selectedKeys.contains(call.id)
                 val matchingContact = if (call.id == expandedCallId) findContactByCall(call) else null
                 val name = call.name
@@ -638,7 +640,7 @@ class RecentCallsAdapter(
 
                 val shownName = SpannableStringBuilder(
                     if (textToHighlight.isNotEmpty() && nameToShow.contains(textToHighlight, true)) {
-                        nameToShow.highlightTextPart(textToHighlight, activity.shomerLook().match)
+                        nameToShow.highlightTextPart(textToHighlight, rowLook.match)
                     } else {
                         SpannableString(nameToShow)
                     }
@@ -648,14 +650,14 @@ class RecentCallsAdapter(
                 if (call.groupedCalls != null) {
                     val start = shownName.length
                     shownName.append(" (${call.groupedCalls.size})")
-                    shownName.setSpan(ForegroundColorSpan(activity.shomerLook().match), start, shownName.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    shownName.setSpan(ForegroundColorSpan(rowLook.match), start, shownName.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
 
                 itemRecentsName.apply {
                     text = shownName
                     setTextColor(textColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, currentFontSize)
-                    isSelected = true
+                    isSelected = false
                 }
 
                 // in the "call back later" list: a star before the name
@@ -831,7 +833,8 @@ class RecentCallsAdapter(
     }
 
     private fun isInCallBackList(number: String): Boolean {
-        return callBackNumbers.any { PhoneNumberUtils.compare(it, number) }
+        if (callBackMatches.size >= 4_000) callBackMatches.clear()
+        return callBackMatches.getOrPut(number) { callBackNumbers.any { PhoneNumberUtils.compare(it, number) } }
     }
 
     // ---- the actions under a call, opened with OK ----

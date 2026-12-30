@@ -9,7 +9,18 @@ internal class DialpadLookup<T>(
     data class Phone(val original: String, val normalized: String, val normalizedOriginal: String)
     data class Result<T>(val query: String, val literal: IntArray, val matches: List<T>, val exact: T?)
 
+    private val reusable = object : LinkedHashMap<String, Result<T>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Result<T>>?) = size > 6
+    }
+    // Each entry must stay small: one query retaining the entire 10k-row phonebook
+    // is not useful as a cache. Store the immutable result for backspace/retyping only.
+    private var cacheEpoch = 0L
+    internal fun clearQueryCache() = synchronized(reusable) { cacheEpoch++; reusable.clear() }
+
     fun search(query: String, previous: Result<T>? = null, checkActive: () -> Unit = {}): Result<T> {
+        checkActive()
+        val cacheGeneration = synchronized(reusable) { reusable[query]?.let { return it }; cacheEpoch }
+
         val digits = query.filter(Char::isDigit)
         if (digits.isEmpty()) return Result(query, intArrayOf(), emptyList(), null)
         // Empty/non-number previous searches deliberately do not narrow.
@@ -45,6 +56,9 @@ internal class DialpadLookup<T>(
                     it.normalized.endsWith(exactDigits) && it.normalized.length - digits.length <= 4
                 }) exact = row.target
         }
-        return Result(query, literal.toIntArray(), numbers + names, exact)
+        val result = Result(query, literal.toIntArray(), numbers + names, exact)
+        checkActive()
+        if (result.literal.size + result.matches.size <= 4_000) synchronized(reusable) { if (cacheGeneration == cacheEpoch) reusable[query] = result }
+        return result
     }
 }

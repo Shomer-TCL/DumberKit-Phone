@@ -45,6 +45,7 @@ import com.shomer.phone.activities.ManageSpeedDialActivity
 import com.shomer.phone.helpers.SpeedDialCodec
 import com.shomer.phone.dialogs.chooseContactNumber
 import com.shomer.phone.helpers.applyDpadFocusHighlight
+import com.shomer.phone.helpers.listCardBackground
 import com.shomer.phone.helpers.ContactPopupRecipient
 import com.shomer.phone.helpers.dpadPopupMenu
 import android.provider.ContactsContract
@@ -586,7 +587,7 @@ class ContactsAdapter(
         binding.apply {
             // only the focus frame: Commons' grey focused background faded out slowly and left grey trails on the
             // rows when an arrow was held
-            root.background = null
+            root.background = activity.listCardBackground()
             root.applyDpadFocusHighlight()
             itemContactFrame.isSelected = selectedKeys.contains(contact.rawId)
 
@@ -610,7 +611,8 @@ class ContactsAdapter(
 
             itemContactName.apply {
                 setTextColor(textColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.94f)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
 
                 val name = contact.getNameToDisplay()
                 text = if (textToHighlight.isEmpty()) {

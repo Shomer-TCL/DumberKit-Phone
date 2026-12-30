@@ -127,6 +127,7 @@ def main():
     accountless_contacts_show_everywhere()
     older_calls_get_names_after_an_import()
     large_contact_index_rapid_edits_and_revocation()
+    exact_number_history_large_log()
 
 
 CALLER = "5550123"
@@ -653,6 +654,11 @@ def large_contact_index_rapid_edits_and_revocation():
     pid = shell("pidof", PACKAGE).split()[0]
     prior_stops = perf_count("index_public_retained_background", pid)
     prior_reuses = perf_count("index_public_retained", pid)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and perf_count("index_retained_full", pid) == 0:
+        time.sleep(.1)
+    prior_bulk = perf_count("index_bulk_contacts", pid)
+    assert prior_bulk > 0 and perf_count("index_retained_full", pid) > 0, "Cold 1000-card index did not use bulk reader and complete projection"
     settle_home()
     assert shell("pidof", PACKAGE).split()[0] == pid, "Phone process died during the true-background fixture"
     assert perf_count("index_public_retained_background", pid) > prior_stops, "No bounded public index retained on last stop"
@@ -661,7 +667,8 @@ def large_contact_index_rapid_edits_and_revocation():
                has_number(ui, target) and shows(ui, "Vvx Fixture Target"), seconds=45)
     assert shell("pidof", PACKAGE).split()[0] == pid, "Phone process died before return"
     assert perf_count("index_public_retained", pid) > prior_reuses, "Return did not re-prove the retained public index"
-    print("PASS: same-process public T9 index retained after Home and freshly proved on return", flush=True)
+    assert perf_count("index_bulk_contacts", pid) == prior_bulk, "Unchanged warm return repeated the full contact data query"
+    print("PASS: same-process public T9 index retained after Home and freshly proved on return without a second rich read", flush=True)
 
     # The same provider card changes while the dialpad remains open. Cached labels must not persist.
     stored = rows(content("query", "--uri", CONTACTS + "raw_contacts", "--projection", "_id",
@@ -705,6 +712,37 @@ def large_contact_index_rapid_edits_and_revocation():
     wait_until("contact available after new permission grant", lambda ui:
                has_number(ui, target) and shows(ui, "Vvx Fixture Background"))
     print("PASS: dialpad contact cache respects Android permission revocation and new grant", flush=True)
+
+
+def exact_number_history_large_log():
+    # A real Android call-log provider fixture. Calls are just synthetic provider rows;
+    # the modem/network is not used. Two unrelated rows deliberately share the suffix
+    # or use restricted presentation, and two exact matches are older than page one.
+    shell("pm", "grant", PACKAGE, "android.permission.WRITE_CALL_LOG")
+    shell("pm", "grant", PACKAGE, "android.permission.READ_CALL_LOG")
+    shell("am", "force-stop", PACKAGE)
+    start("-n", PACKAGE + "/com.shomer.phone.testing.CallHistoryFixtureActivity")
+    wait_until("1200 synthetic call-log rows", lambda ui: shows(ui, "CI history fixture ready 1200"), seconds=120)
+    shell("am", "force-stop", PACKAGE)
+    launcher()
+    current = wait_until("latest selected exact number in call history", lambda ui:
+        any(digits(node.get("text", "")) == "12025550991" for node in resource(ui, "item_recents_name")), seconds=45)
+    # Initial focus is the first actual row as usual; opening options performs no call.
+    selected = next(node.get("text") for node in resource(current, "item_recents_name")
+                    if digits(node.get("text", "")) == "12025550991")
+    wait_until("selected newest row focus", lambda ui: highlighted(ui, selected))
+    key("DPAD_CENTER")
+    tick = time.monotonic()
+    choose("All calls with this number", steps=18)
+    result = wait_until("only the three exact calls in number history", lambda ui:
+        any(node.get("text", "").startswith("3 calls, talk time") for node in resource(ui, "number_history_summary")), seconds=30)
+    elapsed = (time.monotonic() - tick) * 1_000
+    assert resource(result, "number_history_list")
+    assert all("442025550991" not in digits(node.get("text", "")) for node in resource(result, "item_recents_name")), result
+    print(f"PASS: exact number history over 1200 live rows excludes same-suffix and restricted calls, Android UI sampling {elapsed:.0f} ms", flush=True)
+    print("PhonePerf history counters:", adb("logcat", "-d", "-s", "PhonePerf:D", "*:S").splitlines()[-30:], flush=True)
+    key("BACK")
+
 
 
 if __name__ == "__main__":

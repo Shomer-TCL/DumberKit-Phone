@@ -54,6 +54,7 @@ import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.phone.BuildConfig
 import com.shomer.phone.R
+import com.shomer.phone.theme.shomerLook
 import com.shomer.phone.adapters.ContactsAdapter
 import com.shomer.phone.adapters.RecentCallsAdapter
 import com.shomer.phone.adapters.ViewPagerAdapter
@@ -450,7 +451,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     private fun updateToolbarColors() {
         val textColor = getProperTextColor()
-        val barColor = getProperBackgroundColor()
+        val barColor = shomerLook().bar
         binding.mainTopBar.setBackgroundColor(barColor)
         binding.mainTitle.setTextColor(textColor)
         binding.mainSearchInput.setTextColor(textColor)
@@ -1362,7 +1363,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             updateBottomTabItemColors(inactiveView, false, getTabDrawableIds(false)[index])
         }
 
-        binding.mainTabsHolder.setBackgroundColor(getBottomNavigationBackgroundColor())
+        binding.mainTabsHolder.setBackgroundColor(shomerLook().bar)
     }
 
     private fun getInactiveTabIndexes(activeIndex: Int) = (0 until binding.mainTabsHolder.tabCount).filter { it != activeIndex }
@@ -1388,8 +1389,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                 icon?.setImageDrawable(getTabIcon(tab))
                 label?.text = getTabLabel(tab)
                 AutofitHelper.create(label)
-
-                // icons only, to leave more room for the lists on small screens
+                // Contacts and Favorites remain reached from Menu, as before.
                 label?.beGone()
                 icon?.contentDescription = getTabLabel(tab)
                 val iconSize = resources.getDimensionPixelSize(R.dimen.dpad_tab_icon_size)

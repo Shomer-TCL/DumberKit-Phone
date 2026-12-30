@@ -18,7 +18,9 @@
         android:focusable="true"
         android:gravity="center"
         android:paddingHorizontal="@dimen/activity_margin"
-        android:paddingVertical="@dimen/small_margin"
+        android:paddingVertical="3dp"
+        android:layout_marginHorizontal="4dp"
+        android:textSize="13sp"
         android:textStyle="bold"
         android:visibility="gone"
         tools:text="‹  All  ›"
@@ -59,8 +61,7 @@
         android:layout_height="match_parent"
         android:layout_below="@+id/recents_filter_strip"
         android:clipToPadding="false"
-        android:layoutAnimation="@anim/layout_animation"
-        android:paddingBottom="@dimen/recyclerview_fab_padding"
+        android:paddingBottom="4dp"
         android:scrollbars="none"
         app:layoutManager="org.fossify.commons.views.MyLinearLayoutManager" />
 

@@ -62,4 +62,20 @@ class CallHistoryPolicyTest {
         assertEquals("12025550100", CallHistoryPolicy.digitsForSearch("+١ 202 (555) 0100"))
         assertNull(CallHistoryPolicy.digitsForSearch("#11"))
     }
+    @Test fun twentyThousandCallExactNumberScanNormalizesOnlyDistinctSpellings() {
+        var normalizations = 0
+        fun exact(value: String) = CallHistoryPolicy.exactNumber(value) { null }
+        val target = exact("+1 202 555 0199")!!
+        val matcher = ExactHistoryNumberMatcher(target) { value ->
+            normalizations++
+            exact(value)
+        }
+        val values = listOf("+12025550199", "+1 (202) 555-0199", "+44 2025550199", "2025550199;1", null, " ")
+        val start = System.nanoTime()
+        val matched = (0 until 20_000).map { values[it % values.size] }.count(matcher::matches)
+        val elapsed = System.nanoTime() - start
+        assertEquals((0 until 20_000).count { it % values.size in 0..1 }, matched)
+        assertEquals(5, normalizations)
+        println("Synthetic 20000-call scan: $elapsed ns, distinct normalizations=$normalizations, exact matches=$matched")
+    }
 }

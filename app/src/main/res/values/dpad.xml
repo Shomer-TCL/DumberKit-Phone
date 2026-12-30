@@ -15,25 +15,25 @@
     <item name="dpad_speed_dial" type="id" />
     <item name="dpad_set_speed_dial" type="id" />
     <!-- Compact sizes for small keypad phone screens (Flip 2: 240x320; 52dp rows fit about 5 to a screen) -->
-    <dimen name="dpad_toolbar_height">40dp</dimen>
-    <dimen name="dpad_title_text_size">16sp</dimen>
-    <!-- bottom bar of the tabs, icons only -->
-    <dimen name="dpad_tabs_height">36dp</dimen>
-    <dimen name="dpad_tab_icon_size">22dp</dimen>
-    <dimen name="dpad_home_row_height">52dp</dimen>
-    <dimen name="dpad_home_icon_size">26dp</dimen>
-    <dimen name="dpad_home_text_size">18sp</dimen>
-    <dimen name="dpad_home_status_text_size">15sp</dimen>
+    <dimen name="dpad_toolbar_height">32dp</dimen>
+    <dimen name="dpad_title_text_size">15sp</dimen>
+    <!-- compact labeled navigation, left/right remain physical tab controls -->
+    <dimen name="dpad_tabs_height">32dp</dimen>
+    <dimen name="dpad_tab_icon_size">18dp</dimen>
+    <dimen name="dpad_home_row_height">44dp</dimen>
+    <dimen name="dpad_home_icon_size">22dp</dimen>
+    <dimen name="dpad_home_text_size">15sp</dimen>
+    <dimen name="dpad_home_status_text_size">13sp</dimen>
     <color name="dpad_save_green">#43A047</color>
     <color name="dpad_cancel_red">#E53935</color>
-    <dimen name="dpad_settings_row_height">52dp</dimen>
-    <dimen name="dpad_settings_row_padding">10dp</dimen>
+    <dimen name="dpad_settings_row_height">44dp</dimen>
+    <dimen name="dpad_settings_row_padding">8dp</dimen>
     <dimen name="dpad_settings_section_padding">14dp</dimen>
     <dimen name="dpad_colorpicker_size">150dp</dimen>
     <dimen name="dpad_colorpicker_size_with_padding">160dp</dimen>
     <dimen name="dpad_detail_row_height">44dp</dimen>
     <dimen name="dpad_detail_icon_size">24dp</dimen>
-    <dimen name="dpad_detail_text_size">16sp</dimen>
+    <dimen name="dpad_detail_text_size">15sp</dimen>
     <!-- no donation dialogs and store links from Commons -->
     <bool name="hide_google_relations">true</bool>
 
@@ -130,9 +130,9 @@
         <item name="android:textSize">@dimen/dpad_detail_text_size</item>
     </style>
     <dimen name="dpad_toolbar_padding">4dp</dimen>
-    <dimen name="dpad_toolbar_button_width">40dp</dimen>
+    <dimen name="dpad_toolbar_button_width">34dp</dimen>
     <!-- the dialpad's dots fill their whole icon, a bit more padding makes it as high as the search and "Ab" -->
-    <dimen name="dpad_toolbar_dialpad_padding">11dp</dimen>
+    <dimen name="dpad_toolbar_dialpad_padding">8dp</dimen>
     <dimen name="dpad_search_text_size">15sp</dimen>
     <dimen name="dpad_letter_cell_height">34dp</dimen>
 
@@ -146,13 +146,13 @@
         <item name="android:focusableInTouchMode">false</item>
     </style>
     <!-- dialing -->
-    <dimen name="dpad_dial_number_height">76dp</dimen>
-    <dimen name="dpad_dial_number_text_size">36sp</dimen>
-    <dimen name="dpad_dial_name_text_size">16sp</dimen>
+    <dimen name="dpad_dial_number_height">60dp</dimen>
+    <dimen name="dpad_dial_number_text_size">30sp</dimen>
+    <dimen name="dpad_dial_name_text_size">15sp</dimen>
     <dimen name="dpad_dial_icon_size">28dp</dimen>
     <!-- call screen -->
-    <dimen name="dpad_call_name_text_size">26sp</dimen>
-    <dimen name="dpad_call_number_text_size">17sp</dimen>
+    <dimen name="dpad_call_name_text_size">23sp</dimen>
+    <dimen name="dpad_call_number_text_size">16sp</dimen>
     <dimen name="dpad_call_status_text_size">16sp</dimen>
     <dimen name="dpad_call_small_text_size">14sp</dimen>
     <dimen name="dpad_call_action_text_size">16sp</dimen>

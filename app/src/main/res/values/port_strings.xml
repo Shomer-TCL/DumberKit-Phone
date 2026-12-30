@@ -153,7 +153,7 @@
     <string name="port_softkey_timer">Timer</string>
     <string name="port_softkey_speaker">Speaker</string>
     <string name="port_softkey_earpiece">Earpiece</string>
-    <dimen name="port_softkey_bar_height">28dp</dimen>
+    <dimen name="port_softkey_bar_height">32dp</dimen>
     <string name="port_delete_recording_confirm">Delete this recording from Music/phone-recordings?</string>
     <string name="port_back_to_list">Back to the list</string>
     <string name="port_no_number">No number to call</string>

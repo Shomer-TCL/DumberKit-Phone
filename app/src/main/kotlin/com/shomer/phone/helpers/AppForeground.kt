@@ -40,7 +40,11 @@ object AppForeground {
                 }
             }
 
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity is MainActivity || activity is DialpadActivity || activity is DialEntryActivity) {
+                    PhoneContactsIndex.appStarted(app, prewarm = true)
+                }
+            }
             override fun onActivityResumed(activity: Activity) {}
             override fun onActivityPaused(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}

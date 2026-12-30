@@ -7,7 +7,6 @@ import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getFormattedDuration
 import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.helpers.PERMISSION_READ_CALL_LOG
-import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.extensions.viewBinding
 import com.shomer.phone.R
@@ -17,6 +16,7 @@ import com.shomer.phone.databinding.DialogNumberHistoryBinding
 import com.shomer.phone.extensions.config
 import com.shomer.phone.helpers.NumberHistoryFocus
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.PhoneContactsIndex
 import com.shomer.phone.helpers.applyOwnedKeypadWindow
 import com.shomer.phone.helpers.cancelDpadFocusRetry
 import com.shomer.phone.helpers.focusItem
@@ -113,15 +113,8 @@ class NumberHistoryDialog(val activity: SimpleActivity, val number: String, val 
         fun loadCallsForNumber(activity: SimpleActivity, number: String, limit: Int = 1_000,
             callback: (List<RecentCall>?) -> Unit) {
             if (!activity.hasPermission(PERMISSION_READ_CALL_LOG)) { callback(null); return }
-            val helper = RecentsHelper(activity)
-            var unavailable = false
-            helper.getRecentCalls(queryLimit = RecentsHelper.MAX_HISTORY_READ, onUnavailable = { unavailable = true }) { calls ->
-                ensureBackgroundThread {
-                    callback(if (unavailable) null else runCatching {
-                        helper.mergedHistory(calls, number, limit = limit)
-                    }.getOrNull())
-                }
-            }
+            val warm = PhoneContactsIndex.currentRetainedHistory(activity)
+            RecentsHelper(activity).loadNumberHistory(number, limit, warm, callback)
         }
     }
 }

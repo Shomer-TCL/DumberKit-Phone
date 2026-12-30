@@ -8,7 +8,7 @@ internal object CallHistoryPolicy {
 
     fun visibleNumber(raw: String?, presentation: Int): String? =
         raw?.trim()?.takeIf { presentation == PRESENTATION_ALLOWED && it.isNotEmpty() &&
-            it !in setOf("-1", "-2", "-3") && it.any(Char::isDigit) }
+            it != "-1" && it != "-2" && it != "-3" && it.any(Char::isDigit) }
 
     fun digitsForSearch(text: String): String? {
         if (text.any { !it.isDigit() && !it.isWhitespace() && it !in "+-()." }) return null
@@ -73,4 +73,17 @@ internal object CallHistoryPolicy {
             values.mapNotNull { it.second }.toTypedArray()
 
     fun liveIdentity(identity: HistoryIdentity?): HistoryIdentity.Live? = identity as? HistoryIdentity.Live
+}
+
+/** Exact target matching for a large call log. The provider's fuzzy number
+ * filter cannot prove identity. Normalize each distinct visible spelling once,
+ * including null results, before constructing any matching row objects. */
+internal class ExactHistoryNumberMatcher(private val selectedKey: String,
+    private val normalize: (String) -> String?) {
+    private val keys = HashMap<String, String?>()
+    fun matches(number: String?): Boolean {
+        if (number == null) return false
+        val key = if (keys.containsKey(number)) keys[number] else normalize(number).also { keys[number] = it }
+        return key == selectedKey
+    }
 }

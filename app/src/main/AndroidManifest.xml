@@ -85,7 +85,7 @@
 
         <activity
             android:name=".activities.MainActivity"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:configChanges="uiMode|orientation|screenSize|keyboard|keyboardHidden|navigation"
             android:exported="true">
 
@@ -192,6 +192,7 @@
 
         <activity
             android:name="com.shomer.phone.activities.CallActivity"
+            android:taskAffinity="${applicationId}.incall"
             android:configChanges="uiMode|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:exported="false"

@@ -42,7 +42,7 @@ import com.shomer.phone.theme.shomerLook
 fun Context.dpadFocusForeground(): Drawable = ShomerRing(this)
 
 /** Corner radius shared by the focus frame and the list cards, so the frame sits exactly on the card's edge. */
-const val DPAD_CORNER_DP = 12
+const val DPAD_CORNER_DP = 6
 
 /**
  * A soft rounded card behind a list row (call history, conference): a faint wash of the text color over the

@@ -1,4 +1,4 @@
-"""Phone-only same-task regression checks, on a fresh disposable Android 11 emulator."""
+"""Phone-only single-screen and external-caller regression checks on Android 11."""
 import itertools
 import os
 import re
@@ -103,6 +103,8 @@ def distinct():
     duplicates = [(task, name, screens) for task, screens in records.items()
                   for name in (MAIN, DIAL, SETTINGS) if screens.count(name) > 1]
     assert not duplicates, f"Duplicate screens: {duplicates}"
+    across = {name: sum(stack.count(name) for stack in records.values()) for name in (MAIN, DIAL, SETTINGS)}
+    assert all(count <= 1 for count in across.values()), f"Duplicate Phone screens across tasks: {across}, {records}"
     return records
 
 def enter(way):
@@ -360,6 +362,40 @@ def external_back():
     wait_for_resumed("external task caller after Back", fixture)
     shot("external-caller-back")
 
+def cross_task_duplicate_entry():
+    """Two real external caller tasks, followed by an explicit Main open.
+    The retired activity is Phone's own and both caller roots must survive."""
+    reset()
+    fixture = PACKAGE + "/com.shomer.phone.testing.DialCallerActivity"
+    start("-f", "0x18000000", "-n", fixture)
+    wait_until("first caller dial preview", lambda ui: has_number(ui, "77"))
+    first = distinct()
+    assert any("DialCallerActivity" in stack for stack in first.values()), first
+    start("-f", "0x18000000", "-n", fixture)
+    wait_until("second caller dial preview", lambda ui: has_number(ui, "77"))
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        current = tasks()
+        if sum(stack.count(DIAL) for stack in current.values()) == 1 and sum(
+                stack.count("DialCallerActivity") for stack in current.values()) >= 2:
+            break
+        time.sleep(.25)
+    else:
+        raise AssertionError(f"Phone did not retire old ordinary keypad without removing caller roots: {tasks()}")
+    distinct()
+    key("BACK")
+    wait_for_resumed("second caller after ordinary keypad Back", fixture)
+    # Main's singleTask launch must not produce another Phone root or erase a caller.
+    start("-f", "0x18000000", "-n", PACKAGE + "/" + ROOT + MAIN)
+    wait_top({MAIN})
+    start("-f", "0x18000000", "-n", PACKAGE + "/" + ROOT + MAIN)
+    wait_top({MAIN})
+    final = distinct()
+    assert sum(stack.count(MAIN) for stack in final.values()) == 1, final
+    assert sum(stack.count("DialCallerActivity") for stack in final.values()) >= 2, final
+    print("PASS: external callers keep their own tasks; only one ordinary Phone screen per class survives", flush=True)
+
+
 def main():
     shell("cmd", "role", "add-role-holder", "android.app.role.DIALER", PACKAGE)
     wait_for_default_dialer()
@@ -382,6 +418,7 @@ def main():
         fresh_entry_checks()
         external_role_routes()
         external_back()
+        cross_task_duplicate_entry()
         verify_orders()
     except Exception:
         evidence("preflight-or-suite-failed")

@@ -1,3 +1,10 @@
+## 0.1.15
+
+- One ordinary Phone screen of each kind across live tasks; launcher/call history has a single task entry. In-call UI is kept in its own non-recents task, independent of ordinary navigation.
+- Compact Shomer light/dark design across history, contacts, keypad, menus and in-call surfaces; preserve Follow system and custom colors.
+- Bulk bounded provider contact projection with compatibility fallback, retain public search data/phone lookup in memory, re-prove exact provider roster after backgrounding; invalidate on source/permission/region changes. Bounded query result reuse is cleared when the app stops.
+- History reuses a visibility-checked caller projection; selected-number history scans only exact matches, batches provider reads and queries the keyed archive without naming or preserving unrelated rows.
+
 # Changelog
 
 ## [0.1.5] - unreleased

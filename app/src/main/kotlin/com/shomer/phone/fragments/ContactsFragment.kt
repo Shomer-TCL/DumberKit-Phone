@@ -3,7 +3,6 @@ package com.shomer.phone.fragments
 import android.content.Context
 import android.util.AttributeSet
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
-import org.fossify.commons.extensions.areSystemAnimationsEnabled
 import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
@@ -132,7 +131,12 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
             deliver(emptyList(), false)
             return
         }
-        val consume: (PhoneContactsIndex.Snapshot?) -> Unit = { snapshot ->
+        val consume: (PhoneContactsIndex.Snapshot?) -> Unit = consume@ { snapshot ->
+            if (snapshot != null && snapshot === projection && PhoneContactsIndex.isCurrent(context, snapshot) &&
+                requestBelongs(token, owner, hidden)) {
+                callback?.invoke()
+                return@consume
+            }
             // Adapters and editor helpers may mutate a Contact. Never let a UI row
             // mutate the shared dial/search/caller projection.
             ensureBackgroundThread {
@@ -179,7 +183,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
         binding.fragmentPlaceholder2.setText(if (allowed) R.string.create_new_contact else R.string.request_access)
     }
 
-    private fun gotContacts(contacts: ArrayList<Contact>) {
+    private fun gotContacts(contacts: ArrayList<Contact>, highlight: String = "") {
         setupLetterFastScroller(contacts)
         if (contacts.isEmpty()) {
             binding.apply {
@@ -199,6 +203,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                 ContactsAdapter(
                     activity = activity as SimpleActivity,
                     contacts = contacts,
+                    highlightText = highlight,
                     recyclerView = binding.fragmentList,
                     refreshItemsListener = this,
                     itemClick = {
@@ -213,11 +218,8 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                     binding.fragmentList.adapter = this
                 }
 
-                if (context.areSystemAnimationsEnabled) {
-                    binding.fragmentList.scheduleLayoutAnimation()
-                }
             } else {
-                (binding.fragmentList.adapter as ContactsAdapter).updateItems(contacts, forceReplace = true)
+                (binding.fragmentList.adapter as ContactsAdapter).updateItems(contacts, highlight, forceReplace = true)
             }
         }
     }
@@ -268,8 +270,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                 }
                 updatePermissionPresentation()
                 val results = if (context.hasPermission(PERMISSION_READ_CONTACTS)) ArrayList(filtered) else arrayListOf()
-                gotContacts(results)
-                (binding.fragmentList.adapter as? ContactsAdapter)?.updateItems(results, fixed)
+                gotContacts(results, fixed)
             }
         }
     }

@@ -20,6 +20,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.shomer.phone.helpers.PhoneContactsIndex
+import com.shomer.phone.helpers.listCardBackground
 import com.shomer.phone.helpers.PhonePerf
 import com.shomer.phone.helpers.PublicWarmLease
 import com.shomer.phone.helpers.DialpadLookup
@@ -332,7 +333,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         binding.dialpadNumber.setOnFocusChangeListener { _, _ -> showNumber() }
         addCallSession = savedInstanceState?.getBoolean(STATE_ADD_CALL)
             ?: (intent.flags and Intent.FLAG_ACTIVITY_NO_HISTORY != 0 && CallManager.hasActiveCall())
-        // A fresh ordinary keypad owns only its new entry; old same-task copies must not contribute digits.
+        // A fresh ordinary keypad owns only its new entry; old ordinary copies must not contribute digits.
         // An add-call keypad is deliberately transient and does not consume an ordinary keypad.
         if (!addCallSession) closePreviousKeypads()
         if (savedInstanceState == null) {
@@ -405,6 +406,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private fun updateColors() {
         val textColor = getProperTextColor()
         binding.dialpadHolder.setBackgroundColor(getProperBackgroundColor())
+        binding.dialpadNumberRow.background = listCardBackground()
         updateTextColors(binding.dialpadHolder)
         binding.dialpadDivider.setBackgroundColor(textColor)
         listOf(binding.dialpadNumber, binding.dialpadName).forEach { it.setTextColor(textColor) }
@@ -443,6 +445,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         cancelKeysAndTone()
         redial.invalidate()
         setIntent(intent)
+        if (!addCallSession) closePreviousKeypads()
         applyDialEntry()
         numberChanged()
     }

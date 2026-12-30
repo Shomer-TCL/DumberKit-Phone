@@ -5,23 +5,31 @@ import java.util.Locale
 
 /** Finds who a call is from by its number. [key] puts one number written in different ways under one key. */
 internal class CallerNames(contacts: List<Contact>, private val key: (String) -> String?) {
-    private val owners = HashMap<String, ArrayList<Contact>>()
+    private val owners: Map<String, List<Contact>>
+    private val contactNumbers = java.util.IdentityHashMap<Contact, Map<String, org.fossify.commons.models.PhoneNumber>>()
+    private val names = java.util.IdentityHashMap<Contact, String>()
 
     init {
+        val byNumber = HashMap<String, LinkedHashMap<String, Contact>>()
+        val normalized = HashMap<String, String?>()
+        fun normalize(value: String): String? =
+            if (normalized.containsKey(value)) normalized[value] else key(value).also { normalized[value] = it }
         contacts.forEach { contact ->
-            contact.phoneNumbers.mapNotNullTo(HashSet()) { key(it.value) }.forEach {
-                owners.getOrPut(it) { ArrayList(1) }.add(contact)
-            }
+            val label = contact.getNameToDisplay().trim()
+            names[contact] = label
+            val identity = label.replace(SPACES, " ").lowercase(Locale.ROOT)
+            val entries = LinkedHashMap<String, org.fossify.commons.models.PhoneNumber>()
+            contact.phoneNumbers.forEach { phone -> normalize(phone.value)?.let { entries.putIfAbsent(it, phone) } }
+            contactNumbers[contact] = entries
+            entries.keys.forEach { number -> byNumber.getOrPut(number) { LinkedHashMap() }.putIfAbsent(identity, contact) }
         }
+        owners = byNumber.mapValues { it.value.values.toList() }
     }
 
-    private fun peopleForKey(wanted: String?): List<Contact> =
-        wanted?.let(owners::get).orEmpty().distinctBy {
-            it.getNameToDisplay().trim().replace(SPACES, " ").lowercase(Locale.ROOT)
-        }
+    private fun peopleForKey(wanted: String?): List<Contact> = wanted?.let(owners::get).orEmpty()
 
     private fun nameOf(people: List<Contact>): String? =
-        people.takeIf { it.isNotEmpty() }?.joinToString(" / ", limit = 2, truncated = "...") { it.getNameToDisplay().trim() }
+        people.takeIf { it.isNotEmpty() }?.joinToString(" / ", limit = 2, truncated = "...") { names[it].orEmpty() }
 
     /** Exact visible owners whose names can contribute to the rendered label. */
     internal fun labelOwners(number: String): List<Contact> = peopleForKey(key(number))
@@ -36,7 +44,7 @@ internal class CallerNames(contacts: List<Contact>, private val key: (String) ->
     fun entry(contact: Contact, number: String) = entryForKey(contact, key(number))
 
     private fun entryForKey(contact: Contact, wanted: String?) =
-        wanted?.let { normalized -> contact.phoneNumbers.firstOrNull { key(it.value) == normalized } }
+        wanted?.let { normalized -> contactNumbers[contact]?.get(normalized) ?: contact.phoneNumbers.firstOrNull { key(it.value) == normalized } }
 
     /** Complete history-row enrichment from one normalized number and one owner lookup. */
     fun match(number: String): Match {

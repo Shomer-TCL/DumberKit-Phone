@@ -137,17 +137,20 @@ internal fun Context.publicContactRoster(maxRows: Int, ignored: Set<String>): Pu
     // RawContacts.VERSION is not by itself an exact proof of the actual
     // search inputs across providers. Bind the retained lookup to the name,
     // organization, nickname and phone Data rows (including normalized phone).
-    // The query contains only these MIME kinds and the cursor's values for an
+    // The query contains only searchable/detail MIME kinds and the cursor's values for an
     // excluded raw ID are never read or retained. A failed/oversize proof
     // disables retention instead of admitting a partial roster.
     val searchData = HashMap<Long, PublicSearchDataRevision>()
     val searchKinds = arrayOf(CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
         CommonDataKinds.Organization.CONTENT_ITEM_TYPE, CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
-        CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+        CommonDataKinds.Phone.CONTENT_ITEM_TYPE, CommonDataKinds.Email.CONTENT_ITEM_TYPE,
+        CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE, CommonDataKinds.Im.CONTENT_ITEM_TYPE,
+        CommonDataKinds.Event.CONTENT_ITEM_TYPE, CommonDataKinds.Note.CONTENT_ITEM_TYPE,
+        CommonDataKinds.Website.CONTENT_ITEM_TYPE, CommonDataKinds.GroupMembership.CONTENT_ITEM_TYPE)
     val digest = MessageDigest.getInstance("SHA-256")
     checkNotNull(contentResolver.query(Data.CONTENT_URI,
         arrayOf(Data._ID, Data.RAW_CONTACT_ID, Data.DATA_VERSION, Data.MIMETYPE,
-            Data.DATA1, Data.DATA2, Data.DATA3, Data.DATA4, Data.DATA5, Data.DATA6),
+            Data.DATA1, Data.DATA2, Data.DATA3, Data.DATA4, Data.DATA5, Data.DATA6, Data.DATA7, Data.DATA8, Data.DATA9, Data.DATA10),
         "${Data.MIMETYPE} IN (${searchKinds.joinToString(",") { "?" }})", searchKinds, null)).use { cursor ->
         while (cursor.moveToNext()) {
             check(!cursor.isNull(1))
@@ -158,7 +161,7 @@ internal fun Context.publicContactRoster(maxRows: Int, ignored: Set<String>): Pu
             val mime = checkNotNull(cursor.getString(3))
             check(id > 0 && id !in searchData && mime in searchKinds)
             digest.reset()
-            for (column in 4..9) {
+            for (column in 4..13) {
                 val value = cursor.getString(column)
                 // Length framing distinguishes null, empty, and different
                 // field boundaries. Do not retain the bytes, only the digest.

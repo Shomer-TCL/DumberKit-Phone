@@ -53,4 +53,21 @@ class DialpadLookupTest {
         assertTrue(index.search("9").matches.isEmpty())
         assertEquals(1, compared)
     }
+    @Test fun exactWarmSearchReusesResultAndClearsTypedQueryCacheOnStop() {
+        val rows = (0 until 5_000).map { row(it, "Fixture $it", "202555" + it.toString().padStart(4, '0')) }
+        var compared = 0
+        val coldStart = System.nanoTime()
+        val index = DialpadLookup(rows) { n, q -> compared++; n == q }
+        val cold = index.search("2025554321")
+        val coldElapsed = System.nanoTime() - coldStart
+        val beforeWarm = compared
+        val warmStart = System.nanoTime()
+        assertEquals(cold.matches, index.search("2025554321").matches)
+        val warmElapsed = System.nanoTime() - warmStart
+        assertEquals(beforeWarm, compared)
+        println("Synthetic 5000-row search (host, not handset): cold=$coldElapsed ns; warm=$warmElapsed ns; warm fuzzy comparisons=0")
+        index.clearQueryCache()
+        index.search("2025554321")
+        assertTrue(compared > beforeWarm)
+    }
 }

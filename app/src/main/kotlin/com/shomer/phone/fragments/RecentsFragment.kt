@@ -105,6 +105,7 @@ class RecentsFragment(
             }
         }
         updateFilterStrip()
+        binding.recentsList.itemAnimator = null
         binding.recentsList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
                 if (dy > 0) maybeLoadOlder()
