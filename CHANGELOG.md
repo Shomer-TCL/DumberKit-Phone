@@ -1,3 +1,9 @@
+## 0.1.16
+
+- Recent calls now retains a bounded observed public named page in process memory: warm reentry displays it without a repeated call log scan or raw-number flash. Real changes to contacts, calls, blocked numbers, visibility, permissions and role invalidate the applicable cache.
+- Private contact label authority still requires a fresh proof; public names and the T9 index can be reused without an extra rich provider query. Nothing is persisted on disk.
+- Existing exact-number history, single-task routing and keypad behavior remain intact.
+
 ## 0.1.15
 
 - One ordinary Phone screen of each kind across live tasks; launcher/call history has a single task entry. In-call UI is kept in its own non-recents task, independent of ordinary navigation.

@@ -44,4 +44,16 @@ class ContactProjectionEpochTest {
         assertEquals(1L, epoch.source)
         assertNull(epoch.complete(1, available = true, sameSnapshot = false))
     }
+    @Test fun leavingPhoneRevokesProjectionAuthorityButNotObservedSource() {
+        val epoch = ContactProjectionEpoch()
+        epoch.complete(0, available = true, sameSnapshot = true)
+        epoch.suspendProjection()
+        assertEquals(1L, epoch.generation)
+        assertEquals(0L, epoch.source)
+        assertNull(epoch.complete(0, available = true, sameSnapshot = true))
+        assertFalse(epoch.complete(1, available = true, sameSnapshot = true)!!.revokedPrevious)
+        epoch.invalidate()
+        assertEquals(2L, epoch.generation)
+        assertEquals(1L, epoch.source)
+    }
 }

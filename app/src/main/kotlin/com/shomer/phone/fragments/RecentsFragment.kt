@@ -41,6 +41,9 @@ import com.shomer.phone.helpers.CallHistoryPolicy
 import com.shomer.phone.helpers.HistoryViewer
 import com.shomer.phone.helpers.MissedCallNotifier
 import com.shomer.phone.helpers.RecentsHelper
+import com.shomer.phone.helpers.RecentsCache
+import com.shomer.phone.helpers.PhonePerf
+import com.shomer.phone.extensions.PrivateContactsStatus
 import com.shomer.phone.helpers.PhoneContactsIndex
 import com.shomer.phone.helpers.RecentsSearchGeneration
 import com.shomer.phone.helpers.applyDpadFocusHighlight
@@ -62,6 +65,8 @@ class RecentsFragment(
     private var activeFilter = -1
     private var activeSearch = false
     private var recentsAdapter: RecentCallsAdapter? = null
+    private var warmAdmissionNeeded = false
+    private var warmPage: RecentsCache.Page? = null
 
     // Search state and UI updates are confined to the main thread.
     private var searchQuery: String? = null
@@ -160,14 +165,21 @@ class RecentsFragment(
         }
     }
 
+    private fun detachUnprovedRows() {
+        if (!::binding.isInitialized) return
+        binding.recentsList.beGone()
+        binding.recentsList.adapter = null
+        recentsAdapter = null
+    }
+
     override fun refreshItems(invalidate: Boolean, callback: (() -> Unit)?) {
         if (invalidate) {
+            warmPage = null
             allRecentCalls = emptyList()
             rawRecentCalls = emptyList()
             invalidations++
             // Hide invalid old rows immediately; selection/OK must not target a stale caller.
-            recentsAdapter?.updateItems(emptyList())
-            binding.recentsList.beGone()
+            detachUnprovedRows()
             searchGeneration.invalidate()
         }
 
@@ -178,12 +190,21 @@ class RecentsFragment(
     /** New projection or failed read revokes the old labels immediately. A running
      * page already owns a fresh visibility read and will finish with the new generation.
      * Do not trigger another index load for each unretained success or failed attempt. */
-    internal fun contactProjectionReplaced() {
+    internal fun contactProjectionReplaced(snapshot: PhoneContactsIndex.Snapshot?) {
+        val retained = warmPage
+        if (retained != null && snapshot != null && RecentsCache.same(retained.stamp) &&
+            retained.source == PhoneContactsIndex.sourceRevision()) {
+            // A new private/full projection may replace provisional authority,
+            // but unchanged public display is still safe. Reprove only labels.
+            contactsLoaded(snapshot, force = true)
+            return
+        }
+        if (snapshot == null) RecentsCache.invalidateContacts()
+        warmPage = null
         allRecentCalls = emptyList()
         rawRecentCalls = emptyList()
         searchGeneration.invalidate()
-        recentsAdapter?.updateItems(emptyList())
-        binding.recentsList.beGone()
+        detachUnprovedRows()
         if (!historyLoading && isAttachedToWindow) {
             historyLimit = RecentsHelper.QUERY_LIMIT
             refreshCallLog()
@@ -203,6 +224,17 @@ class RecentsFragment(
     }
 
     internal fun suspendRefresh() {
+        warmAdmissionNeeded = true
+        warmPage = null
+        // The current adapter may still have an actual private label or an
+        // unproved row when Android pauses this Activity. Only a public-safe,
+        // unchanged page may keep its bound holders across the transition.
+        val retained = RecentsCache.current(context, context.config.groupSubsequentCalls, historyLimit)
+        if (retained == null || retained.needsReproof || searchQuery != null || callFilter != CALL_FILTER_ALL) {
+            allRecentCalls = emptyList()
+            rawRecentCalls = emptyList()
+            detachUnprovedRows()
+        }
         pageRequest?.cancel()
         pageRequest = null
         refreshGeneration++
@@ -213,6 +245,8 @@ class RecentsFragment(
     }
 
     override fun onDetachedFromWindow() {
+        warmAdmissionNeeded = true
+        warmPage = null
         pageRequest?.cancel()
         pageRequest = null
         searchGeneration.invalidate()
@@ -230,6 +264,7 @@ class RecentsFragment(
         }
 
         callFilter = filter
+        warmPage = null
         searchGeneration.invalidate()
         updateFilterStrip()
         if (filter != CALL_FILTER_ALL || historyLimit < RecentsHelper.MAX_HISTORY_READ) refreshCallLog()
@@ -269,6 +304,7 @@ class RecentsFragment(
     override fun onSearchQueryChanged(text: String) {
         val start = searchQuery == null
         searchQuery = text
+        warmPage = null
         if (start) refreshCallLog() else if (historyLoading && activeSearch) {
             searchGeneration.invalidate()
             binding.recentsList.beGone()
@@ -414,7 +450,8 @@ class RecentsFragment(
     private var refreshGeneration = 0
     private var providerUnavailable = false
 
-    private fun refreshCallLog(callback: (() -> Unit)? = null, append: Int = 0) {
+    private fun refreshCallLog(callback: (() -> Unit)? = null, append: Int = 0,
+        reprove: RecentsCache.Page? = null, freshSnapshot: PhoneContactsIndex.Snapshot? = null) {
         updateFilterStrip()
         callback?.let(loadingCallbacks::add)
         // Coalesce attach/resume/provider-change requests. If an invalidation arrives in flight
@@ -426,9 +463,42 @@ class RecentsFragment(
         val started = invalidations
         val policyEpoch = PhoneContactsIndex.prepare(context)
         val sourceEpoch = PhoneContactsIndex.sourceRevision()
+        val grouped = context.config.groupSubsequentCalls
+        val owner = activity ?: return
+        val cached = if (append == 0 && reprove == null && searchQuery == null && callFilter == CALL_FILTER_ALL)
+            RecentsCache.current(context, grouped, historyLimit) else null
+        if (cached != null) {
+            // All formatting/grouping was done off Main with the completed page.
+            // No provider scan, archive job or caller lookup on a clean reentry.
+            val unchanged = allRecentCalls === cached.presentation && binding.recentsList.isVisible()
+            warmPage = cached
+            warmAdmissionNeeded = false
+            rawRecentCalls = cached.rows
+            allRecentCalls = cached.presentation
+            historyLimit = cached.limit
+            hasMoreHistory = cached.more
+            providerUnavailable = false
+            if (!unchanged) gotRecents(allRecentCalls)
+            val waiting = loadingCallbacks.toList()
+            loadingCallbacks.clear()
+            waiting.forEach { it() }
+            PhonePerf.record("recents_cached_publish")
+            binding.root.post { if (RecentsCache.same(cached.stamp)) acknowledgeShownCalls() }
+            return
+        }
+        if (warmAdmissionNeeded && reprove == null) {
+            // No observer-authorized page: don't leave unproved old rows/actions
+            // visible after real source/permission/visibility changes.
+            warmAdmissionNeeded = false
+            warmPage = null
+            allRecentCalls = emptyList()
+            rawRecentCalls = emptyList()
+            detachUnprovedRows()
+            searchGeneration.invalidate()
+        }
+        val cacheStamp = RecentsCache.stamp()
         val warm = PhoneContactsIndex.currentRetainedHistory(context)
         val generation = ++refreshGeneration
-        val owner = activity ?: return
         val request = RecentsHelper.PageRequest()
         pageRequest = request
         historyLoading = true
@@ -438,7 +508,6 @@ class RecentsFragment(
         activeFilter = filter
         activeSearch = query != null
         if ((query != null || filter != CALL_FILTER_ALL) && allRecentCalls.isEmpty()) binding.progressIndicator.show()
-        val grouped = context.config.groupSubsequentCalls
         val prefix = if (append > 0) rawRecentCalls else emptyList()
         val before = prefix.lastOrNull()?.historyIdentity as? HistoryIdentity.Live
         val limit = if (append > 0 && before != null) append else if (query != null || filter != CALL_FILTER_ALL)
@@ -449,16 +518,33 @@ class RecentsFragment(
         fun publish(page: RecentsHelper.RecentPage, final: Boolean, unavailable: Boolean) {
             val combined = page.rows
             val prepared = groupCallsByDate(if (grouped) recentsHelper.groupSubsequentCalls(combined) else combined)
+            val retained = page.retainable?.takeIf { final && !unavailable && before == null && query == null &&
+                filter == CALL_FILTER_ALL && limit <= RecentsCache.MAX_ROWS }
+            val cachePresentation = retained?.let {
+                if (it.rows == combined) prepared else groupCallsByDate(
+                    if (grouped) recentsHelper.groupSubsequentCalls(it.rows) else it.rows)
+            }
             owner.runOnUiThread {
                 if (generation != refreshGeneration || pageRequest !== request || !request.active() ||
                     activity !== owner || !isAttachedToWindow || owner.isFinishing || owner.isDestroyed) return@runOnUiThread
                 val current = started == invalidations && (query != null) == (searchQuery != null) && filter == callFilter &&
                     PhoneContactsIndex.isPolicyCurrent(context, page.projectionGeneration) && sourceEpoch == PhoneContactsIndex.sourceRevision() &&
+                    RecentsCache.same(cacheStamp) &&
                     grouped == context.config.groupSubsequentCalls && ignored == context.baseConfig.ignoredContactSources.toSet() &&
                     permittedContacts == context.hasPermission(PERMISSION_READ_CONTACTS)
                 val allowed = context.hasPermission(PERMISSION_READ_CALL_LOG)
                 if (current && allowed) {
                     providerUnavailable = unavailable
+                    if (final) {
+                        warmPage = null
+                        if (retained != null && cachePresentation != null) {
+                            RecentsCache.store(context, RecentsCache.Page(cacheStamp, sourceEpoch, grouped, limit,
+                                page.newCount >= limit, retained.isDefaultDialer, retained.rows, cachePresentation,
+                                retained.needsReproof), retained.labels)
+                        } else if (before == null && query == null && filter == CALL_FILTER_ALL && limit <= RecentsCache.MAX_ROWS) {
+                            RecentsCache.discardIfCurrent(cacheStamp)
+                        }
+                    }
                     rawRecentCalls = if (unavailable) emptyList() else combined
                     allRecentCalls = if (unavailable) emptyList() else prepared
                     hasMoreHistory = !unavailable && page.newCount >= limit
@@ -471,6 +557,7 @@ class RecentsFragment(
                     providerUnavailable = true
                     rawRecentCalls = emptyList()
                     allRecentCalls = emptyList()
+                    detachUnprovedRows()
                     gotRecents(emptyList())
                     if (final) { val waiting = loadingCallbacks.toList(); loadingCallbacks.clear(); waiting.forEach { it() } }
                 }
@@ -490,9 +577,9 @@ class RecentsFragment(
             }
         }
         // Search and filters depend on contact names; do not publish false empty/raw matches.
-        val early: ((RecentsHelper.RecentPage) -> Unit)? = if (query == null && filter == CALL_FILTER_ALL)
+        val early: ((RecentsHelper.RecentPage) -> Unit)? = if (query == null && filter == CALL_FILTER_ALL && reprove == null)
             { rows -> publish(rows, final = false, unavailable = false) } else null
-        recentsHelper.loadRecentPage(limit, before, effectivePrefix, policyEpoch, warm, request, early) { result ->
+        recentsHelper.loadRecentPage(limit, before, effectivePrefix, policyEpoch, warm, cacheStamp, sourceEpoch, reprove, freshSnapshot, request, early) { result ->
             publish(result.getOrDefault(RecentsHelper.RecentPage(emptyList(), 0, policyEpoch)), final = true, unavailable = result.isFailure)
         }
     }
@@ -509,7 +596,30 @@ class RecentsFragment(
 
     /** Only an already-open action shade needs its current caller lookup updated;
      * name/photo presentation arrives by the normal diff, not a whole list rebind. */
-    fun contactsLoaded() { recentsAdapter?.refreshOpenShade() }
+    internal fun contactsLoaded(snapshot: PhoneContactsIndex.Snapshot?, force: Boolean = false) {
+        recentsAdapter?.refreshOpenShade()
+        val cached = warmPage ?: return
+        if (!RecentsCache.same(cached.stamp) || cached.source != PhoneContactsIndex.sourceRevision()) {
+            warmPage = null
+            refreshItems(invalidate = true)
+            return
+        }
+        if (snapshot == null) {
+            // The full public proof failed; cached labels are no longer authority.
+            RecentsCache.invalidateContacts()
+            warmPage = null
+            refreshItems(invalidate = true)
+            return
+        }
+        if (force || !PhoneContactsIndex.historyHasPublicProof(context) ||
+            cached.needsReproof || snapshot.hasPhoneLocalPrivate || snapshot.privateRows.isNotEmpty() ||
+            snapshot.privateStatus !in setOf(PrivateContactsStatus.ABSENT, PrivateContactsStatus.READY)) {
+            warmPage = null
+            // Keep the proved public page visible; use one fresh private/block
+            // visibility + full caller projection, no unrelated call-log scan.
+            refreshCallLog(reprove = cached, freshSnapshot = snapshot)
+        }
+    }
 
     private fun groupCallsByDate(recentCalls: List<RecentCall>): MutableList<CallLogItem> {
         val callLog = mutableListOf<CallLogItem>()

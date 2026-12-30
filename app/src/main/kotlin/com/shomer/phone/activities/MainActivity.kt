@@ -6,7 +6,6 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.res.Configuration
-import android.database.ContentObserver
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
@@ -36,8 +35,7 @@ import androidx.viewpager.widget.ViewPager
 import com.shomer.phone.helpers.MessageKeyTarget
 import com.shomer.phone.theme.ShomerRecolored
 import com.shomer.phone.helpers.PhoneContactsIndex
-import android.provider.CallLog
-import android.provider.BlockedNumberContract
+import com.shomer.phone.helpers.RecentsCache
 import me.grantland.widget.AutofitHelper
 import org.fossify.commons.dialogs.ChangeViewTypeDialog
 import org.fossify.commons.dialogs.ConfirmationDialog
@@ -139,8 +137,10 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     internal fun isCompanionCaller(contact: Contact): Boolean =
         callersSnapshot?.takeIf { PhoneContactsIndex.isCurrent(this, it) }?.privateRows?.any { it === contact } == true
     private var lastContactsEpoch = -1L
+    private var lastHistorySource = -1L
     private val contactsChanged: (PhoneContactsIndex.Change) -> Unit = { change ->
         lastContactsEpoch = PhoneContactsIndex.prepare(this)
+        lastHistorySource = PhoneContactsIndex.sourceRevision()
         callersSnapshot = (change as? PhoneContactsIndex.Change.ProjectionReplaced)?.snapshot
         if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             when (change) {
@@ -153,7 +153,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                 is PhoneContactsIndex.Change.ProjectionReplaced -> {
                     getContactsFragment()?.adoptProjection(change.snapshot)
                     getFavoritesFragment()?.adoptProjection(change.snapshot)
-                    getRecentsFragment()?.contactProjectionReplaced()
+                    getRecentsFragment()?.contactProjectionReplaced(change.snapshot)
                 }
             }
         }
@@ -162,11 +162,9 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
             getRecentsFragment()?.refreshItems(invalidate = true)
     }
-    private val callLogObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) {
-            binding.root.removeCallbacks(callLogChanged)
-            binding.root.postDelayed(callLogChanged, 100)
-        }
+    private val historyChanged: () -> Unit = {
+        binding.root.removeCallbacks(callLogChanged)
+        binding.root.postDelayed(callLogChanged, 100)
     }
     private var observingCallLog = false
     private var contactsCacheGeneration = 0L
@@ -251,17 +249,15 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         if (lastContactsEpoch >= 0L && lastContactsEpoch != epoch) {
             getContactsFragment()?.refreshItems(invalidate = true)
             getFavoritesFragment()?.refreshItems(invalidate = true)
-            getRecentsFragment()?.refreshItems(invalidate = true)
+            // Merely stopping the app revokes recipient authority, not the observed
+            // public history source. Do not blank its still-current named page.
+            if (lastHistorySource != PhoneContactsIndex.sourceRevision())
+                getRecentsFragment()?.refreshItems(invalidate = true)
         }
         lastContactsEpoch = epoch
-        if (!observingCallLog && hasPermission(PERMISSION_READ_CALL_LOG)) {
-            observingCallLog = runCatching {
-                contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, callLogObserver)
-            }.isSuccess
-            if (observingCallLog) runCatching {
-                contentResolver.registerContentObserver(BlockedNumberContract.BlockedNumbers.CONTENT_URI, true, callLogObserver)
-            }
-        }
+        lastHistorySource = PhoneContactsIndex.sourceRevision()
+        observingCallLog = RecentsCache.install(this)
+        RecentsCache.addListener(historyChanged)
         // the app is on the inner screen, so the flip is open: let the flip sensor learn its "open" value
         FlipWatcher.learnOpen(this)
         // a ringing call hidden with Back comes back when the phone app is opened
@@ -288,7 +284,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         if (!isSearchOpen) {
             refreshItems()
         } else {
-            getRecentsFragment()?.refreshItems(invalidate = true)
+            getRecentsFragment()?.refreshItems()
             getContactsFragment()?.refreshItems(invalidate = true)
             cacheContacts()
         }
@@ -340,10 +336,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         callersSnapshot = null
         getRecentsFragment()?.suspendRefresh()
         contactsCacheGeneration++
-        if (observingCallLog) {
-            runCatching { contentResolver.unregisterContentObserver(callLogObserver) }
-            observingCallLog = false
-        }
+        RecentsCache.removeListener(historyChanged)
         binding.root.removeCallbacks(callLogChanged)
         super.onPause()
         storedShowTabs = config.showTabs
@@ -408,6 +401,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     override fun onDestroy() {
         super.onDestroy()
         PhoneContactsIndex.removeListener(contactsChanged)
+        RecentsCache.removeListener(historyChanged)
         binding.root.removeCallbacks(callLogChanged)
         EventBus.getDefault().unregister(this)
     }
@@ -418,6 +412,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             handlePermission(PERMISSION_READ_CALL_LOG) {
                 // the lists only fill now on a fresh install: focus the first call once they're there
                 focusListOnStart = true
+                observingCallLog = RecentsCache.install(this)
                 refreshFragments()
                 // Ask only for the normal incoming-call notification permission here.
                 // Full-screen, outer-display, and device-admin access are explicit Settings actions.
@@ -1631,13 +1626,13 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         PhoneContactsIndex.load(this, this) { snapshot ->
             if (request == contactsCacheGeneration && !isFinishing && !isDestroyed) {
                 callersSnapshot = snapshot
-                getRecentsFragment()?.contactsLoaded()
+                getRecentsFragment()?.contactsLoaded(snapshot)
             }
         }
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     fun refreshCallLog(event: Events.RefreshCallLog) {
-        getRecentsFragment()?.refreshItems()
+        RecentsCache.invalidateCalls()
     }
 }

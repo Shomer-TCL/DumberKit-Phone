@@ -84,8 +84,13 @@ internal object PhoneContactsIndex {
         if (listening) return
         listening = true
         val app = context.applicationContext
-        val observer = object : ContentObserver(main) {
-            override fun onChange(selfChange: Boolean) { invalidate() }
+        val observedChange = Runnable { invalidate() }
+        val observer = object : ContentObserver(null) {
+            override fun onChange(selfChange: Boolean) {
+                RecentsCache.invalidateContacts()
+                main.removeCallbacks(observedChange)
+                main.post(observedChange)
+            }
         }
         // Failure to observe a provider disables caching until a later load can register.
         listening = runCatching {
@@ -104,7 +109,7 @@ internal object PhoneContactsIndex {
     fun appStopped(context: Context) {
         check(Looper.myLooper() == Looper.getMainLooper())
         foreground = false
-        epoch.invalidate()
+        epoch.suspendProjection()
         // Do not make the first keypad request after return wait behind a
         // now-obsolete companion/rich read. The bounded worker still owns any
         // in-progress provider call; its completion cannot cache or publish.
@@ -124,6 +129,8 @@ internal object PhoneContactsIndex {
         authorizedPublic = null
         publicProofAt = 0L
         if (currentPolicy != policy(context, currentRegion(context))) {
+            epoch.invalidate()
+            RecentsCache.invalidateContacts()
             publicRetention = null
             publicRows = null
         }
@@ -142,6 +149,7 @@ internal object PhoneContactsIndex {
     fun invalidate() {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { invalidate() }; return }
         epoch.invalidate()
+        RecentsCache.invalidateContacts()
         publicRows = null
         latest = null
         publicRetention = null
@@ -169,6 +177,14 @@ internal object PhoneContactsIndex {
     fun regionMatchesCurrent(context: Context): Boolean = currentPolicy?.region == currentRegion(context)
 
     fun sourceRevision(): Long = epoch.source
+    /** Display cache requires a live public observer and unchanged source policy.
+     * Its public labels do not grant any action/recipient authority. */
+    internal fun historyRetentionAllowed(context: Context): Boolean =
+        listening && currentPolicy == policy(context)
+
+    internal fun historyHasPublicProof(context: Context): Boolean =
+        publicRetention?.policy == policy(context) && historyRetentionAllowed(context)
+
     fun currentGeneration(): Long = epoch.generation
 
     /** Only a currently authorized bounded index is eligible for a warm history page.
@@ -228,6 +244,7 @@ internal object PhoneContactsIndex {
         if (currentPolicy != wanted) {
             Contact.sorting = wanted.sorting
             epoch.invalidate()
+            RecentsCache.invalidateContacts()
             currentPolicy = wanted
             publicRows = null
             latest = null
@@ -363,6 +380,7 @@ internal object PhoneContactsIndex {
                             return@post
                         }
                         epoch.invalidate()
+                        RecentsCache.invalidateContacts()
                         publicRows = null
                         latest = null
                         publicRetention = null
@@ -462,6 +480,7 @@ internal object PhoneContactsIndex {
                             // Even a transient change during normalization isn't proof of
                             // the old region. Fail closed once and rebuild the active view.
                             epoch.invalidate()
+                            RecentsCache.invalidateContacts()
                             publicRows = null
                             latest = null
                             publicRetention = null

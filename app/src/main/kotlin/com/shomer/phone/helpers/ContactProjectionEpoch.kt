@@ -11,10 +11,14 @@ internal class ContactProjectionEpoch {
 
     data class Completion(val generation: Long, val revokedPrevious: Boolean)
 
-    fun invalidate() {
+    fun suspendProjection() {
         generation++
-        source++
         published = false
+    }
+
+    fun invalidate() {
+        suspendProjection()
+        source++
     }
 
     fun complete(request: Long, available: Boolean, sameSnapshot: Boolean): Completion? {

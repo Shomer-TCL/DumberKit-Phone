@@ -67,7 +67,8 @@ class RecentsHelper(private val context: Context) {
         contact.phoneNumbers.mapNotNull { nameKey(it.value) }.toSet()
 
     private data class Visibility(val privateContacts: List<Contact>, val hidden: Set<String>,
-        val privateStatus: PrivateContactsStatus, val blocked: ArrayList<org.fossify.commons.models.BlockedNumber>)
+        val privateStatus: PrivateContactsStatus, val blocked: ArrayList<org.fossify.commons.models.BlockedNumber>,
+        val isDefaultDialer: Boolean)
 
     private fun privacy(): Visibility {
         val hidePrivate = SMT_PRIVATE in context.baseConfig.ignoredContactSources
@@ -77,7 +78,8 @@ class RecentsHelper(private val context: Context) {
         if (hidePrivate && context.hasPermission(PERMISSION_READ_CONTACTS)) check(privateRead.readable)
         val privateContacts = privateRead.contacts
         val blocked = ArrayList<BlockedNumber>()
-        if (isNougatPlus() && context.isOwnDefaultDialer()) {
+        val isDefaultDialer = context.isOwnDefaultDialer()
+        if (isNougatPlus() && isDefaultDialer) {
             checkNotNull(resolver.query(BlockedNumbers.CONTENT_URI,
                 arrayOf(BlockedNumbers.COLUMN_ID, BlockedNumbers.COLUMN_ORIGINAL_NUMBER, BlockedNumbers.COLUMN_E164_NUMBER),
                 null, null, null)).use { cursor ->
@@ -88,8 +90,8 @@ class RecentsHelper(private val context: Context) {
                 }
             }
         }
-        return if (hidePrivate) Visibility(emptyList(), privateContacts.flatMap(::contactsKey).toSet(), PrivateContactsStatus.READY, blocked)
-        else Visibility(privateContacts, emptySet(), privateRead.status, blocked)
+        return if (hidePrivate) Visibility(emptyList(), privateContacts.flatMap(::contactsKey).toSet(), PrivateContactsStatus.READY, blocked, isDefaultDialer)
+        else Visibility(privateContacts, emptySet(), privateRead.status, blocked, isDefaultDialer)
     }
 
     private fun currentCallers(snapshot: PhoneContactsIndex.Snapshot?, visibility: Visibility): PhoneContactsIndex.Snapshot? =
@@ -219,7 +221,34 @@ class RecentsHelper(private val context: Context) {
         fun cancel() { current = false }
     }
 
-    internal data class RecentPage(val rows: List<RecentCall>, val newCount: Int, val projectionGeneration: Long)
+    internal data class Retainable(val rows: List<RecentCall>, val labels: Map<String, RecentsCache.PublicLabel>,
+        val needsReproof: Boolean, val isDefaultDialer: Boolean)
+    internal data class RecentPage(val rows: List<RecentCall>, val newCount: Int, val projectionGeneration: Long,
+        val retainable: Retainable? = null)
+
+    /** Retain only observed public display labels. Private companion/local names,
+     * numbers/types derived from their contact entries and photos are never cached.
+     * The raw call number is already authorized by the current CallLog visibility. */
+    private fun retainable(rows: List<RecentCall>, snapshot: PhoneContactsIndex.Snapshot, visibility: Visibility): Retainable? {
+        if (rows.size > RecentsCache.MAX_ROWS ||
+            visibility.privateStatus !in setOf(PrivateContactsStatus.ABSENT, PrivateContactsStatus.READY)) return null
+        val labels = LinkedHashMap<String, RecentsCache.PublicLabel>()
+        var needsReproof = snapshot.privateRows.isNotEmpty() || snapshot.hasPhoneLocalPrivate
+        val public = rows.map { row ->
+            if (row.isUnknownNumber) return@map row
+            val owners = snapshot.callers.labelOwners(row.phoneNumber)
+            if (owners.any { it.isPrivate() }) {
+                needsReproof = true
+                return@map unlabelled(row)
+            }
+            if (owners.isNotEmpty() && row.name.isNotBlank()) {
+                labels[row.phoneNumber] = RecentsCache.PublicLabel(row.name, row.photoUri,
+                    row.specificNumber, row.specificType)
+            }
+            row
+        }
+        return Retainable(public, labels, needsReproof, visibility.isDefaultDialer)
+    }
 
     /**
      * Screen-only fast path. Fresh, visibility-checked rows are drawn before preservation.
@@ -231,6 +260,9 @@ class RecentsHelper(private val context: Context) {
     internal fun loadRecentPage(limit: Int, before: HistoryIdentity.Live? = null,
         prefix: List<RecentCall> = emptyList(), requestGeneration: Long,
         warm: PhoneContactsIndex.RetainedHistory? = null,
+        cacheStamp: RecentsCache.Stamp, sourceRevision: Long,
+        reuse: RecentsCache.Page? = null,
+        freshSnapshot: PhoneContactsIndex.Snapshot? = null,
         request: PageRequest,
         early: ((RecentPage) -> Unit)? = null,
         complete: (Result<RecentPage>) -> Unit) {
@@ -307,16 +339,38 @@ class RecentsHelper(private val context: Context) {
                     Trace.beginSection("Phone.history.provider")
                     val (rows, projected, visibility) = try {
                         val fresh = privacy()
-                        val next = providerRows(limit.coerceIn(1, MAX_HISTORY_READ), before) { allowed(it, fresh) }
+                        // A private-label reproof still needs fresh visibility, but
+                        // unchanged observer-proved call membership needs no SQL scan.
+                        val reused = reuse?.takeIf { RecentsCache.same(it.stamp) &&
+                            it.isDefaultDialer == fresh.isDefaultDialer }
+                        val next = if (reused != null) {
+                            PhonePerf.record("recents_relabel_cached")
+                            reused.rows.filter { allowed(it, fresh) }
+                        } else {
+                            PhonePerf.record("recents_provider_read")
+                            providerRows(limit.coerceIn(1, MAX_HISTORY_READ), before) { allowed(it, fresh) }
+                        }
                         val raw = CallHistoryPolicy.privacyPage(prefix, next, { allowed(it, fresh) }, ::unlabelled)
                         Triple(next, raw, fresh)
                     } finally { Trace.endSection() }
-                    val safe = RecentPage(projected, rows.size, requestGeneration)
+                    val reusedMembership = reuse != null && RecentsCache.same(reuse.stamp) &&
+                        reuse.isDefaultDialer == visibility.isDefaultDialer
+                    val count = if (reusedMembership && reuse!!.more) limit else rows.size
+                    if (reusedMembership && freshSnapshot != null) {
+                        currentCallers(freshSnapshot, visibility)?.let { current ->
+                            val namedRows = named(projected, current.callers)
+                            if (request.active()) complete(Result.success(RecentPage(namedRows, count,
+                                current.generation, retainable(namedRows, current, visibility))))
+                            return@ensureBackgroundThread
+                        }
+                    }
+                    val safe = RecentPage(projected, count, requestGeneration)
                     if (early != null && request.active()) {
                         Trace.beginSection("Phone.history.warm_labels")
                         try {
                             val current = authorizedWarm(projected, visibility)
-                            val namedRows = current?.let { named(projected, it.callers) } ?: projected
+                            val namedRows = current?.let { named(projected, it.callers) }
+                                ?: RecentsCache.labelRows(context, cacheStamp, sourceRevision, projected)
                             // Keep the base Page strictly unlabelled. If authorization disappears
                             // before final enrichment, no warm name can become its fallback.
                             if (request.active()) {
@@ -326,7 +380,9 @@ class RecentsHelper(private val context: Context) {
                         } finally { Trace.endSection() }
                     }
                     Trace.beginSection("Phone.history.archive")
-                    try { runCatching { CallArchive.get(context).preserve(rows, ::exactNumber) } }
+                    try { if (reuse == null || !RecentsCache.same(reuse.stamp) ||
+                            reuse.isDefaultDialer != visibility.isDefaultDialer)
+                            runCatching { CallArchive.get(context).preserve(rows, ::exactNumber) } }
                     finally { Trace.endSection() }
                     safe
                 }
@@ -346,7 +402,9 @@ class RecentsHelper(private val context: Context) {
                     val visibility = privacy()
                     val rows = page.rows.filter { allowed(it, visibility) }
                     val current = authorizedWarm(rows, visibility) ?: return@runCatching null
-                    RecentPage(named(rows, current.callers), page.newCount, current.generation)
+                    val namedRows = named(rows, current.callers)
+                    RecentPage(namedRows, page.newCount, current.generation,
+                        retainable(namedRows, current, visibility))
                 }
                 val finalPage = warmFinal.getOrNull()
                 if (!request.active()) { PhonePerf.record("recents_abandoned"); return@ensureBackgroundThread }
@@ -372,8 +430,9 @@ class RecentsHelper(private val context: Context) {
                             val visibility = privacy()
                             val rows = page.rows.filter { allowed(it, visibility) }
                             val current = currentCallers(snapshot, visibility)
-                            RecentPage(current?.let { named(rows, it.callers) } ?: rows,
-                                page.newCount, projectionGeneration)
+                            val namedRows = current?.let { named(rows, it.callers) } ?: rows
+                            RecentPage(namedRows, page.newCount, projectionGeneration,
+                                current?.let { retainable(namedRows, it, visibility) })
                         }
                     } finally { Trace.endSection() }
                     if (request.active()) complete(enriched) else PhonePerf.record("recents_abandoned")

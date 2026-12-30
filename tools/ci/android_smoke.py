@@ -540,7 +540,31 @@ def warm_history_keeps_name_and_type():
             return {name: int(value) for name, value in re.findall(r"PhonePerf:\s+([a-z_]+)=(\d+)", records)}
         except (IndexError, subprocess.SubprocessError):
             return {}
+    # Wait for the *final* authorized page rather than merely an early named row.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and perf_counts().get("recents_cache_store", 0) == 0:
+        time.sleep(.3)
+    assert perf_counts().get("recents_cache_store", 0) > 0, "No observer-authorized public page stored"
+    # Settle any actual missed-call read flags before measuring an unchanged return.
+    time.sleep(.7)
     before = perf_counts()
+    process = shell("pidof", PACKAGE).split()[0]
+    returns = []
+    for _ in range(3):
+        settle_home()
+        assert shell("pidof", PACKAGE).split()[0] == process, "Expected the same process while Phone is stopped"
+        tick = time.monotonic()
+        launcher()
+        first = snapshot()
+        assert inspect(first), "First warm Home/launcher sample did not contain the known caller and Mobile label"
+        returns.append(round((time.monotonic() - tick) * 1000))
+        assert shell("pidof", PACKAGE).split()[0] == process
+        # Let background contact proof complete; should not start another call-log read.
+        time.sleep(.6)
+    after_home = perf_counts()
+    assert after_home.get("recents_cached_publish", 0) >= before.get("recents_cached_publish", 0) + 3, (before, after_home)
+    assert after_home.get("recents_provider_read", 0) == before.get("recents_provider_read", 0), (before, after_home)
+    print(f"PASS: same-PID Home/launcher history names and phone type in first sampled frame; zero extra call-log scans; UI sampling {returns} ms", flush=True)
     query = suffix[-4:]
     durations = []
     for _ in range(3):
@@ -586,6 +610,48 @@ def warm_history_keeps_name_and_type():
     print(f"TIMING (emulator key injection/UI sampling, not on-device latency): warm dialpad sequences {durations} ms", flush=True)
     print(f"COUNTS (debug, synthetic warm sequence): {counts}", flush=True)
     print("PASS: warm Recents retained known caller name and Mobile label on repeated keypad return and call-log observer refresh", flush=True)
+
+    # Actual source and membership invalidations while Phone is stopped, not
+    # a synthetic generation assertion. The old public label must disappear
+    # on return after a real Contacts provider rename.
+    stored = rows(content("query", "--uri", CONTACTS + "raw_contacts", "--projection", "_id",
+                          "--where", quoted("display_name='" + wanted + "'")))
+    assert len(stored) == 1, stored
+    raw_id = int(re.search(r"_id=(\d+)", stored[0]).group(1))
+    settle_home()
+    revised = "Olda Warm Revised"
+    content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted(revised),
+            "--where", quoted(f"raw_contact_id={raw_id} AND mimetype='vnd.android.cursor.item/name'"))
+    launcher()
+    def revised_only(ui):
+        assert not shows(ui, wanted), "Background-renamed contact flashed the old cached public label"
+        return shows(ui, revised)
+    wait_until("updated public label after actual background rename", revised_only, seconds=45)
+
+    settle_home()
+    newest = int(shell("date", "+%s")) * 1000 + 2000
+    shell("su", "0", "content", "insert", "--uri", "content://call_log/calls",
+          "--bind", "number:s:5550188", "--bind", f"date:l:{newest}",
+          "--bind", "type:i:2", "--bind", "duration:i:1", "--bind", "presentation:i:1", "--bind", "new:i:0")
+    launcher()
+    def new_call(ui):
+        return any(digits(n.get("text", "")) == "5550188" for n in resource(ui, "item_recents_name"))
+    wait_until("new call inserted while Phone stopped", new_call, seconds=30)
+    settle_home()
+    shell("su", "0", "content", "delete", "--uri", "content://call_log/calls",
+          "--where", quoted(f"number='5550188' AND date={newest}"))
+    launcher()
+    def deletion_visible(ui):
+        names = resource(ui, "item_recents_name")
+        assert not new_call(ui), "Background-deleted call was resurrected from warm membership"
+        return bool(names) and shows(ui, revised)
+    wait_until("deleted background call absent", deletion_visible, seconds=30)
+    assert shell("pidof", PACKAGE).split()[0] == process
+    # Preserve the original fixture expectations for assert_older_calls_named().
+    content("update", "--uri", CONTACTS + "data", "--bind", "data1:s:" + quoted(wanted),
+            "--where", quoted(f"raw_contact_id={raw_id} AND mimetype='vnd.android.cursor.item/name'"))
+    wait_until("original synthetic contact restored", lambda ui: shows(ui, wanted))
+    print("PASS: real background Contacts rename and CallLog insert/delete invalidate retained data without stale identity", flush=True)
 
 
 def older_calls_get_names_after_an_import():
