@@ -9,7 +9,7 @@ from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resourc
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 assert shell("getprop", "ro.build.version.sdk") == "30"
 assert sys.argv[1] in ("debug", "release")
-FILE_PREFIX = "Phone-voicemail-diagnostics-0.1.20"
+FILE_PREFIX = "Phone-voicemail-diagnostics-0.1.21"
 shell("wm", "size", "240x320")
 shell("wm", "density", "160")
 shell("mkdir", "-p", "/sdcard/Download")
@@ -56,10 +56,10 @@ def export():
             report = shell("cat", shlex.quote("/sdcard/Download/" + names[-1])).strip()
             if "Latest 64 event categories" in report: break
         time.sleep(1)
-    for k in ("Phone 0.1.20 voicemail diagnostics", "Phone UI session: open",
+    for k in ("Phone 0.1.21 voicemail diagnostics", "Phone UI session: open",
               "Default dialer role: yes", "Telecom default matches: yes", "READ_PHONE_STATE: yes",
               "Call-capable accounts:", "Voicemail channel:", "Active own voicemail alerts:",
-              "Upstream carrier / radio snapshot (read-only)", "VVM receipt/filter logs are not available to this app."):
+              "Upstream carrier / radio snapshot (read-only)", "Protected VVM callbacks and filter registration are counted below; upstream radio logs unavailable."):
         assert k in report, (k, report)
     # Real Android APIs yield categories, or an explicit unavailable/empty-SIM result.
     if "Carrier snapshot SIM" in report:

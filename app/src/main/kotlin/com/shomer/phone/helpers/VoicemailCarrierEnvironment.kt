@@ -104,7 +104,7 @@ internal object VoicemailCarrierEnvironment {
     @SuppressLint("MissingPermission")
     fun capture(context: Context): String = buildString {
         appendLine("Upstream carrier / radio snapshot (read-only)")
-        appendLine("VVM receipt/filter logs are not available to this app.")
+        appendLine("Protected VVM callbacks and filter registration are counted below; upstream radio logs unavailable.")
         appendLine("VVM configuration is not proof of actual message delivery.")
         if (!CarrierVoicemailDiagnostics.hasPhonePermission(context)) {
             appendLine("Upstream snapshot: READ_PHONE_STATE unavailable")

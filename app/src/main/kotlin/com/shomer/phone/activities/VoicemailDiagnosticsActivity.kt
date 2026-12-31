@@ -110,7 +110,7 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
         super.onDestroy()
     }
     private fun reportText(snapshot: String = upstream): String =
-        "Phone 0.1.20 voicemail diagnostics\nNo personal identifiers or message content.\n\n" +
+        "Phone 0.1.21 voicemail diagnostics\nNo personal identifiers or message content.\n\n" +
             VoicemailDiagnosticSession.report() + "\n" + Diag.summary(this) + "\n" + snapshot + "\n" + Diag.evidence(this)
 
     private fun sampleUpstream() {
@@ -145,7 +145,7 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
             val snapshot = base.replace("%%UPSTREAM%%", sample).toByteArray(Charsets.UTF_8)
             val output = runCatching {
                 PortFiles.writeSafely(this, PortFiles.LOCATION_DOWNLOAD,
-                    "Phone-voicemail-diagnostics-0.1.20.txt", "text/plain") { it.write(snapshot) }
+                    "Phone-voicemail-diagnostics-0.1.21.txt", "text/plain") { it.write(snapshot) }
             }
             runOnUiThread {
                 exporting = false

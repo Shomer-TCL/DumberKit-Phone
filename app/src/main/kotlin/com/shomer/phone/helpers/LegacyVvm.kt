@@ -1,0 +1,124 @@
+package com.shomer.phone.helpers
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
+import android.telephony.CarrierConfigManager
+import android.telephony.TelephonyManager
+import android.telephony.VisualVoicemailSmsFilterSettings
+import android.telephony.VisualVoicemailSms
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
+import com.shomer.phone.helpers.CarrierVoicemailNotifier as Notice
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
+
+/** Uses only the framework-protected carrier VVM path. No SMS receiver, sending, networking, or provisioning. */
+@SuppressLint("MissingPermission")
+internal object LegacyVvm {
+    private const val PREFS = "legacy_carrier_vvm"
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun record(context: Context, event: Event) = Diag.record(context, event)
+    private fun manager(context: Context, account: PhoneAccountHandle) =
+        context.getSystemService(TelephonyManager::class.java)?.createForPhoneAccountHandle(account)
+
+    private fun profile(context: Context, account: PhoneAccountHandle, tm: TelephonyManager): String? {
+        if (!Notice.isDefault(context) || !Notice.isKnownSim(context, account, true)) return null
+        // Never replace a different framework-selected carrier service.
+        val owner = tm.visualVoicemailPackageName
+        if (!owner.isNullOrBlank() && owner != context.packageName) return null
+        val config = tm.carrierConfig ?: return null
+        val protocol = config.getString("vvm_type_string")
+        return LegacyVvmPolicy.prefix(protocol, config.getBoolean("vvm_legacy_mode_enabled_bool"),
+            config.getString("vvm_client_prefix_string"), tm.simOperator)
+    }
+
+    fun register(context: Context, account: PhoneAccountHandle) {
+        if (!Notice.isDefault(context) || !Notice.isKnownSim(context, account, true)) return
+        runCatching {
+            val tm = manager(context, account) ?: return
+            val prefix = profile(context, account, tm)
+            if (prefix == null) {
+                // This package's previous filter, if any, must not survive a carrier change.
+                if (prefs(context).getBoolean(Notice.tag(account) + ".registered", false)) {
+                    tm.setVisualVoicemailSmsFilterSettings(null)
+                    remove(context, account)
+                }
+                record(context, Event.VVM_PROFILE_UNSUPPORTED)
+                return
+            }
+            // OEM GcsDialer sets only the exact client prefix. The source does not define
+            // incoming port/originator allowlists; outbound application ports and numbers
+            // are not safe substitutes. Android's matching/parsing remains authoritative.
+            tm.setVisualVoicemailSmsFilterSettings(VisualVoicemailSmsFilterSettings.Builder()
+                .setClientPrefix(prefix).build())
+            prefs(context).edit().putBoolean(Notice.tag(account) + ".registered", true).apply()
+            record(context, Event.VVM_FILTER_REGISTERED)
+        }.onFailure { record(context, Event.VVM_FILTER_ERROR) }
+    }
+
+    fun registerAll(context: Context) {
+        if (!Notice.isDefault(context)) {
+            clear(context)
+            return
+        }
+        runCatching {
+            context.getSystemService(TelecomManager::class.java)?.callCapablePhoneAccounts.orEmpty()
+                .take(16).forEach { register(context, it) }
+        }
+    }
+
+    fun clear(context: Context) {
+        prefs(context).edit().clear().apply()
+        Notice.cancelOwn(context)
+    }
+
+    fun remove(context: Context, account: PhoneAccountHandle) {
+        if (!Notice.isOwnSimIdentity(account)) return
+        val tag = Notice.tag(account)
+        prefs(context).edit().remove("$tag.vvm").remove("$tag.mwi").remove("$tag.registered").apply()
+        Notice.publish(context, account, 0, false, false, null, false)
+    }
+
+    /** Called before the original publisher; null means active VVM state supersedes redundant MWI. */
+    fun effectiveMwi(context: Context, account: PhoneAccountHandle, count: Int): Int? {
+        if (count < -1) return count
+        val tag = Notice.tag(account)
+        val state = prefs(context)
+        val registered = state.getBoolean("$tag.registered", false)
+        val vvm = state.getInt("$tag.vvm", 0)
+        val old = LegacyVvmPolicy.merge(state.getInt("$tag.mwi", 0), vvm)
+        state.edit().putInt("$tag.mwi", count).apply()
+        val merged = LegacyVvmPolicy.merge(count, vvm)
+        if (!registered) return count
+        return if (vvm != 0 && merged == old) null else merged
+    }
+
+    fun receive(context: Context, sms: VisualVoicemailSms) {
+        record(context, Event.VVM_SMS_RECEIVED)
+        runCatching {
+            val account = sms.phoneAccountHandle ?: return
+            val tm = manager(context, account) ?: return
+            val profile = profile(context, account, tm) ?: return
+            if (sms.prefix == "MBOXUPDATE" && profile != "//VZWVVM") return
+            val fields = sms.fields ?: return
+            val count = LegacyVvmPolicy.count(sms.prefix, fields.getString("ev"),
+                fields.getString("c"), fields.getString("m"))
+            if (count == null) {
+                record(context, Event.VVM_SMS_IGNORED)
+                return
+            }
+            val tag = Notice.tag(account)
+            val state = prefs(context)
+            val oldVvm = state.getInt("$tag.vvm", 0)
+            val mwi = state.getInt("$tag.mwi", 0)
+            val merged = LegacyVvmPolicy.merge(mwi, count)
+            val previous = LegacyVvmPolicy.merge(mwi, oldVvm)
+            state.edit().putBoolean("$tag.registered", true).putInt("$tag.vvm", count).apply()
+            record(context, if (count == 0) Event.VVM_COUNT_ZERO else Event.VVM_COUNT_POSITIVE)
+            // Duplicate carrier count updates do not resurrect dismissed notifications or ring again.
+            if (merged == previous) return
+            Notice.publish(context, account, merged, false, merged != 0 && Notice.persistent(context, account),
+                null, false)
+        }.onFailure { record(context, Event.VVM_SMS_ERROR) }
+    }
+}

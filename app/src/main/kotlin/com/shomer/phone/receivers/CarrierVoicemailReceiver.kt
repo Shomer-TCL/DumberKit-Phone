@@ -21,7 +21,7 @@ class CarrierVoicemailReceiver : BroadcastReceiver() {
         if (!Notice.isDefault(context)) {
             if (Diag.roleHeld(context) != true) record(Event.ROLE_REJECTED)
             if (Diag.telecomDefault(context) != true) record(Event.TELECOM_DEFAULT_REJECTED)
-            runCatching { Notice.cancelOwn(context) }.onFailure { record(Event.RECEIVER_ERROR) }
+            runCatching { com.shomer.phone.helpers.LegacyVvm.clear(context) }.onFailure { record(Event.RECEIVER_ERROR) }
             return
         }
         runCatching {
@@ -49,7 +49,8 @@ class CarrierVoicemailReceiver : BroadcastReceiver() {
             val persistent = count != 0 && Notice.persistent(context, account)
             if (persistent) record(Event.CARRIER_PERSISTENT)
             runCatching {
-                Notice.publish(context, account, count, refresh, persistent,
+                val effective = com.shomer.phone.helpers.LegacyVvm.effectiveMwi(context, account, count) ?: return
+                Notice.publish(context, account, effective, refresh, effective != 0 && Notice.persistent(context, account),
                     call ?: settings, call == null && intent.hasExtra(TelephonyManager.EXTRA_LAUNCH_VOICEMAIL_SETTINGS_INTENT))
             }.onFailure { record(Event.PUBLISH_ERROR) }
         }.onFailure { record(Event.RECEIVER_ERROR) }

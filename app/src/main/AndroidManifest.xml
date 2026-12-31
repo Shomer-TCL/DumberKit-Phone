@@ -318,6 +318,21 @@
         <receiver android:name=".receivers.MissedCallDismissReceiver" android:exported="false" />
         <!-- Traditional carrier message-waiting indicator; Android sends this to the default dialer.
              Sender must be telephony/Telecom privileged; the action is also Android-protected. -->
+        <service android:name=".services.LegacyVvmService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VISUAL_VOICEMAIL_SERVICE">
+            <intent-filter>
+                <action android:name="android.telephony.VisualVoicemailService" />
+            </intent-filter>
+        </service>
+        <receiver android:name=".receivers.LegacyVvmRefreshReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.telecom.action.DEFAULT_DIALER_CHANGED" />
+                <action android:name="android.telephony.action.CARRIER_CONFIG_CHANGED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".receivers.CarrierVoicemailReceiver"
             android:exported="true" android:permission="android.permission.MODIFY_PHONE_STATE">
             <intent-filter>
