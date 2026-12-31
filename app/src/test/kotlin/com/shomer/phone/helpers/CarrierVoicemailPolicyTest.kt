@@ -10,7 +10,11 @@ class CarrierVoicemailPolicyTest {
     @Test fun distinguishesZeroUnknownAndInvalidCounts() {
         assertEquals(-1, CarrierVoicemailPolicy.displayCount(null))
         assertEquals(-1, CarrierVoicemailPolicy.displayCount(-1))
-        assertEquals(999, CarrierVoicemailPolicy.displayCount(Int.MAX_VALUE))
+        assertEquals(254, CarrierVoicemailPolicy.displayCount(254))
+        assertEquals(-1, CarrierVoicemailPolicy.displayCount(255))
+        assertEquals(-1, CarrierVoicemailPolicy.displayCount(256))
+        assertEquals(-1, CarrierVoicemailPolicy.displayCount(Int.MAX_VALUE))
+        assertEquals(Decision.POST_NEW, CarrierVoicemailPolicy.decision(CarrierVoicemailPolicy.displayCount(255), false, false))
         assertEquals(Decision.IGNORE, CarrierVoicemailPolicy.decision(-2, false, false))
         assertEquals(Decision.CLEAR, CarrierVoicemailPolicy.decision(0, false, false))
         assertEquals(Decision.CLEAR, CarrierVoicemailPolicy.decision(0, true, true))

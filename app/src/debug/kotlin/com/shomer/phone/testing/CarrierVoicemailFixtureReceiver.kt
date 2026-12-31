@@ -11,6 +11,7 @@ import android.os.Build
 import android.telecom.PhoneAccountHandle
 import android.telephony.TelephonyManager
 import com.shomer.phone.helpers.CarrierVoicemailNotifier as Notice
+import com.shomer.phone.helpers.CarrierVoicemailPolicy
 import com.shomer.phone.receivers.CarrierVoicemailReceiver
 
 /** Debug, disposable emulator fixture only. Synthetic events enter the internal publisher directly.
@@ -31,7 +32,7 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
             fun title(sim: PhoneAccountHandle) =
                 notice(sim)?.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             fun event(sim: PhoneAccountHandle, count: Int, refresh: Boolean = false, persistent: Boolean = false) =
-                Notice.publish(context, sim, count, refresh, persistent, null, false)
+                Notice.publish(context, sim, CarrierVoicemailPolicy.displayCount(count), refresh, persistent, null, false)
             when (cmd) {
                 "reset" -> {
                     check(Notice.isDefault(context))
@@ -82,7 +83,13 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                     check(title(account) == "3 new voicemails" && notice(account)?.isClearable == false)
                     event(account, 0)
                 }
-                "clear" -> { check(notice(account) == null); Notice.cancelOwn(context) }
+                "overflow" -> { check(notice(account) == null); event(account, 255); event(second, 254) }
+                "assert_overflow" -> {
+                    check(title(account) == "New voicemail" && notice(account)?.notification?.number == 0)
+                    check(title(second) == "254 new voicemails" && notice(second)?.notification?.number == 254)
+                    event(account, 0); event(second, 0)
+                }
+                "clear" -> { check(notice(account) == null && notice(second) == null); Notice.cancelOwn(context) }
                 else -> error("unknown scenario")
             }
             resultData = "PASS $cmd carrier voicemail fixture"

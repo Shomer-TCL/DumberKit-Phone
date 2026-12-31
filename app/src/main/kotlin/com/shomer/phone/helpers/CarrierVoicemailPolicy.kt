@@ -11,7 +11,10 @@ internal object CarrierVoicemailPolicy {
         else -> Decision.POST_NEW
     }
 
-    // -1 means the carrier has not supplied a count, not that the mailbox is empty.
-    fun displayCount(count: Int?): Int = (count ?: -1).coerceAtMost(999)
+    // -1 means no supplied count. Stock TCL treats the 0xff/overflow sentinel as generic rather than reporting 255+ messages.
+    fun displayCount(count: Int?): Int = when {
+        count == null || count >= 255 -> -1
+        else -> count
+    }
     fun current(token: String?, saved: String?): Boolean = token != null && token == saved
 }
