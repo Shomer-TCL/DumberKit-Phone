@@ -11,6 +11,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
 import com.shomer.phone.helpers.PortFiles
+import com.shomer.phone.helpers.VoicemailCarrierEnvironment
 import com.shomer.phone.helpers.VoicemailDiagnosticSession
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -27,6 +28,8 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var resumed = false
     private var exporting = false
+    private var sampling = false
+    private var upstream = "Upstream carrier / radio snapshot: pending\n"
     private val refreshLoop = object : Runnable {
         override fun run() {
             if (!resumed) return
@@ -95,6 +98,7 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
         resumed = true
         handler.removeCallbacks(refreshLoop)
         handler.post(refreshLoop)
+        sampleUpstream()
     }
     override fun onPause() {
         resumed = false
@@ -105,9 +109,25 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
-    private fun reportText(): String =
-        "Phone 0.1.19 voicemail diagnostics\nNo personal identifiers or message content.\n\n" +
-            VoicemailDiagnosticSession.report() + "\n" + Diag.summary(this) + "\n" + Diag.evidence(this)
+    private fun reportText(snapshot: String = upstream): String =
+        "Phone 0.1.20 voicemail diagnostics\nNo personal identifiers or message content.\n\n" +
+            VoicemailDiagnosticSession.report() + "\n" + Diag.summary(this) + "\n" + snapshot + "\n" + Diag.evidence(this)
+
+    private fun sampleUpstream() {
+        if (sampling) return
+        sampling = true
+        ensureBackgroundThread {
+            val sample = runCatching { VoicemailCarrierEnvironment.capture(applicationContext) }
+                .getOrDefault("Upstream carrier / radio snapshot: unavailable\n")
+            runOnUiThread {
+                sampling = false
+                if (!isFinishing && !isDestroyed) {
+                    upstream = sample
+                    refresh()
+                }
+            }
+        }
+    }
 
     private fun refresh() {
         val updated = reportText()
@@ -117,11 +137,15 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
     private fun exportReport() {
         if (exporting) return
         exporting = true
-        val snapshot = reportText().toByteArray(Charsets.UTF_8)
+        // Export a fresh carrier sample; keep existing session and counters on the UI thread.
+        val base = reportText("%%UPSTREAM%%")
         ensureBackgroundThread {
+            val sample = runCatching { VoicemailCarrierEnvironment.capture(applicationContext) }
+                .getOrDefault("Upstream carrier / radio snapshot: unavailable\n")
+            val snapshot = base.replace("%%UPSTREAM%%", sample).toByteArray(Charsets.UTF_8)
             val output = runCatching {
                 PortFiles.writeSafely(this, PortFiles.LOCATION_DOWNLOAD,
-                    "Phone-voicemail-diagnostics-0.1.19.txt", "text/plain") { it.write(snapshot) }
+                    "Phone-voicemail-diagnostics-0.1.20.txt", "text/plain") { it.write(snapshot) }
             }
             runOnUiThread {
                 exporting = false
@@ -141,6 +165,7 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
             KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) scroll.smoothScrollBy(0, scroll.height.coerceAtLeast(dp(58))); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (event.action == KeyEvent.ACTION_UP && resumed && !event.isCanceled) {
+                    sampleUpstream()
                     refresh()
                 }
                 return true

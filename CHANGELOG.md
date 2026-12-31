@@ -1,3 +1,7 @@
+## 0.1.20 (diagnostic only)
+
+- Extend the existing automatic voicemail MWI diagnostic report with read-only, redacted per-SIM carrier/VVM configuration, framework ownership and protected-service visibility, radio family, data connection and roaming categories. Refresh and explicit export sample current public Android APIs off the UI thread; no new permission, VVM activation, routing change, raw identifiers or SMS/voicemail content. No access to upstream system log events.
+
 ## 0.1.19 (diagnostic)
 
 - Add a redacted, local-only carrier voicemail diagnostic screen in Phone Settings, automatic foreground MWI monitor across Phone screens, and explicit Downloads TXT export. Persistent open/close/interrupted-session markers and counters and the latest 64 event categories contain no user identifiers or voicemail/SMS contents. Carrier notification and calling policy unchanged.

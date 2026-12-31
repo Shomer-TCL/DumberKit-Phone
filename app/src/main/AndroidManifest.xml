@@ -60,6 +60,11 @@
         <package android:name="com.shomer.contacts.debug" />
         <package android:name="com.shomer.contacts" />
 
+        <!-- Diagnostic-only visibility of VVM handlers (no binding or permission changes). -->
+        <intent>
+            <action android:name="android.telephony.VisualVoicemailService" />
+        </intent>
+
         <!-- CallButtonActivity: which app is the home screen -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
