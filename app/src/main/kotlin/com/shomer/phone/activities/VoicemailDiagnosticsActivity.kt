@@ -11,20 +11,19 @@ import android.widget.TextView
 import android.widget.Toast
 import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
 import com.shomer.phone.helpers.PortFiles
-import com.shomer.phone.helpers.VoicemailMwiObserver
+import com.shomer.phone.helpers.VoicemailDiagnosticSession
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.helpers.ensureBackgroundThread
 import com.shomer.phone.R
 
-/** Local redacted diagnostic screen; the monitor exists only during explicit foreground use. */
+/** Viewer/exporter for the automatic, foreground-only Phone diagnostics. */
 class VoicemailDiagnosticsActivity : SimpleActivity() {
     override val leftSoftkeyIsMenu = false
     private lateinit var scroll: ScrollView
     private lateinit var report: TextView
     private lateinit var actionLabel: TextView
-    private lateinit var observer: VoicemailMwiObserver
     private val handler = Handler(Looper.getMainLooper())
     private var resumed = false
     private var exporting = false
@@ -60,7 +59,7 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         root.addView(header, LinearLayout.LayoutParams(-1, dp(32)))
-        actionLabel = text("OK: Start monitor", 13f, primary).apply {
+        actionLabel = text("OK: Refresh report", 13f, primary).apply {
             gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
@@ -74,7 +73,7 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
             isFocusable = false
             defaultFocusHighlightEnabled = false
             isFillViewport = true
-            addView(report, ScrollView.LayoutParams(-1, -2))
+            addView(report, android.widget.FrameLayout.LayoutParams(-1, -2))
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val footer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -88,7 +87,6 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
         root.addView(footer, LinearLayout.LayoutParams(-1, dp(32)))
         setContentView(root)
         root.requestFocus()
-        observer = VoicemailMwiObserver(this) { if (resumed) refresh() }
         refresh()
     }
 
@@ -101,22 +99,17 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
     override fun onPause() {
         resumed = false
         handler.removeCallbacks(refreshLoop)
-        if (::observer.isInitialized) observer.stop()
         super.onPause()
     }
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        if (::observer.isInitialized) observer.stop()
         super.onDestroy()
     }
     private fun reportText(): String =
         "Phone 0.1.19 voicemail diagnostics\nNo personal identifiers or message content.\n\n" +
-            observer.report() + "\n" + Diag.summary(this) + "\n" + Diag.evidence(this)
+            VoicemailDiagnosticSession.report() + "\n" + Diag.summary(this) + "\n" + Diag.evidence(this)
 
     private fun refresh() {
-        if (!::observer.isInitialized) return
-        val label = if (observer.isActive) "OK: Stop monitor" else "OK: Start monitor"
-        if (actionLabel.text.toString() != label) actionLabel.text = label
         val updated = reportText()
         if (report.text.toString() != updated) report.text = updated
     }
@@ -148,7 +141,6 @@ class VoicemailDiagnosticsActivity : SimpleActivity() {
             KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) scroll.smoothScrollBy(0, scroll.height.coerceAtLeast(dp(58))); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (event.action == KeyEvent.ACTION_UP && resumed && !event.isCanceled) {
-                    if (observer.isActive) observer.stop() else observer.start()
                     refresh()
                 }
                 return true

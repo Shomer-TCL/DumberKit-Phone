@@ -1,6 +1,6 @@
 ## 0.1.19 (diagnostic)
 
-- Add a redacted, local-only carrier voicemail diagnostic screen in Phone Settings, foreground MWI monitor, and explicit Downloads TXT export. Persistent counters and the latest 64 event categories contain no user identifiers or voicemail/SMS contents. Carrier notification and calling policy unchanged.
+- Add a redacted, local-only carrier voicemail diagnostic screen in Phone Settings, automatic foreground MWI monitor across Phone screens, and explicit Downloads TXT export. Persistent open/close/interrupted-session markers and counters and the latest 64 event categories contain no user identifiers or voicemail/SMS contents. Carrier notification and calling policy unchanged.
 
 ## 0.1.18
 

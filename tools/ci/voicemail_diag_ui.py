@@ -1,5 +1,6 @@
-"""Actual Settings/D-pad/export flow, on wiped Android 11 only; no carrier calls or MWI spoof."""
+"""Actual Settings/D-pad/export and app-level foreground lifecycle, on wiped Android 11 only."""
 import os
+import re
 import sys
 import time
 from android_smoke import PACKAGE, shell, start, key, shows, wait_until, choose, resource
@@ -12,47 +13,69 @@ shell("wm", "size", "240x320")
 shell("wm", "density", "160")
 shell("mkdir", "-p", "/sdcard/Download")
 shell("am", "force-stop", PACKAGE)
-start("-n", PACKAGE + "/com.shomer.phone.activities.SettingsActivity")
-wait_until("Phone settings", lambda ui: bool(resource(ui, "settings_voicemail_holder")) or shows(ui, "Settings"))
-choose("Voicemail diagnostics", steps=65)
-wait_until("diagnostics", lambda ui: shows(ui, "OK: Start monitor") and shows(ui, "Export") and shows(ui, "Back"))
-key("DPAD_CENTER")
-# Device may provide no initial MWI or decline registration, but neither may crash or create a real call.
+
+def open_settings():
+    start("-n", PACKAGE + "/com.shomer.phone.activities.SettingsActivity")
+    wait_until("Phone settings", lambda ui: bool(resource(ui, "settings_voicemail_holder")) or shows(ui, "Settings"))
+
+def open_view(steps=65):
+    choose("Voicemail diagnostics", steps=steps)
+    wait_until("diagnostics", lambda ui: shows(ui, "OK: Refresh report") and shows(ui, "Export") and shows(ui, "Back"))
+
+def export():
+    before = set(shell("ls", "/sdcard/Download").splitlines())
+    key("SOFT_LEFT")
+    deadline = time.monotonic() + 25
+    report = ""
+    while time.monotonic() < deadline:
+        after = set(shell("ls", "/sdcard/Download").splitlines()) - before
+        names = sorted(x for x in after if x.startswith(FILE_PREFIX) and x.endswith(".txt"))
+        if names:
+            report = shell("cat", "/sdcard/Download/" + names[-1]).strip()
+            if "Latest 64 event categories" in report: break
+        time.sleep(1)
+    for k in ("Phone 0.1.19 voicemail diagnostics", "Phone UI session: open",
+              "Default dialer role: yes", "Telecom default matches: yes", "READ_PHONE_STATE: yes",
+              "Call-capable accounts:", "Voicemail channel:", "Active own voicemail alerts:"):
+        assert k in report, (k, report)
+    assert "fixture-sim" not in report and "content://" not in report, report
+    return report
+
+def count(report, event):
+    match = re.search(r"(?m)^" + event + r": (\d+)$", report)
+    assert match, (event, report)
+    return int(match.group(1))
+
+open_settings()
+open_view()
 time.sleep(2)
-before = set(shell("ls", "/sdcard/Download").splitlines())
-key("DPAD_DOWN"); key("DPAD_UP")
-key("SOFT_LEFT")
-def read_new_export():
-    after = set(shell("ls", "/sdcard/Download").splitlines()) - before
-    names = sorted(x for x in after if x.startswith(FILE_PREFIX) and x.endswith(".txt"))
-    return shell("cat", "/sdcard/Download/" + names[-1]).strip() if names else ""
-deadline = time.monotonic() + 25
-first_report = ""
-while time.monotonic() < deadline:
-    first_report = read_new_export()
-    if "Latest 64 event categories" in first_report: break
-    time.sleep(1)
-assert "Phone 0.1.19 voicemail diagnostics" in first_report, first_report
-for k in ("Default dialer role: yes", "Telecom default matches: yes", "READ_PHONE_STATE: yes",
-          "Call-capable accounts:", "Voicemail channel:", "Active own voicemail alerts:", "OBSERVER_STARTED: 1"):
-    assert k in first_report, (k, first_report)
-assert "fixture-sim" not in first_report and "content://" not in first_report, first_report
+key("DPAD_DOWN"); key("DPAD_UP"); key("DPAD_CENTER")  # refresh, not manual monitor startup
+first_report = export()
+assert count(first_report, "FOREGROUND_OPEN") >= 1
+assert count(first_report, "OBSERVER_STARTED") >= 1
 if sys.argv[1] == "debug":
-    assert "RECEIVER_ARRIVED: 1" in first_report and "ACCOUNT_NOT_REGISTERED: 1" in first_report, first_report
-    assert "PUBLISH_RETURNED: 0" not in first_report, first_report
-# Leaving by right softkey must unregister. Reopen from the real existing settings row.
+    assert count(first_report, "RECEIVER_ARRIVED") == 1
+    assert count(first_report, "ACCOUNT_NOT_REGISTERED") == 1
+    assert count(first_report, "PUBLISH_RETURNED") > 0
+# Ordinary internal activity transition must not create a new observer or close the session.
 key("SOFT_RIGHT")
 wait_until("settings restored", lambda ui: shows(ui, "Voicemail diagnostics"))
-choose("Voicemail diagnostics", steps=10)
-wait_until("monitor stopped", lambda ui: shows(ui, "OK: Start monitor"))
-before = set(shell("ls", "/sdcard/Download").splitlines())
-key("SOFT_LEFT")
-deadline = time.monotonic() + 25
-second_report = ""
-while time.monotonic() < deadline:
-    second_report = read_new_export()
-    if "Latest 64 event categories" in second_report: break
-    time.sleep(1)
-assert "MWI monitor: stopped" in second_report and "OBSERVER_STOPPED: 1" in second_report, second_report
+open_view(steps=15)
+same_session = export()
+assert count(same_session, "FOREGROUND_OPEN") == count(first_report, "FOREGROUND_OPEN"), same_session
+assert count(same_session, "OBSERVER_STARTED") == count(first_report, "OBSERVER_STARTED"), same_session
+assert count(same_session, "FOREGROUND_CLOSE") == count(first_report, "FOREGROUND_CLOSE"), same_session
+# Reopen after leaving all Phone UI; prior receiver evidence and lifecycle stop must remain in local prefs.
+key("HOME")
+time.sleep(2)
+open_settings()
+open_view()
+time.sleep(1)
+after_home = export()
+assert count(after_home, "FOREGROUND_CLOSE") >= count(same_session, "FOREGROUND_CLOSE") + 1, after_home
+assert count(after_home, "FOREGROUND_OPEN") >= count(same_session, "FOREGROUND_OPEN") + 1, after_home
+assert count(after_home, "OBSERVER_STARTED") >= count(same_session, "OBSERVER_STARTED") + 1, after_home
+assert count(after_home, "OBSERVER_STOPPED") >= count(same_session, "OBSERVER_STOPPED") + 1, after_home
+assert count(after_home, "RECEIVER_ARRIVED") >= count(first_report, "RECEIVER_ARRIVED"), after_home
 key("SOFT_RIGHT")
-print("PASS: keypad Settings diagnostic, explicit foreground monitor, local redacted export, lifecycle stop; " + sys.argv[1], flush=True)
+print("PASS: automatic app-open observer, keypad Settings/export, no duplicate during internal navigation, lifecycle stop/reopen with persistent counters; " + sys.argv[1], flush=True)

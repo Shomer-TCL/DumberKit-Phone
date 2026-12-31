@@ -20,5 +20,5 @@
         <item quantity="other">%d new voicemails</item>
     </plurals>
     <string name="port_voicemail_diagnostics">Voicemail diagnostics</string>
-    <string name="port_voicemail_diagnostics_description">Local report and message-waiting monitor</string>
+    <string name="port_voicemail_diagnostics_description">Automatically saved local voicemail report</string>
 </resources>

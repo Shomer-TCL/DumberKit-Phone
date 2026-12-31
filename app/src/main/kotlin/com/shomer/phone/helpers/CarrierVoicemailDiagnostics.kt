@@ -13,10 +13,12 @@ import com.shomer.phone.extensions.isOwnDefaultDialer
 internal object CarrierVoicemailDiagnostics {
     private const val PREFS = "carrier_voicemail_diagnostics_v1"
     private const val HISTORY = "recent_events"
+    private const val SESSION_OPEN = "foreground_open"
     const val MAX_HISTORY = 64
     const val MAX_COUNT = 9999
 
     enum class Event {
+        FOREGROUND_OPEN, FOREGROUND_CLOSE, FOREGROUND_INTERRUPTED, FOREGROUND_ACTIVITY_RESUMED,
         RECEIVER_ARRIVED, ROLE_REJECTED, TELECOM_DEFAULT_REJECTED, READ_PHONE_STATE_MISSING,
         ACCOUNT_MISSING, ACCOUNT_WRONG_USER, ACCOUNT_WRONG_PACKAGE, ACCOUNT_INVALID_ID,
         ACCOUNT_NOT_REGISTERED, ACCOUNT_NOT_SIM, ACCOUNT_QUERY_DENIED, ACCOUNT_QUERY_ERROR,
@@ -25,7 +27,7 @@ internal object CarrierVoicemailDiagnostics {
         PUBLISH_IGNORED, PUBLISH_CLEAR, PUBLISH_ATTEMPT, PUBLISH_RETURNED,
         PUBLISH_ERROR, NOTIFICATIONS_DISABLED, CHANNEL_BLOCKED,
         RECEIVER_ERROR, OBSERVER_STARTED, OBSERVER_STOPPED, OBSERVER_PERMISSION_MISSING,
-        OBSERVER_SUBSCRIPTION_QUERY_ERROR, OBSERVER_REGISTERED, OBSERVER_REGISTER_ERROR,
+        OBSERVER_SUBSCRIPTION_QUERY_ERROR, OBSERVER_REGISTERED, OBSERVER_REGISTER_ERROR, OBSERVER_UNREGISTER_ERROR,
         MWI_INITIAL_ON, MWI_INITIAL_OFF, MWI_CHANGED_ON, MWI_CHANGED_OFF,
         MWI_REPEAT_ON, MWI_REPEAT_OFF
     }
@@ -55,6 +57,22 @@ internal object CarrierVoicemailDiagnostics {
         runCatching { prefs(context).getInt(event.name, 0).coerceIn(0, MAX_COUNT) }.getOrDefault(0)
     @Synchronized fun history(context: Context): List<Event> =
         runCatching { safeHistory(prefs(context).getString(HISTORY, "")) }.getOrDefault(emptyList())
+
+    /** No fake CLOSE on force-stop: next actual foreground opening notes an interrupted previous session. */
+    @Synchronized fun beginForeground(context: Context) {
+        runCatching {
+            val p = prefs(context)
+            if (p.getBoolean(SESSION_OPEN, false)) record(context, Event.FOREGROUND_INTERRUPTED)
+            p.edit().putBoolean(SESSION_OPEN, true).apply()
+            record(context, Event.FOREGROUND_OPEN)
+        }
+    }
+    @Synchronized fun endForeground(context: Context) {
+        runCatching {
+            record(context, Event.FOREGROUND_CLOSE)
+            prefs(context).edit().putBoolean(SESSION_OPEN, false).apply()
+        }
+    }
 
     /** Debug fixture only; no public receiver exposes this reset. */
     @Synchronized fun resetForFixture(context: Context) {
