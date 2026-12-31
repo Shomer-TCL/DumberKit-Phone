@@ -14,6 +14,7 @@ import com.shomer.phone.helpers.CarrierVoicemailNotifier as Notice
 import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
 import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
 import com.shomer.phone.helpers.CarrierVoicemailPolicy
+import com.shomer.phone.helpers.LegacyVvm
 import com.shomer.phone.receivers.CarrierVoicemailReceiver
 
 /** Debug, disposable emulator fixture only. Synthetic events enter the internal publisher directly.
@@ -53,6 +54,27 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                     check(notice(account) == null)
                     check(Diag.count(context, Event.RECEIVER_ARRIVED) == 1)
                     check(Diag.count(context, Event.ACCOUNT_NOT_REGISTERED) == 1)
+                }
+                "vvm_sources" -> {
+                    val service = context.packageManager.queryIntentServices(
+                        Intent("android.telephony.VisualVoicemailService").setPackage(context.packageName), 0)
+                        .single().serviceInfo
+                    check(service.exported && service.permission == "android.permission.BIND_VISUAL_VOICEMAIL_SERVICE")
+                    val state = context.getSharedPreferences("legacy_carrier_vvm", Context.MODE_PRIVATE)
+                    val tag = Notice.tag(account)
+                    val otherTag = Notice.tag(second)
+                    state.edit().putBoolean("$tag.registered", true).putInt("$tag.vvm", 3)
+                        .putBoolean("$otherTag.registered", true).putInt("$otherTag.vvm", 0).apply()
+                    event(account, 3)
+                    check(LegacyVvm.effectiveMwi(context, account, 0) == null)
+                    check(title(account) == "3 new voicemails")
+                    check(LegacyVvm.effectiveMwi(context, second, 0) == 0)
+                    check(LegacyVvm.effectiveMwi(context, second, 2) == 2)
+                    event(second, 2)
+                    LegacyVvm.remove(context, account)
+                    check(notice(account) == null && title(second) == "2 new voicemails")
+                    LegacyVvm.remove(context, second)
+                    check(notice(second) == null)
                 }
                 "post" -> { check(Notice.isDefault(context)); event(account, -1); event(second, 4) }
                 "assert_post" -> {
