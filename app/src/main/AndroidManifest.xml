@@ -330,6 +330,12 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.telecom.action.DEFAULT_DIALER_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- This protected carrier broadcast can originate in the phone UID, not just system_server. -->
+        <receiver android:name=".receivers.LegacyVvmCarrierConfigReceiver" android:exported="true"
+            android:permission="android.permission.MODIFY_PHONE_STATE">
+            <intent-filter>
                 <action android:name="android.telephony.action.CARRIER_CONFIG_CHANGED" />
             </intent-filter>
         </receiver>

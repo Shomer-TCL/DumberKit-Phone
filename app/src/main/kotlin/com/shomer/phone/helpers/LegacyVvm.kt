@@ -1,6 +1,7 @@
 package com.shomer.phone.helpers
 
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.Context
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
@@ -68,8 +69,16 @@ internal object LegacyVvm {
             return
         }
         runCatching {
-            context.getSystemService(TelecomManager::class.java)?.callCapablePhoneAccounts.orEmpty()
-                .take(16).forEach { register(context, it) }
+            val accounts = context.getSystemService(TelecomManager::class.java)?.callCapablePhoneAccounts ?: return
+            val tags = accounts.map(Notice::tag).toSet()
+            val state = prefs(context)
+            val stale = state.all.keys.map { it.substringBeforeLast('.') }
+                .filter { it.startsWith("carrier-voicemail-") && it !in tags }.toSet()
+            for (tag in stale) {
+                state.edit().remove("$tag.vvm").remove("$tag.mwi").remove("$tag.registered").apply()
+                context.getSystemService(NotificationManager::class.java)?.cancel(tag, Notice.NOTIFICATION_ID)
+            }
+            accounts.take(16).forEach { register(context, it) }
         }
     }
 
