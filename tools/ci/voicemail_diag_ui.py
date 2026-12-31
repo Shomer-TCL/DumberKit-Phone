@@ -3,7 +3,7 @@ import os
 import re
 import sys
 import time
-from android_smoke import PACKAGE, shell, start, key, shows, wait_until, choose, resource
+from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resource, snapshot, bounds
 
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 assert shell("getprop", "ro.build.version.sdk") == "30"
@@ -19,8 +19,26 @@ def open_settings():
     wait_until("Phone settings", lambda ui: bool(resource(ui, "settings_voicemail_holder")) or shows(ui, "Settings"))
 
 def open_view(steps=65):
-    choose("Voicemail diagnostics", steps=steps)
-    wait_until("diagnostics", lambda ui: shows(ui, "OK: Refresh report") and shows(ui, "Export") and shows(ui, "Back"))
+    # The ordinary helper's label-height heuristic rejects a multiline Settings row. Use the
+    # exact real row resource and focus state rather than its label geometry; only physical keys.
+    seen = set()
+    for direction in ("DPAD_DOWN", "DPAD_UP"):
+        for _ in range(steps):
+            ui = snapshot()
+            rows = resource(ui, "settings_voicemail_diagnostics_holder")
+            for row in rows:
+                state = (row.get("focused"), row.get("selected"), row.get("focusable"))
+                if state not in seen:
+                    print("Diagnostic Settings row visible; focused/selected/focusable:", state, flush=True)
+                    seen.add(state)
+                if row.get("focused") == "true" or row.get("selected") == "true":
+                    key("DPAD_CENTER")
+                    wait_until("diagnostics", lambda ui: shows(ui, "OK: Refresh report") and shows(ui, "Export") and shows(ui, "Back"))
+                    print("PASS actual focused Settings row opened with OK", flush=True)
+                    return
+            key(direction)
+            time.sleep(.25)
+    raise AssertionError("Diagnostic Settings row was not focused by physical up/down; states " + repr(seen))
 
 def export():
     before = set(shell("ls", "/sdcard/Download").splitlines())
@@ -60,7 +78,7 @@ if sys.argv[1] == "debug":
 # Ordinary internal activity transition must not create a new observer or close the session.
 key("SOFT_RIGHT")
 wait_until("settings restored", lambda ui: shows(ui, "Voicemail diagnostics"))
-open_view(steps=15)
+open_view()
 same_session = export()
 assert count(same_session, "FOREGROUND_OPEN") == count(first_report, "FOREGROUND_OPEN"), same_session
 assert count(same_session, "OBSERVER_STARTED") == count(first_report, "OBSERVER_STARTED"), same_session

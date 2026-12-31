@@ -1,0 +1,73 @@
+name: Retained exact Phone 0.1.19 voicemail diagnostic QA
+
+on:
+  push:
+    branches: [shulem-voicemail-diag-019-retained]
+    paths: ['.github/workflows/phone-voicemail-diag-retained.yml']
+
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retained-voicemail:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_SERIAL: emulator-5554
+      SHOMER_CHECKS: voicemail
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Put Android tools on PATH
+        run: |
+          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
+            printf '%s\n' "$d" >> "$GITHUB_PATH"
+          done
+          mkdir -p "$HOME/.android/avd"
+          echo "QA_INPUTS=$RUNNER_TEMP/phone-e2e-inputs" >> "$GITHUB_ENV"
+          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
+      - name: Verify unchanged production payload and exact retained signed emulator inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_commit=0411ad67c4ab6dc8a6dd0bda5268c429365798d5
+          git merge-base --is-ancestor "$source_commit" HEAD
+          git diff --name-only "$source_commit" HEAD | while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/phone-voicemail-diag-retained.yml|tools/ci/voicemail_diag_ui.py) ;;
+              *) echo "Unexpected source change: $path" >&2; exit 1 ;;
+            esac
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18340807260" | jq -e --arg sha "$source_commit" '.id==18340807260 and .digest=="sha256:2a514a6c77b55a045c6ec1c7176841b2f1454698ffda4583c6e7762be5473933" and .workflow_run.id==52991330437 and .workflow_run.head_sha==$sha and .expired==false'
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/18340807260/zip" -o "$RUNNER_TEMP/retained.zip"
+          echo "2a514a6c77b55a045c6ec1c7176841b2f1454698ffda4583c6e7762be5473933  $RUNNER_TEMP/retained.zip" | sha256sum --check
+          mkdir -p "$QA_INPUTS"
+          unzip -q "$RUNNER_TEMP/retained.zip" -d "$QA_INPUTS"
+          cd "$QA_INPUTS"
+          test "$(cat commit.txt)" = "$source_commit"
+          test "$(cat run.txt)" = 52991330437
+          sha256sum --check --strict SHA256SUMS
+          grep -Fx '6b7cb3e5e18db6284b5bd8811c29a557201ffe3b4e7567f22d2559533d2dc9c3  unsigned.apk' SHA256SUMS
+          grep -Fx '971926076af2f3d053ebd79136afa1bf563d7375ec07857be9e97ec604281252  release-test.apk' SHA256SUMS
+          grep -Fx 'b3d84aaf0b38ce7125a51b4945d15cc3b20902e0381dbe7fcf2774bf870a0e6d  debug.apk' SHA256SUMS
+      - name: Restore immutable Android 11 emulator image
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
+          key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
+      - name: Install missing emulator dependencies
+        run: sdkmanager 'emulator' 'system-images;android-30;default;x86_64'
+      - name: Exercise exact retained debug and optimized APKs with corrected keypad test
+        run: bash tools/ci/android-e2e.sh
+      - name: Keep focused diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phone-voicemail-diag-retained-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
