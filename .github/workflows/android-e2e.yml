@@ -3,6 +3,10 @@ name: Android end-to-end checks
 on:
   workflow_dispatch:
     inputs:
+      retest_vvm_debug_fixture:
+        description: 'Retest only corrected VVM debug fixture using exact retained release APK'
+        type: boolean
+        default: false
       retest_pinned_fake_line:
         description: 'Retest ONLY the failed fake-line group against the exact previously built 52383863697 APKs'
         type: boolean
@@ -45,7 +49,7 @@ permissions:
 jobs:
   build:
     name: Build Phone QA APKs and fixtures once
-    if: ${{ !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
+    if: ${{ !inputs.retest_vvm_debug_fixture && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -295,7 +299,7 @@ jobs:
     name: Require all planned Phone QA groups
     runs-on: ubuntu-24.04
     needs: [build, android-11]
-    if: ${{ always() && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
+    if: ${{ always() && !inputs.retest_vvm_debug_fixture && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -669,3 +673,95 @@ jobs:
             sleep 5
           done
           exit 1
+
+  retest-vvm-debug-fixture:
+    name: Retest corrected VVM debug fixture with exact retained optimized release (not full QA)
+    if: ${{ inputs.retest_vvm_debug_fixture }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ANDROID_SERIAL: emulator-5554
+      SHOMER_CHECKS: voicemail
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prove debug fixture only delta and pinned exact original build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=d7a54b61514f3e311d84fe519d84bc52ecd74c03
+          git merge-base --is-ancestor "$base" HEAD
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/android-e2e.yml|app/src/debug/kotlin/com/shomer/phone/testing/CarrierVoicemailFixtureReceiver.kt|tools/ci/voicemail_smoke.py) ;;
+              *) echo "Not a debug fixture-only change: $path"; exit 1 ;;
+            esac
+          done < <(git diff --name-only "$base" HEAD)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53057291251" | jq -e --arg base "$base" '.head_sha==$base and .head_branch=="shulem-vvm-021"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53057291251/jobs?per_page=100" | jq -e 'any(.jobs[]; .id==164293539755 and .conclusion=="success") and any(.jobs[]; .id==164295276284 and .conclusion=="failure")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18368471275" | jq -e '.expired==false and .digest=="sha256:37c016602d1f1bc07ec6bda6d01a650db094ad5258ac2d91d95958869b9e874b"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18368471275/zip" > "$RUNNER_TEMP/phone-retained.zip"
+          echo "37c016602d1f1bc07ec6bda6d01a650db094ad5258ac2d91d95958869b9e874b  $RUNNER_TEMP/phone-retained.zip" | sha256sum -c -
+          out="$RUNNER_TEMP/phone-vvm-inputs"
+          mkdir -p "$out"
+          unzip -q "$RUNNER_TEMP/phone-retained.zip" -d "$out"
+          cd "$out"
+          test "$(cat commit.txt)" = "$base"
+          test "$(cat run.txt)" = 53057291251
+          sha256sum -c SHA256SUMS
+          echo "1ef4aeb7a5860f51409d7d0e3f23a5e86522b45a0e9b3f01e4a1193c119f368a  unsigned.apk" | sha256sum -c -
+          echo "QA_INPUTS=$out" >> "$GITHUB_ENV"
+      - name: Put Android tools on PATH
+        run: |
+          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
+            printf '%s\n' "$d" >> "$GITHUB_PATH"
+          done
+          mkdir -p "$HOME/.android/avd"
+          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
+      - name: Restore Gradle dependencies for debug fixture only
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+          key: shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**') }}
+          restore-keys: |
+            shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-
+      - name: Rebuild only debug fixture; verify retained production payload unchanged
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-36' 'platform-tools'
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g :app:assembleFossDebug
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/foss/debug/*.apk)
+          test "${#apks[@]}" = 1
+          cp "${apks[0]}" "$QA_INPUTS/debug.apk"
+          cd "$QA_INPUTS"
+          grep -v '  debug.apk$' SHA256SUMS | sha256sum -c -
+          sha256sum unsigned.apk release-test.apk debug.apk > "$RUNNER_TEMP/vvm-retained-input-hashes.txt"
+      - name: Restore exact Android 11 system image
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
+          key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
+      - name: Exercise complete voicemail group with corrected fixture and original release
+        run: bash tools/ci/android-e2e.sh
+      - name: Keep fixture and exact retained APK test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phone-vvm-debug-fixture-retained-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/vvm-retained-input-hashes.txt
+            ${{ runner.temp }}/phone-features
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7
