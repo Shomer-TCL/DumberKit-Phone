@@ -38,7 +38,7 @@ jobs:
           git merge-base --is-ancestor "$source_commit" HEAD
           git diff --name-only "$source_commit" HEAD | while IFS= read -r path; do
             case "$path" in
-              .github/workflows/phone-voicemail-diag-retained.yml|tools/ci/voicemail_diag_ui.py) ;;
+              .github/workflows/phone-voicemail-diag-retained.yml|tools/ci/voicemail_diag_ui.py|tools/ci/android-e2e.sh) ;;
               *) echo "Unexpected source change: $path" >&2; exit 1 ;;
             esac
           done
@@ -61,7 +61,7 @@ jobs:
           key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
       - name: Install missing emulator dependencies
         run: sdkmanager 'emulator' 'system-images;android-30;default;x86_64'
-      - name: Exercise exact retained debug and optimized APKs with corrected keypad and Android task-restoration test
+      - name: Exercise remaining exact optimized APK only with shell-safe exported path
         run: bash tools/ci/android-e2e.sh
       - name: Keep focused diagnostics
         if: always()

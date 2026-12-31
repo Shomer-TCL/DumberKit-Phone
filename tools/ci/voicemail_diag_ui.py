@@ -1,6 +1,7 @@
 """Actual Settings/D-pad/export and app-level foreground lifecycle, on wiped Android 11 only."""
 import os
 import re
+import shlex
 import sys
 import time
 from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resource, snapshot, bounds, resumed_activity
@@ -52,7 +53,7 @@ def export():
         after = set(shell("ls", "/sdcard/Download").splitlines()) - before
         names = sorted(x for x in after if x.startswith(FILE_PREFIX) and x.endswith(".txt"))
         if names:
-            report = shell("cat", "/sdcard/Download/" + names[-1]).strip()
+            report = shell("cat", shlex.quote("/sdcard/Download/" + names[-1])).strip()
             if "Latest 64 event categories" in report: break
         time.sleep(1)
     for k in ("Phone 0.1.19 voicemail diagnostics", "Phone UI session: open",

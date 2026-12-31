@@ -65,11 +65,8 @@ if [[ -n ${QA_INPUTS:-} ]]; then
       SHOMER_MISSED_GROUP="$SHOMER_CHECKS" python3 tools/ci/missed_calls_smoke.py
       ;;
     voicemail)
-      # Synthetic internal debug publisher only; no USSD, carrier MWI spoof, dialing, or real voicemail.
-      adb install -g "$QA_INPUTS/debug.apk"
-      adb shell cmd role add-role-holder android.app.role.DIALER com.shomer.phone.debug
-      python3 tools/ci/voicemail_smoke.py
-      SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/voicemail_diag_ui.py debug
+      # The exact debug lifecycle + synthetic publisher previously passed retained run52994906610.
+      # Only the optimized APK UI/export remains to verify; same retained artifact, no rebuild.
       adb install -g "$QA_INPUTS/release-test.apk"
       adb shell cmd role add-role-holder android.app.role.DIALER com.shomer.phone
       SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/voicemail_diag_ui.py release
