@@ -56,25 +56,39 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                     check(Diag.count(context, Event.ACCOUNT_NOT_REGISTERED) == 1)
                 }
                 "vvm_sources" -> {
-                    val service = context.packageManager.queryIntentServices(
+                    val services = context.packageManager.queryIntentServices(
                         Intent("android.telephony.VisualVoicemailService").setPackage(context.packageName), 0)
-                        .single().serviceInfo
-                    check(service.exported && service.permission == "android.permission.BIND_VISUAL_VOICEMAIL_SERVICE")
+                    check(services.size == 1) { "expected exactly one VVM service: ${services.size}" }
+                    val service = services.single().serviceInfo
+                    check(service.exported && service.permission == "android.permission.BIND_VISUAL_VOICEMAIL_SERVICE") {
+                        "VVM service must require BIND_VISUAL_VOICEMAIL_SERVICE"
+                    }
                     val state = context.getSharedPreferences("legacy_carrier_vvm", Context.MODE_PRIVATE)
                     val tag = Notice.tag(account)
                     val otherTag = Notice.tag(second)
                     state.edit().putBoolean("$tag.registered", true).putInt("$tag.vvm", 3)
                         .putBoolean("$otherTag.registered", true).putInt("$otherTag.vvm", 0).apply()
                     event(account, 3)
-                    check(LegacyVvm.effectiveMwi(context, account, 0) == null)
-                    check(title(account) == "3 new voicemails")
-                    check(LegacyVvm.effectiveMwi(context, second, 0) == 0)
-                    check(LegacyVvm.effectiveMwi(context, second, 2) == 2)
+                }
+                "vvm_mwi" -> {
+                    check(title(account) == "3 new voicemails") { "initial VVM notice absent" }
+                    check(LegacyVvm.effectiveMwi(context, account, 0) == null) { "MWI zero cleared VVM" }
+                    check(LegacyVvm.effectiveMwi(context, second, 0) == 0) { "second SIM zero was changed" }
+                    check(LegacyVvm.effectiveMwi(context, second, 2) == 2) { "second SIM positive was changed" }
                     event(second, 2)
+                }
+                "vvm_remove" -> {
+                    check(title(account) == "3 new voicemails") { "first SIM VVM lost" }
+                    check(title(second) == "2 new voicemails") { "second SIM MWI lost" }
                     LegacyVvm.remove(context, account)
-                    check(notice(account) == null && title(second) == "2 new voicemails")
+                }
+                "vvm_isolation" -> {
+                    check(notice(account) == null) { "removed SIM retains notification" }
+                    check(title(second) == "2 new voicemails") { "removing first SIM changed second" }
                     LegacyVvm.remove(context, second)
-                    check(notice(second) == null)
+                }
+                "vvm_cleared" -> {
+                    check(notice(second) == null) { "second removed SIM retains notification" }
                 }
                 "post" -> { check(Notice.isDefault(context)); event(account, -1); event(second, 4) }
                 "assert_post" -> {
