@@ -404,6 +404,9 @@ class SettingsActivity : SimpleActivity() {
         settingsVoicemailHolder.setOnClickListener {
             VoicemailDialog(this@SettingsActivity) { setupVoicemail() }
         }
+        settingsVoicemailDiagnosticsHolder.setOnClickListener {
+            startActivity(Intent(this@SettingsActivity, VoicemailDiagnosticsActivity::class.java))
+        }
     }
 
     private fun setupCallSIM() {

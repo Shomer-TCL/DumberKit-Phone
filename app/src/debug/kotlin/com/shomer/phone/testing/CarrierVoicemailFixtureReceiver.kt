@@ -11,6 +11,8 @@ import android.os.Build
 import android.telecom.PhoneAccountHandle
 import android.telephony.TelephonyManager
 import com.shomer.phone.helpers.CarrierVoicemailNotifier as Notice
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
 import com.shomer.phone.helpers.CarrierVoicemailPolicy
 import com.shomer.phone.receivers.CarrierVoicemailReceiver
 
@@ -36,6 +38,7 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
             when (cmd) {
                 "reset" -> {
                     check(Notice.isDefault(context))
+                    Diag.resetForFixture(context)
                     Notice.cancelOwn(context)
                     manager.deleteNotificationChannel(Notice.CHANNEL_ID)
                     // Wrong package-created operation is rejected, and unregistered account does not pass the real receiver.
@@ -48,6 +51,8 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                         .putExtra(TelephonyManager.EXTRA_PHONE_ACCOUNT_HANDLE, account)
                         .putExtra(TelephonyManager.EXTRA_NOTIFICATION_COUNT, 3))
                     check(notice(account) == null)
+                    check(Diag.count(context, Event.RECEIVER_ARRIVED) == 1)
+                    check(Diag.count(context, Event.ACCOUNT_NOT_REGISTERED) == 1)
                 }
                 "post" -> { check(Notice.isDefault(context)); event(account, -1); event(second, 4) }
                 "assert_post" -> {
@@ -89,7 +94,15 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                     check(title(second) == "254 new voicemails" && notice(second)?.notification?.number == 254)
                     event(account, 0); event(second, 0)
                 }
-                "clear" -> { check(notice(account) == null && notice(second) == null); Notice.cancelOwn(context) }
+                "clear" -> {
+                    check(notice(account) == null && notice(second) == null)
+                    check(Diag.count(context, Event.PUBLISH_RETURNED) > 0)
+                    check(Diag.count(context, Event.PUBLISH_CLEAR) > 0)
+                    check(Diag.count(context, Event.PUBLISH_IGNORED) > 0)
+                    check(Diag.history(context).size <= Diag.MAX_HISTORY)
+                    check(!Diag.evidence(context).contains("fixture-sim"))
+                    Notice.cancelOwn(context)
+                }
                 else -> error("unknown scenario")
             }
             resultData = "PASS $cmd carrier voicemail fixture"

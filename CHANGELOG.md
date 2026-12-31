@@ -1,3 +1,7 @@
+## 0.1.19 (diagnostic)
+
+- Add a redacted, local-only carrier voicemail diagnostic screen in Phone Settings, foreground MWI monitor, and explicit Downloads TXT export. Persistent counters and the latest 64 event categories contain no user identifiers or voicemail/SMS contents. Carrier notification and calling policy unchanged.
+
 ## 0.1.18
 
 - Carrier voicemail notifications now handle Android's protected message-waiting indicator separately from missed calls and visual voicemail. New, unknown-count (including TCL's 255+ carrier sentinel), cleared and per-SIM notices use a dedicated, no-badge notification channel and the original telephony action.

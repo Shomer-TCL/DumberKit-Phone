@@ -30,7 +30,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, shulem-voicemail-018]
+    branches: [main, shulem-voicemail-diag-019]
     paths:
       - '.github/workflows/android-e2e.yml'
       - 'tools/ci/**'

@@ -320,6 +320,9 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".receivers.CarrierVoicemailDismissReceiver" android:exported="false" />
+        <activity android:name=".activities.VoicemailDiagnosticsActivity"
+            android:exported="false" android:label="@string/port_voicemail_diagnostics"
+            android:parentActivityName=".activities.SettingsActivity" />
         <activity android:name=".activities.CarrierVoicemailActionActivity"
             android:exported="false" android:excludeFromRecents="true" android:noHistory="true"
             android:theme="@style/Theme.Transparent" />

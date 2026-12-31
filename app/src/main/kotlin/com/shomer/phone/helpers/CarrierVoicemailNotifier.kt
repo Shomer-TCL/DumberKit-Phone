@@ -25,6 +25,8 @@ import com.shomer.phone.extensions.isOwnDefaultDialer
 import com.shomer.phone.receivers.CarrierVoicemailDismissReceiver
 import java.security.MessageDigest
 import java.util.UUID
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
 
 /** Carrier message-waiting-indicator notices, separate from missed calls and visual voicemail rows. */
 internal object CarrierVoicemailNotifier {
@@ -44,20 +46,36 @@ internal object CarrierVoicemailNotifier {
             context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage == context.packageName
     }.getOrDefault(false)
 
-    /** Even a genuine MWI must not select an unrelated/other-user connection service for a call. */
-    fun isOwnSimIdentity(account: PhoneAccountHandle): Boolean =
-        account.userHandle == Process.myUserHandle() &&
-            account.componentName.packageName in phonePackages &&
-            account.id.isNotBlank() && account.id.length <= 512
+    /** Exact existing checks with redacted reasons; policy remains identical. */
+    fun identityRejection(account: PhoneAccountHandle): Event? = when {
+        account.userHandle != Process.myUserHandle() -> Event.ACCOUNT_WRONG_USER
+        account.componentName.packageName !in phonePackages -> Event.ACCOUNT_WRONG_PACKAGE
+        account.id.isBlank() || account.id.length > 512 -> Event.ACCOUNT_INVALID_ID
+        else -> null
+    }
+
+    fun isOwnSimIdentity(account: PhoneAccountHandle): Boolean = identityRejection(account) == null
 
     @SuppressLint("MissingPermission")
+    fun knownSimRejection(context: Context, account: PhoneAccountHandle, forCall: Boolean = false): Event? {
+        identityRejection(account)?.let { return it }
+        return try {
+            val telecom = context.getSystemService(TelecomManager::class.java) ?: return Event.ACCOUNT_QUERY_ERROR
+            val phone = telecom.getPhoneAccount(account) ?: return Event.ACCOUNT_NOT_REGISTERED
+            when {
+                !phone.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) -> Event.ACCOUNT_NOT_SIM
+                forCall && (!phone.isEnabled || account !in telecom.callCapablePhoneAccounts) -> Event.ACCOUNT_NOT_REGISTERED
+                else -> null
+            }
+        } catch (_: SecurityException) {
+            Event.ACCOUNT_QUERY_DENIED
+        } catch (_: Throwable) {
+            Event.ACCOUNT_QUERY_ERROR
+        }
+    }
+
     fun isKnownSim(context: Context, account: PhoneAccountHandle, forCall: Boolean = false): Boolean =
-        isOwnSimIdentity(account) && runCatching {
-            val telecom = context.getSystemService(TelecomManager::class.java) ?: return@runCatching false
-            val phone = telecom.getPhoneAccount(account) ?: return@runCatching false
-            phone.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) &&
-                (!forCall || phone.isEnabled && account in telecom.callCapablePhoneAccounts)
-        }.getOrDefault(false)
+        knownSimRejection(context, account, forCall) == null
 
     /** Only a PendingIntent created by an installed system telephony service for this user. */
     fun trustedAction(context: Context, action: PendingIntent?): PendingIntent? = runCatching {
@@ -117,14 +135,21 @@ internal object CarrierVoicemailNotifier {
      * The internal debug fixture exercises this publisher directly, never as a production broadcast. */
     fun publish(context: Context, account: PhoneAccountHandle, count: Int, refresh: Boolean,
                 persistent: Boolean, systemAction: PendingIntent?, opensSettings: Boolean) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: run {
+            Diag.record(context, Event.PUBLISH_ERROR)
+            return
+        }
         val tag = tag(account)
         val saved = prefs(context)
         val decision = CarrierVoicemailPolicy.decision(count, refresh, saved.getBoolean(dismissedKey(tag), false))
-        if (decision == CarrierVoicemailPolicy.Decision.IGNORE) return
+        if (decision == CarrierVoicemailPolicy.Decision.IGNORE) {
+            Diag.record(context, Event.PUBLISH_IGNORED)
+            return
+        }
         if (decision == CarrierVoicemailPolicy.Decision.CLEAR) {
             manager.cancel(tag, NOTIFICATION_ID)
             saved.edit().remove(tokenKey(tag)).remove(dismissedKey(tag)).apply()
+            Diag.record(context, Event.PUBLISH_CLEAR)
             return
         }
         val token = if (decision == CarrierVoicemailPolicy.Decision.POST_REFRESH)
@@ -171,7 +196,15 @@ internal object CarrierVoicemailNotifier {
             .setContentIntent(PendingIntent.getActivity(context, 0, click, flags))
             .setDeleteIntent(PendingIntent.getBroadcast(context, 0, delete, flags))
         saved.edit().putString(tokenKey(tag), token).putBoolean(dismissedKey(tag), false).apply()
+        // Record notification state without changing it. A successful notify() return does not prove a visible card.
+        runCatching {
+            if (!manager.areNotificationsEnabled()) Diag.record(context, Event.NOTIFICATIONS_DISABLED)
+            if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE)
+                Diag.record(context, Event.CHANNEL_BLOCKED)
+        }
+        Diag.record(context, Event.PUBLISH_ATTEMPT)
         manager.notify(tag, NOTIFICATION_ID, builder().setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(builder().build()).build())
+        Diag.record(context, Event.PUBLISH_RETURNED)
     }
 }
