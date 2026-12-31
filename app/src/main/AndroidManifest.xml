@@ -53,6 +53,10 @@
         android:protectionLevel="signature|privileged" />
 
     <queries>
+        <!-- Validate the creator of voicemail PendingIntents without broad package visibility. -->
+        <package android:name="com.android.phone" />
+        <package android:name="com.tct.phone" />
+        <package android:name="com.android.server.telecom" />
         <package android:name="com.shomer.contacts.debug" />
         <package android:name="com.shomer.contacts" />
 
@@ -307,6 +311,19 @@
         </receiver>
 
         <receiver android:name=".receivers.MissedCallDismissReceiver" android:exported="false" />
+        <!-- Traditional carrier message-waiting indicator; Android sends this to the default dialer.
+             Sender must be telephony/Telecom privileged; the action is also Android-protected. -->
+        <receiver android:name=".receivers.CarrierVoicemailReceiver"
+            android:exported="true" android:permission="android.permission.MODIFY_PHONE_STATE">
+            <intent-filter>
+                <action android:name="android.telephony.action.SHOW_VOICEMAIL_NOTIFICATION" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".receivers.CarrierVoicemailDismissReceiver" android:exported="false" />
+        <activity android:name=".activities.CarrierVoicemailActionActivity"
+            android:exported="false" android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@style/Theme.Transparent" />
+
 
         <receiver
             android:name=".receivers.ScreenOffAdminReceiver"

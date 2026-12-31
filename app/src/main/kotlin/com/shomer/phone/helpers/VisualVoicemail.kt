@@ -129,11 +129,13 @@ object VisualVoicemail {
     }.getOrDefault(false)
 
     /** Dials the voicemail number of the SIM (the same as holding 1). */
-    fun callVoicemail(context: Context): Boolean {
+    fun callVoicemail(context: Context, account: android.telecom.PhoneAccountHandle? = null): Boolean {
         if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) return false
         return try {
             val telecomManager = context.getSystemService(TelecomManager::class.java)
-            telecomManager.placeCall(Uri.fromParts(PhoneAccount.SCHEME_VOICEMAIL, "", null), Bundle())
+            telecomManager.placeCall(Uri.fromParts(PhoneAccount.SCHEME_VOICEMAIL, "", null), Bundle().apply {
+                if (account != null) putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, account)
+            })
             true
         } catch (e: Exception) {
             false

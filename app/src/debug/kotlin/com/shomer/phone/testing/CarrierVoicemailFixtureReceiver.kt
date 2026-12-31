@@ -1,0 +1,99 @@
+package com.shomer.phone.testing
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.telecom.PhoneAccountHandle
+import android.telephony.TelephonyManager
+import com.shomer.phone.helpers.CarrierVoicemailNotifier as Notice
+import com.shomer.phone.receivers.CarrierVoicemailReceiver
+
+/** Debug, disposable emulator fixture only. Synthetic events enter the internal publisher directly.
+ * It never spoofs Android's carrier broadcast or sends the content/calling PendingIntent. */
+class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        try {
+            check(context.packageName.endsWith(".debug") && Build.VERSION.SDK_INT == 30 &&
+                (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish" || Build.FINGERPRINT.contains("generic")))
+            val cmd = intent.getStringExtra("scenario") ?: error("missing scenario")
+            val account = PhoneAccountHandle(ComponentName("com.android.phone",
+                "com.android.services.telephony.TelephonyConnectionService"), "fixture-sim-1")
+            val second = PhoneAccountHandle(account.componentName, "fixture-sim-2")
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            fun notice(sim: PhoneAccountHandle) = manager.activeNotifications.firstOrNull {
+                it.id == Notice.NOTIFICATION_ID && it.tag == Notice.tag(sim)
+            }
+            fun title(sim: PhoneAccountHandle) =
+                notice(sim)?.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            fun event(sim: PhoneAccountHandle, count: Int, refresh: Boolean = false, persistent: Boolean = false) =
+                Notice.publish(context, sim, count, refresh, persistent, null, false)
+            when (cmd) {
+                "reset" -> {
+                    check(Notice.isDefault(context))
+                    Notice.cancelOwn(context)
+                    manager.deleteNotificationChannel(Notice.CHANNEL_ID)
+                    // Wrong package-created operation is rejected, and unregistered account does not pass the real receiver.
+                    val badAction = PendingIntent.getBroadcast(context, 77, Intent(context, CarrierVoicemailFixtureReceiver::class.java),
+                        PendingIntent.FLAG_IMMUTABLE)
+                    check(Notice.trustedAction(context, badAction) == null)
+                    check(!Notice.isKnownSim(context, account))
+                    // Direct in-process call, not a broadcast: receiver must reject the unregistered test account.
+                    CarrierVoicemailReceiver().onReceive(context, Intent(TelephonyManager.ACTION_SHOW_VOICEMAIL_NOTIFICATION)
+                        .putExtra(TelephonyManager.EXTRA_PHONE_ACCOUNT_HANDLE, account)
+                        .putExtra(TelephonyManager.EXTRA_NOTIFICATION_COUNT, 3))
+                    check(notice(account) == null)
+                }
+                "post" -> { check(Notice.isDefault(context)); event(account, -1); event(second, 4) }
+                "assert_post" -> {
+                    check(title(account) == "New voicemail" && notice(account)?.notification?.number == 0)
+                    check(title(second) == "4 new voicemails" && notice(second)?.notification?.number == 4)
+                    check(notice(account)?.isClearable == true && notice(second)?.isClearable == true)
+                    val channel = manager.getNotificationChannel(Notice.CHANNEL_ID)
+                    check(channel != null && !channel.canShowBadge() && channel.importance == NotificationManager.IMPORTANCE_DEFAULT)
+                    // New carrier event should replace only this account; remember the old delete action for stale test.
+                    previousDelete = notice(account)?.notification?.deleteIntent
+                    check(previousDelete != null)
+                    event(account, 2)
+                }
+                "stale" -> {
+                    check(title(account) == "2 new voicemails")
+                    previousDelete?.send() ?: error("missing stale delete fixture")
+                }
+                "dismiss" -> {
+                    check(title(second) == "4 new voicemails")
+                    // This refresh proves the stale delete did not mark the current card dismissed.
+                    event(account, 2, true)
+                    check(title(account) == "2 new voicemails")
+                    // Simulate a genuine dismissal using the notification's actual private PendingIntent.
+                    notice(account)?.notification?.deleteIntent?.send() ?: error("missing delete intent")
+                    manager.cancel(Notice.tag(account), Notice.NOTIFICATION_ID)
+                }
+                "refresh" -> { event(account, 2, true); event(second, 0) }
+                "assert_refresh" -> {
+                    check(notice(account) == null && notice(second) == null)
+                    event(account, 3, persistent = true)
+                }
+                "persistent" -> {
+                    check(title(account) == "3 new voicemails" && notice(account)?.isClearable == false)
+                    event(account, 0)
+                }
+                "clear" -> { check(notice(account) == null); Notice.cancelOwn(context) }
+                else -> error("unknown scenario")
+            }
+            resultData = "PASS $cmd carrier voicemail fixture"
+            resultCode = 1
+        } catch (e: Throwable) {
+            resultData = "FAILED: ${e.javaClass.simpleName}: ${e.message}"
+            resultCode = 0
+        }
+    }
+
+    companion object {
+        private var previousDelete: PendingIntent? = null
+    }
+}

@@ -64,6 +64,12 @@ if [[ -n ${QA_INPUTS:-} ]]; then
       adb shell pm disable-user --user 0 com.android.dialer || true
       SHOMER_MISSED_GROUP="$SHOMER_CHECKS" python3 tools/ci/missed_calls_smoke.py
       ;;
+    voicemail)
+      # Synthetic internal debug publisher only; no USSD, carrier MWI spoof, dialing, or real voicemail.
+      adb install -g "$QA_INPUTS/debug.apk"
+      adb shell cmd role add-role-holder android.app.role.DIALER com.shomer.phone.debug
+      python3 tools/ci/voicemail_smoke.py
+      ;;
     copies)
       adb install -g "$QA_INPUTS/debug.apk"
       python3 tools/ci/phone_copies.py

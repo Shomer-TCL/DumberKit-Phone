@@ -9,13 +9,13 @@ BUILD = "Build Phone QA APKs and fixtures once"
 NATIVE = "Android 11 / "
 PARTIAL = ["features-debug", "features-debug-fake-line", "features-release"]
 FULL = PARTIAL + ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies",
-                  "public-details-joint", "message-key"]
+                  "public-details-joint", "message-key", "voicemail"]
 SKIPPED_MATRIX = NATIVE + "${{ matrix.group }}"
 
 
 def verify(jobs, plan, features_only, old_tag, run, head):
     expected = (PARTIAL if features_only else FULL) + (["features-old"] if old_tag else [])
-    assert len(FULL) == 10 and plan == expected, (plan, expected)
+    assert len(FULL) == 11 and plan == expected, (plan, expected)
     required = {BUILD, *(NATIVE + name for name in expected)}
     latest = {}
     for job in jobs:

@@ -1,3 +1,8 @@
+## 0.1.18
+
+- Carrier voicemail notifications now handle Android's protected message-waiting indicator separately from missed calls and visual voicemail. New, unknown-count, cleared and per-SIM notices use a dedicated, no-badge notification channel and the original telephony action.
+- A notification opens only after an explicit user tap, with the current default dialer and SIM revalidated. Silent refreshes do not resurrect dismissed messages.
+
 ## 0.1.17
 
 - The dialed number now uses a full-width, flat underlined field, with no handset icon or enclosing card.

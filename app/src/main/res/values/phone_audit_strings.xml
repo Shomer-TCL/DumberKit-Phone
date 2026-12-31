@@ -12,4 +12,11 @@
     <string name="phone_voicemail_unavailable">Visual voicemail could not be accessed or updated.</string>
     <string name="phone_voicemail_request_sent">Requested voicemail audio. The carrier may take a moment.</string>
     <string name="phone_voicemail_delete_title">Delete this voicemail?</string>
+    <string name="port_carrier_voicemail_channel">Carrier voicemail</string>
+    <string name="port_carrier_voicemail_new">New voicemail</string>
+    <string name="port_carrier_voicemail_setup">Set up voicemail</string>
+    <plurals name="port_carrier_voicemail_many">
+        <item quantity="one">%d new voicemail</item>
+        <item quantity="other">%d new voicemails</item>
+    </plurals>
 </resources>
