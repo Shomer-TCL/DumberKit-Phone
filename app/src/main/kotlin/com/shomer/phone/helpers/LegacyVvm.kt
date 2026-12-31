@@ -2,6 +2,9 @@ package com.shomer.phone.helpers
 
 import android.annotation.SuppressLint
 import android.app.NotificationManager
+import android.os.Build
+import android.os.PersistableBundle
+import android.telephony.CarrierConfigManager
 import android.content.Context
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
@@ -21,12 +24,15 @@ internal object LegacyVvm {
     private fun manager(context: Context, account: PhoneAccountHandle) =
         context.getSystemService(TelephonyManager::class.java)?.createForPhoneAccountHandle(account)
 
+    private fun identifiedConfig(tm: TelephonyManager): PersistableBundle? =
+        tm.carrierConfig?.takeIf { Build.VERSION.SDK_INT < 29 || CarrierConfigManager.isConfigForIdentifiedCarrier(it) }
+
     private fun profile(context: Context, account: PhoneAccountHandle, tm: TelephonyManager): String? {
         if (!Notice.isDefault(context) || !Notice.isKnownSim(context, account, true)) return null
         // Never replace a different framework-selected carrier service.
         val owner = tm.visualVoicemailPackageName
         if (!owner.isNullOrBlank() && owner != context.packageName) return null
-        val config = tm.carrierConfig ?: return null
+        val config = identifiedConfig(tm) ?: return null
         val protocol = config.getString("vvm_type_string")
         return LegacyVvmPolicy.prefix(protocol, config.getBoolean("vvm_legacy_mode_enabled_bool"),
             config.getString("vvm_client_prefix_string"), tm.simOperator)
@@ -36,6 +42,8 @@ internal object LegacyVvm {
         if (!Notice.isDefault(context) || !Notice.isKnownSim(context, account, true)) return
         runCatching {
             val tm = manager(context, account) ?: return
+            // Config not yet loaded is not proof the carrier no longer supports VVM.
+            if (identifiedConfig(tm) == null) return
             val prefix = profile(context, account, tm)
             if (prefix == null) {
                 // This package's previous filter, if any, must not survive a carrier change.
@@ -70,6 +78,7 @@ internal object LegacyVvm {
         }
         runCatching {
             val accounts = context.getSystemService(TelecomManager::class.java)?.callCapablePhoneAccounts ?: return
+            if (accounts.isEmpty()) return // radio may still be initializing; onSimRemoved is the authoritative clear
             val tags = accounts.map(Notice::tag).toSet()
             val state = prefs(context)
             val stale = state.all.keys.map { it.substringBeforeLast('.') }
