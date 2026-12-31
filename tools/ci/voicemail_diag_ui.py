@@ -1,9 +1,10 @@
 """Actual Settings/D-pad/export and app-level foreground lifecycle, on wiped Android 11 only."""
 import os
 import re
+import shlex
 import sys
 import time
-from android_smoke import PACKAGE, shell, start, key, shows, wait_until, choose, resource
+from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resource, snapshot, bounds, resumed_activity
 
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 assert shell("getprop", "ro.build.version.sdk") == "30"
@@ -16,11 +17,32 @@ shell("am", "force-stop", PACKAGE)
 
 def open_settings():
     start("-n", PACKAGE + "/com.shomer.phone.activities.SettingsActivity")
-    wait_until("Phone settings", lambda ui: bool(resource(ui, "settings_voicemail_holder")) or shows(ui, "Settings"))
+    ui = wait_until("Phone settings or restored diagnostic Activity",
+                    lambda ui: bool(resource(ui, "settings_voicemail_holder")) or
+                    shows(ui, "Settings") or shows(ui, "OK: Refresh report"))
+    return shows(ui, "OK: Refresh report")
 
 def open_view(steps=65):
-    choose("Voicemail diagnostics", steps=steps)
-    wait_until("diagnostics", lambda ui: shows(ui, "OK: Refresh report") and shows(ui, "Export") and shows(ui, "Back"))
+    # The ordinary helper's label-height heuristic rejects a multiline Settings row. Use the
+    # exact real row resource and focus state rather than its label geometry; only physical keys.
+    seen = set()
+    for direction in ("DPAD_DOWN", "DPAD_UP"):
+        for _ in range(steps):
+            ui = snapshot()
+            rows = resource(ui, "settings_voicemail_diagnostics_holder")
+            for row in rows:
+                state = (row.get("focused"), row.get("selected"), row.get("focusable"))
+                if state not in seen:
+                    print("Diagnostic Settings row visible; focused/selected/focusable:", state, flush=True)
+                    seen.add(state)
+                if row.get("focused") == "true" or row.get("selected") == "true":
+                    key("DPAD_CENTER")
+                    wait_until("diagnostics", lambda ui: shows(ui, "OK: Refresh report") and shows(ui, "Export") and shows(ui, "Back"))
+                    print("PASS actual focused Settings row opened with OK", flush=True)
+                    return
+            key(direction)
+            time.sleep(.25)
+    raise AssertionError("Diagnostic Settings row was not focused by physical up/down; states " + repr(seen))
 
 def export():
     before = set(shell("ls", "/sdcard/Download").splitlines())
@@ -31,7 +53,7 @@ def export():
         after = set(shell("ls", "/sdcard/Download").splitlines()) - before
         names = sorted(x for x in after if x.startswith(FILE_PREFIX) and x.endswith(".txt"))
         if names:
-            report = shell("cat", "/sdcard/Download/" + names[-1]).strip()
+            report = shell("cat", shlex.quote("/sdcard/Download/" + names[-1])).strip()
             if "Latest 64 event categories" in report: break
         time.sleep(1)
     for k in ("Phone 0.1.19 voicemail diagnostics", "Phone UI session: open",
@@ -60,16 +82,22 @@ if sys.argv[1] == "debug":
 # Ordinary internal activity transition must not create a new observer or close the session.
 key("SOFT_RIGHT")
 wait_until("settings restored", lambda ui: shows(ui, "Voicemail diagnostics"))
-open_view(steps=15)
+open_view()
 same_session = export()
 assert count(same_session, "FOREGROUND_OPEN") == count(first_report, "FOREGROUND_OPEN"), same_session
 assert count(same_session, "OBSERVER_STARTED") == count(first_report, "OBSERVER_STARTED"), same_session
 assert count(same_session, "FOREGROUND_CLOSE") == count(first_report, "FOREGROUND_CLOSE"), same_session
 # Reopen after leaving all Phone UI; prior receiver evidence and lifecycle stop must remain in local prefs.
 key("HOME")
-time.sleep(2)
-open_settings()
-open_view()
+deadline = time.monotonic() + 15
+while PACKAGE in resumed_activity() and time.monotonic() < deadline:
+    time.sleep(.3)
+assert PACKAGE not in resumed_activity(), "Phone did not leave foreground after Home"
+time.sleep(1.5)
+if not open_settings():
+    open_view()
+else:
+    print("Resumed existing diagnostic viewer after Home", flush=True)
 time.sleep(1)
 after_home = export()
 assert count(after_home, "FOREGROUND_CLOSE") >= count(same_session, "FOREGROUND_CLOSE") + 1, after_home
