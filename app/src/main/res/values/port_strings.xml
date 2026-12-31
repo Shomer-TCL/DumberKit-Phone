@@ -163,7 +163,7 @@
     <string name="port_voicemail_call">Call voicemail</string>
     <string name="port_voicemail_count">%1$d voicemails, %2$d new</string>
     <string name="port_voicemail_empty">No voicemails</string>
-    <string name="port_voicemail_not_offered">Visual voicemail isn\'t set up by your carrier; use Call voicemail</string>
+    <string name="port_voicemail_not_offered">Visual voicemail isn\'t set up on this phone; use Call voicemail</string>
     <string name="port_voicemail_new">New</string>
     <string name="port_voicemail_mark_heard">Mark as heard</string>
     <string name="port_voicemail_downloading">Not downloaded yet; asked the carrier for it, try again in a moment</string>

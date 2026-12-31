@@ -14,9 +14,8 @@ import android.telecom.TelecomManager
 import com.shomer.phone.R
 
 /**
- * Visual voicemail: the voicemails Android's voicemail store holds. The carrier's visual voicemail service (a part
- * of Android that talks to the carrier over mobile data) fills it; many carriers and prepaid plans don't offer it,
- * and then the list stays empty and calling voicemail is the way to hear messages.
+ * Reads Android's voicemail provider. A separate provisioned carrier mailbox client must populate the provider.
+ * An empty or unavailable provider by itself is not evidence that the carrier cannot support visual voicemail.
  */
 object VisualVoicemail {
     data class Voicemail(
@@ -27,7 +26,8 @@ object VisualVoicemail {
         val isRead: Boolean,
         val hasContent: Boolean,
         val transcription: String,
-        val sourcePackage: String
+        val sourcePackage: String,
+        internal val identity: ProviderVoicemailIdentity
     ) {
         val uri: Uri get() = ContentUris.withAppendedId(VoicemailContract.Voicemails.CONTENT_URI, id)
     }
@@ -44,7 +44,10 @@ object VisualVoicemail {
             VoicemailContract.Voicemails.IS_READ,
             VoicemailContract.Voicemails.HAS_CONTENT,
             VoicemailContract.Voicemails.TRANSCRIPTION,
-            VoicemailContract.Voicemails.SOURCE_PACKAGE
+            VoicemailContract.Voicemails.SOURCE_PACKAGE,
+            VoicemailContract.Voicemails.SOURCE_DATA,
+            VoicemailContract.Voicemails.PHONE_ACCOUNT_COMPONENT_NAME,
+            VoicemailContract.Voicemails.PHONE_ACCOUNT_ID
         )
         val result = ArrayList<Voicemail>()
         checkNotNull(context.contentResolver.query(
@@ -64,7 +67,9 @@ object VisualVoicemail {
                             isRead = cursor.getInt(4) == 1,
                             hasContent = cursor.getInt(5) == 1,
                             transcription = cursor.getString(6) ?: "",
-                            sourcePackage = cursor.getString(7) ?: ""
+                            sourcePackage = cursor.getString(7) ?: "",
+                            identity = ProviderVoicemailIdentity(cursor.getLong(2), cursor.getString(1),
+                                cursor.getString(7), cursor.getString(8), cursor.getString(9), cursor.getString(10))
                         )
                     )
                 }
@@ -103,21 +108,22 @@ object VisualVoicemail {
     }
 
     private fun hasExactIdentity(context: Context, voicemail: Voicemail): Boolean =
-        context.contentResolver.query(voicemail.uri,
-            arrayOf(VoicemailContract.Voicemails.DATE, VoicemailContract.Voicemails.NUMBER,
-                VoicemailContract.Voicemails.SOURCE_PACKAGE), null, null, null)?.use {
-            it.moveToFirst() && it.getLong(0) == voicemail.date && it.getString(1).orEmpty() == voicemail.number &&
-                it.getString(2).orEmpty() == voicemail.sourcePackage
-        } == true
+        voicemail.identity.selection().let { match ->
+            context.contentResolver.query(voicemail.uri,
+                arrayOf(VoicemailContract.Voicemails._ID), match.clause, match.arguments, null)?.use {
+                it.moveToFirst() && it.getLong(0) == voicemail.id
+            } == true
+        }
 
     fun markRead(context: Context, voicemail: Voicemail): Boolean = runCatching {
-        if (!hasExactIdentity(context, voicemail)) return false
+        val match = voicemail.identity.selection()
         val values = ContentValues().apply { put(VoicemailContract.Voicemails.IS_READ, 1) }
-        context.contentResolver.update(voicemail.uri, values, null, null) == 1
+        context.contentResolver.update(voicemail.uri, values, match.clause, match.arguments) == 1
     }.getOrDefault(false)
 
     fun delete(context: Context, voicemail: Voicemail): Boolean = runCatching {
-        hasExactIdentity(context, voicemail) && context.contentResolver.delete(voicemail.uri, null, null) == 1
+        val match = voicemail.identity.selection()
+        context.contentResolver.delete(voicemail.uri, match.clause, match.arguments) == 1
     }.getOrDefault(false)
 
     /** Target only the recorded voicemail source; no unscoped broadcast on missing source. */
