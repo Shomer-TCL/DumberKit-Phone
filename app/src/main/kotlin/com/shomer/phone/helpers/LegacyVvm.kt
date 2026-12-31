@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
-import android.telephony.CarrierConfigManager
 import android.telephony.TelephonyManager
 import android.telephony.VisualVoicemailSmsFilterSettings
 import android.telephony.VisualVoicemailSms
@@ -41,7 +40,14 @@ internal object LegacyVvm {
                 // This package's previous filter, if any, must not survive a carrier change.
                 if (prefs(context).getBoolean(Notice.tag(account) + ".registered", false)) {
                     tm.setVisualVoicemailSmsFilterSettings(null)
-                    remove(context, account)
+                    val tag = Notice.tag(account)
+                    val state = prefs(context)
+                    val mwi = state.getInt("$tag.mwi", 0)
+                    val vvm = state.getInt("$tag.vvm", 0)
+                    state.edit().remove("$tag.vvm").remove("$tag.registered").apply()
+                    if (vvm != 0 && LegacyVvmPolicy.merge(mwi, vvm) != mwi) {
+                        Notice.publish(context, account, mwi, true, mwi != 0 && Notice.persistent(context, account), null, false)
+                    }
                 }
                 record(context, Event.VVM_PROFILE_UNSUPPORTED)
                 return
@@ -58,7 +64,7 @@ internal object LegacyVvm {
 
     fun registerAll(context: Context) {
         if (!Notice.isDefault(context)) {
-            clear(context)
+            if (Diag.roleHeld(context) == false || Diag.telecomDefault(context) == false) clear(context)
             return
         }
         runCatching {

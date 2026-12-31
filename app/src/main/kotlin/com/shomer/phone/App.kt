@@ -94,6 +94,9 @@ class App : FossifyApp() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 PhoneTaskScreens.resumed(activity)
+                if (activity is com.shomer.phone.activities.MainActivity) {
+                    com.shomer.phone.helpers.LegacyVvm.registerAll(this@App)
+                }
                 // keys only: touches are ignored in every screen of the app
                 activity.ignoreTouches()
                 // Commons' screens we can't change directly: clear focus highlight and a focused first row
