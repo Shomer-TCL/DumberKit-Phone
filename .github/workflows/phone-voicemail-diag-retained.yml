@@ -61,7 +61,7 @@ jobs:
           key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
       - name: Install missing emulator dependencies
         run: sdkmanager 'emulator' 'system-images;android-30;default;x86_64'
-      - name: Exercise exact retained debug and optimized APKs with corrected keypad test
+      - name: Exercise exact retained debug and optimized APKs with corrected keypad and Android task-restoration test
         run: bash tools/ci/android-e2e.sh
       - name: Keep focused diagnostics
         if: always()

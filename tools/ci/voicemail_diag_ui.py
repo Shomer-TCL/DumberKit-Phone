@@ -3,7 +3,7 @@ import os
 import re
 import sys
 import time
-from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resource, snapshot, bounds
+from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resource, snapshot, bounds, resumed_activity
 
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 assert shell("getprop", "ro.build.version.sdk") == "30"
@@ -16,7 +16,10 @@ shell("am", "force-stop", PACKAGE)
 
 def open_settings():
     start("-n", PACKAGE + "/com.shomer.phone.activities.SettingsActivity")
-    wait_until("Phone settings", lambda ui: bool(resource(ui, "settings_voicemail_holder")) or shows(ui, "Settings"))
+    ui = wait_until("Phone settings or restored diagnostic Activity",
+                    lambda ui: bool(resource(ui, "settings_voicemail_holder")) or
+                    shows(ui, "Settings") or shows(ui, "OK: Refresh report"))
+    return shows(ui, "OK: Refresh report")
 
 def open_view(steps=65):
     # The ordinary helper's label-height heuristic rejects a multiline Settings row. Use the
@@ -85,9 +88,15 @@ assert count(same_session, "OBSERVER_STARTED") == count(first_report, "OBSERVER_
 assert count(same_session, "FOREGROUND_CLOSE") == count(first_report, "FOREGROUND_CLOSE"), same_session
 # Reopen after leaving all Phone UI; prior receiver evidence and lifecycle stop must remain in local prefs.
 key("HOME")
-time.sleep(2)
-open_settings()
-open_view()
+deadline = time.monotonic() + 15
+while PACKAGE in resumed_activity() and time.monotonic() < deadline:
+    time.sleep(.3)
+assert PACKAGE not in resumed_activity(), "Phone did not leave foreground after Home"
+time.sleep(1.5)
+if not open_settings():
+    open_view()
+else:
+    print("Resumed existing diagnostic viewer after Home", flush=True)
 time.sleep(1)
 after_home = export()
 assert count(after_home, "FOREGROUND_CLOSE") >= count(same_session, "FOREGROUND_CLOSE") + 1, after_home
