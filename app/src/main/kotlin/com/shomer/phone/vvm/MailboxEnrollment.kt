@@ -1,6 +1,14 @@
 package com.shomer.phone.vvm
 
+import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.telephony.SmsManager
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
@@ -31,7 +39,7 @@ import javax.crypto.spec.GCMParameterSpec
 /** The protected carrier callback may supply credentials, but does not give permission to authenticate. */
 @SuppressLint("MissingPermission")
 internal object MailboxEnrollment {
-    enum class Status { NONE, WAITING, NO_RESPONSE, NEEDS_SETUP, UNVERIFIED_SERVER, INVALID_RESPONSE, ACCOUNT_UNVERIFIED, REVIEW_HOST, APPROVED }
+    enum class Status { NONE, WAITING, NO_RESPONSE, SEND_FAILED, NEEDS_SETUP, UNVERIFIED_SERVER, INVALID_RESPONSE, ACCOUNT_UNVERIFIED, REVIEW_HOST, APPROVED }
     private const val STORE = "shomer_vvm_mailbox"
     private const val KEY_PREFIX = "shomer_vvm3_"
     private fun prefs(c: Context) = c.getSharedPreferences(STORE, Context.MODE_PRIVATE)
@@ -82,6 +90,9 @@ internal object MailboxEnrollment {
     @Synchronized
     fun requestStatus(c: Context, a: PhoneAccountHandle): Boolean {
         val tm = manager(c, a) ?: return false
+        if (c.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            Diag.record(c, Event.MAILBOX_SMS_PERMISSION_DENIED); return false
+        }
         val t = tag(a)
         val p = prefs(c)
         val currentBoot = boot(c)
@@ -92,16 +103,42 @@ internal object MailboxEnrollment {
         // Do not silently re-enroll or overwrite approved credentials.
         if (load(c, a) != null) return false
         val fingerprint = fingerprintText(c, a) ?: return false
-        if (!p.edit().putLong("$t.pending", now).putInt("$t.boot", currentBoot)
+        val nonce = java.util.UUID.randomUUID().toString()
+        if (!p.edit().putString("$t.send_nonce", nonce).putLong("$t.pending", now).putInt("$t.boot", currentBoot)
                 .putString("$t.profile", fingerprint).remove("$t.result").remove("$t.approved").remove("$t.scope").remove("$t.encrypted").commit()) return false
         return runCatching {
             Diag.record(c, Event.MAILBOX_STATUS_REQUESTED)
-            tm.sendVisualVoicemailSms("900080006200", 0, "STATUS", null)
+            val sent = PendingIntent.getBroadcast(c, 0, Intent(c, MailboxStatusSentReceiver::class.java)
+                .setAction("com.shomer.phone.VVM_STATUS_SENT")
+                .setData(Uri.parse("shomer-vvm-result:$nonce"))
+                .putExtra("account", a), PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
+            tm.sendVisualVoicemailSms("900080006200", 0, "STATUS", sent)
+            Diag.record(c, Event.MAILBOX_SMS_SUBMITTED)
             true
         }.getOrElse {
             Diag.record(c, Event.MAILBOX_STATUS_REQUEST_FAILED)
-            p.edit().remove("$t.pending").remove("$t.boot").commit(); false
+            Diag.record(c, if (it is SecurityException) Event.MAILBOX_SMS_SECURITY_DENIED else Event.MAILBOX_SMS_SEND_FAILED)
+            p.edit().remove("$t.pending").remove("$t.boot").remove("$t.send_nonce").putString("$t.result", Status.SEND_FAILED.name).commit(); false
         }
+    }
+
+    /** Private one-shot PendingIntent, matched to the current selected SIM and request. */
+    @Synchronized
+    fun onStatusSent(c: Context, a: PhoneAccountHandle, nonce: String, result: Int) {
+        val t = tag(a); val p = prefs(c)
+        if (p.getString("$t.send_nonce", null) != nonce) return
+        if (!p.edit().remove("$t.send_nonce").commit()) return
+        if (p.getString("$t.profile", null) != fingerprintText(c, a) || p.getInt("$t.boot", -2) != boot(c) ||
+            !VvmMailboxPolicy.eligible(t, t, SystemClock.elapsedRealtime(), p.getLong("$t.pending", -1))) return
+        if (result == Activity.RESULT_OK) { Diag.record(c, Event.MAILBOX_SMS_SENT); return }
+        Diag.record(c, Event.MAILBOX_STATUS_REQUEST_FAILED)
+        Diag.record(c, when (result) {
+            SmsManager.RESULT_ERROR_NO_SERVICE -> Event.MAILBOX_SMS_NO_SERVICE
+            SmsManager.RESULT_ERROR_RADIO_OFF -> Event.MAILBOX_SMS_RADIO_OFF
+            SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> Event.MAILBOX_SMS_LIMIT
+            else -> Event.MAILBOX_SMS_SEND_FAILED
+        })
+        p.edit().remove("$t.pending").remove("$t.boot").putString("$t.result", Status.SEND_FAILED.name).commit()
     }
 
     @Synchronized
@@ -131,14 +168,20 @@ internal object MailboxEnrollment {
                 Status.UNVERIFIED_SERVER -> Event.MAILBOX_STATUS_UNVERIFIED_SERVER
                 else -> Event.MAILBOX_STATUS_INVALID
             })
-            p.edit().remove("$t.pending").remove("$t.boot").putString("$t.result", status.name).commit()
+            p.edit().remove("$t.pending").remove("$t.boot").remove("$t.send_nonce").putString("$t.result", status.name).commit()
             return
         }
         // The carrier may send a valid STATUS format with someone else's mailbox identity.
         // Confirm exact selected line from the framework before storing any credentials.
-        if (!subscriberMatches(c, a, credentials.username)) {
+        val match = subscriberMatch(c, a, credentials.username)
+        if (match != VvmMailboxPolicy.LineMatch.MATCH) {
             Diag.record(c, Event.MAILBOX_STATUS_UNVERIFIED_LINE)
-            p.edit().remove("$t.pending").remove("$t.boot").putString("$t.result", Status.ACCOUNT_UNVERIFIED.name).commit()
+            Diag.record(c, when (match) {
+                VvmMailboxPolicy.LineMatch.UNAVAILABLE -> Event.MAILBOX_STATUS_LINE_UNAVAILABLE
+                VvmMailboxPolicy.LineMatch.CONFLICT -> Event.MAILBOX_STATUS_LINE_CONFLICT
+                else -> Event.MAILBOX_STATUS_LINE_MISMATCH
+            })
+            p.edit().remove("$t.pending").remove("$t.boot").remove("$t.send_nonce").putString("$t.result", Status.ACCOUNT_UNVERIFIED.name).commit()
             return
         }
         // STATUS does not authenticate its origin. Save encrypted pending credentials only;
@@ -147,15 +190,15 @@ internal object MailboxEnrollment {
         Diag.record(c, if (saved) Event.MAILBOX_STATUS_ACCEPTED else Event.MAILBOX_CREDENTIAL_STORE_FAILED)
     }
 
-    private fun subscriberMatches(c: Context, a: PhoneAccountHandle, username: String): Boolean {
-        val tm = manager(c, a) ?: return false
+    private fun subscriberMatch(c: Context, a: PhoneAccountHandle, username: String): VvmMailboxPolicy.LineMatch {
+        val tm = manager(c, a) ?: return VvmMailboxPolicy.LineMatch.UNAVAILABLE
         val account = runCatching { c.getSystemService(TelecomManager::class.java)?.getPhoneAccount(a) }.getOrNull()
         val numbers = listOfNotNull(
             account?.subscriptionAddress?.takeIf { it.scheme == "tel" }?.schemeSpecificPart,
             account?.address?.takeIf { it.scheme == "tel" }?.schemeSpecificPart,
             runCatching { tm.line1Number }.getOrNull()
         )
-        return VvmMailboxPolicy.subscriberMatches(username, numbers)
+        return VvmMailboxPolicy.lineMatch(username, numbers)
     }
 
     private fun save(c: Context, a: PhoneAccountHandle, v: VvmMailboxPolicy.Credentials): Boolean {
@@ -177,7 +220,7 @@ internal object MailboxEnrollment {
             val blob = Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
             val t = tag(a)
             prefs(c).edit().putString("$t.encrypted", blob)
-                .remove("$t.pending").remove("$t.boot").remove("$t.approved").remove("$t.result")
+                .remove("$t.pending").remove("$t.boot").remove("$t.send_nonce").remove("$t.approved").remove("$t.result")
                 .putString("$t.scope", java.util.UUID.randomUUID().toString().replace("-", "")).commit()
         } finally { raw.fill(0) }
     }
@@ -204,14 +247,20 @@ internal object MailboxEnrollment {
         } finally { raw.fill(0) }
     }.getOrNull()
 
+    @Synchronized
     fun status(c: Context, a: PhoneAccountHandle): Status {
         if (manager(c, a) == null) return Status.NONE
         val t = tag(a)
         val p = prefs(c)
         val v = load(c, a)
         if (v != null) return if (p.getString("$t.approved", null) == v.host) Status.APPROVED else Status.REVIEW_HOST
-        if (p.contains("$t.pending")) return if (p.getInt("$t.boot", -2) == boot(c) &&
-            VvmMailboxPolicy.eligible(t, t, SystemClock.elapsedRealtime(), p.getLong("$t.pending", -1))) Status.WAITING else Status.NO_RESPONSE
+        if (p.contains("$t.pending")) {
+            if (p.getInt("$t.boot", -2) == boot(c) &&
+                VvmMailboxPolicy.eligible(t, t, SystemClock.elapsedRealtime(), p.getLong("$t.pending", -1))) return Status.WAITING
+            if (p.edit().remove("$t.pending").remove("$t.boot").remove("$t.send_nonce").putString("$t.result", Status.NO_RESPONSE.name).commit())
+                Diag.record(c, Event.MAILBOX_STATUS_TIMEOUT)
+            return Status.NO_RESPONSE
+        }
         return runCatching { Status.valueOf(p.getString("$t.result", null) ?: Status.NONE.name) }.getOrDefault(Status.NONE)
     }
 
@@ -233,7 +282,7 @@ internal object MailboxEnrollment {
 
     fun approved(c: Context, a: PhoneAccountHandle): VvmMailboxPolicy.Credentials? {
         val v = load(c, a) ?: return null
-        if (!subscriberMatches(c, a, v.username)) return null
+        if (subscriberMatch(c, a, v.username) != VvmMailboxPolicy.LineMatch.MATCH) return null
         return v.takeIf { prefs(c).getString("${tag(a)}.approved", null) == it.host }
     }
 
@@ -241,7 +290,7 @@ internal object MailboxEnrollment {
     fun forget(c: Context, a: PhoneAccountHandle) {
         val t = tag(a)
         val scope = prefs(c).getString("$t.scope", null)
-        prefs(c).edit().remove("$t.pending").remove("$t.boot").remove("$t.approved").remove("$t.encrypted").remove("$t.scope").remove("$t.profile").remove("$t.result").commit()
+        prefs(c).edit().remove("$t.pending").remove("$t.boot").remove("$t.send_nonce").remove("$t.approved").remove("$t.encrypted").remove("$t.scope").remove("$t.profile").remove("$t.result").commit()
         runCatching { keyStore().deleteEntry(alias(a)) }
         // Clear only downloaded cache of this source; no network or server deletion.
         if (scope != null) {
@@ -264,5 +313,17 @@ internal object MailboxEnrollment {
             MailboxMutationJournal.revoke(c, scopes)
             Thread { runCatching { MailboxProvider.purgeLocal(c.applicationContext, scopes) } }.start()
         }
+    }
+}
+
+/** Not exported; only the exact immutable one-shot PendingIntent can report an SMS result. */
+class MailboxStatusSentReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != "com.shomer.phone.VVM_STATUS_SENT" || intent.data?.scheme != "shomer-vvm-result") return
+        val nonce = intent.data?.schemeSpecificPart ?: return
+        if (!Regex("[0-9a-f-]{36}").matches(nonce)) return
+        @Suppress("DEPRECATION")
+        val account = intent.getParcelableExtra<PhoneAccountHandle>("account") ?: return
+        runCatching { MailboxEnrollment.onStatusSent(context, account, nonce, resultCode) }
     }
 }

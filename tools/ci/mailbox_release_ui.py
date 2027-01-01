@@ -3,6 +3,9 @@ import time
 from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resource, snapshot
 assert PACKAGE == "com.shomer.phone"
 assert shell("getprop", "ro.build.version.sdk") == "30"
+# Platform sees the new requested permission on the exact optimized APK.
+assert "android.permission.SEND_SMS" in shell("dumpsys", "package", PACKAGE)
+# No real carrier operations on the emulator.
 shell("am", "force-stop", PACKAGE)
 start("-n", PACKAGE+"/com.shomer.phone.activities.SettingsActivity")
 for direction in ("DPAD_DOWN", "DPAD_UP"):

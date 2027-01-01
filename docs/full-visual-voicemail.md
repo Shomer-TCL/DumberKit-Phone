@@ -199,3 +199,10 @@ journal scope, then removes only those local fixtures. The actual optimized
 APK tests the Settings entry on an unsupported emulator without initiating
 a carrier operation. CI uses a temporary synthetic CA in the host JVM only;
 no private test certificate or production signing credential is retained.
+
+### 0.1.25 status-request review
+- Owner authorized SEND_SMS specifically for the existing VVM status operation. Android 11 PhoneInterfaceManager requires both the default visual-voicemail package and SEND_SMS for sendVisualVoicemailSmsForSubscriber; the old app declared neither SEND_SMS nor a sent callback. This explains the synchronous request failure on API 30.
+- TCL stock Vvm3MessageSender emits exactly STATUS using the account-specific OmtpMessageSender; verified stock config uses port 0 and destination 900080006200. No activation/deactivation commands, normal SMS API, PIN operations or new receiver privilege added.
+- Android 11 DefaultPermissionGrantPolicy includes SMS permissions for the default system dialer. Store 0.1.10 uses default PackageInstaller.SessionParams (Android 11 defaults to restricted-permission allowlisting). Existing user decisions still apply. If not granted, the request UI asks using the normal Android runtime permission dialog after explicit consent; no request when denied.
+- One private immutable one-shot sent PendingIntent, random request ID, selected SIM identity, current boot and bounded response window. Redacted result classification and timeout; no status content, numbers, credentials, tokens or exception messages exported. A late send result cannot override an accepted carrier reply or a newer request.
+- Full genuine carrier response, mailbox TLS and authentication cannot be reproduced by synthetic emulator; preserve conservative endpoint, account, credential and TLS validation rather than guessing or weakening it.

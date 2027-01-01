@@ -27,7 +27,7 @@ class MailboxSetupFixtureActivity : SimpleActivity() {
         }
         setContentView(result)
         val mode = intent.getStringExtra("mode")
-        check(mode in setOf("status", "review", "approved", "waiting", "disabled"))
+        check(mode in setOf("status", "review", "approved", "waiting", "disabled", "denied"))
         val account = PhoneAccountHandle(ComponentName("com.android.phone",
             "com.android.services.telephony.TelephonyConnectionService"), "fixture-only")
         val access = object : MailboxSetupAccess {
@@ -42,6 +42,7 @@ class MailboxSetupFixtureActivity : SimpleActivity() {
             }.also { exact(account) }
             override fun host(account: PhoneAccountHandle) = if (mode in setOf("review", "approved")) "fixture.imsvm.com" else null
             override fun approved(account: PhoneAccountHandle) = (mode == "approved").also { exact(account) }
+            override fun ensureSmsPermission(result: (Boolean) -> Unit) = result(mode != "denied")
             override fun request(account: PhoneAccountHandle): Boolean { exact(account); requests++; return true }
             override fun approve(account: PhoneAccountHandle, host: String): Boolean {
                 exact(account); check(host == "fixture.imsvm.com"); approvals++; return true

@@ -30,6 +30,14 @@ class VvmMailboxPolicyTest {
         assertFalse(VvmMailboxPolicy.subscriberMatches("unrecognized@fixture.test", listOf("5551234567")))
     }
 
+    @Test fun lineRejectionReasonsDoNotExposeIdentity() {
+        val user = "15551234567@fixture.test"
+        assertEquals(VvmMailboxPolicy.LineMatch.MATCH, VvmMailboxPolicy.lineMatch(user, listOf("+1 (555) 123-4567")))
+        assertEquals(VvmMailboxPolicy.LineMatch.UNAVAILABLE, VvmMailboxPolicy.lineMatch(user, listOf("unknown")))
+        assertEquals(VvmMailboxPolicy.LineMatch.CONFLICT, VvmMailboxPolicy.lineMatch(user, listOf("5551234567", "5555555555")))
+        assertEquals(VvmMailboxPolicy.LineMatch.MISMATCH, VvmMailboxPolicy.lineMatch(user, listOf("5559994567")))
+    }
+
     @Test fun statusWindowAndMessageGenerationAreExact() {
         assertTrue(VvmMailboxPolicy.eligible("a", "a", 120001, 1))
         assertFalse(VvmMailboxPolicy.eligible("a", "b", 100, 1))

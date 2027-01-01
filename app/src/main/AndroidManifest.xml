@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- Dedicated, explicitly confirmed carrier Visual Voicemail STATUS request only. -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.CALL_PRIVILEGED" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
@@ -329,6 +331,7 @@
                 <action android:name="android.telephony.VisualVoicemailService" />
             </intent-filter>
         </service>
+        <receiver android:name=".vvm.MailboxStatusSentReceiver" android:exported="false" />
         <receiver android:name=".receivers.LegacyVvmRefreshReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

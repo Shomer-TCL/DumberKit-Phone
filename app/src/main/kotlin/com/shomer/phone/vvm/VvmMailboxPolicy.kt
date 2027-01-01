@@ -42,16 +42,26 @@ internal object VvmMailboxPolicy {
 
     /** Stock VVM3 derives the subscriber number from the username before @.
      * Match the complete NANP identity, not a four-digit suffix; fail closed if unavailable. */
-    fun subscriberMatches(username: String, frameworkNumbers: List<String>): Boolean {
+    enum class LineMatch { MATCH, UNAVAILABLE, CONFLICT, MISMATCH }
+
+    fun subscriberMatches(username: String, frameworkNumbers: List<String>): Boolean =
+        lineMatch(username, frameworkNumbers) == LineMatch.MATCH
+
+    fun lineMatch(username: String, frameworkNumbers: List<String>): LineMatch {
         fun normalize(raw: String): String? {
             if (!Regex("[+0-9 ()-]+").matches(raw)) return null
             val digits = raw.filter { it in '0'..'9' }.let { if (it.length == 11 && it[0] == '1') it.drop(1) else it }
             return digits.takeIf { it.length == 10 }
         }
-        if (username.count { it == '@' } != 1) return false
-        val userNumber = normalize(username.substringBefore('@')) ?: return false
+        if (username.count { it == '@' } != 1) return LineMatch.MISMATCH
+        val userNumber = normalize(username.substringBefore('@')) ?: return LineMatch.MISMATCH
         val numbers = frameworkNumbers.mapNotNull(::normalize).distinct()
-        return numbers.size == 1 && numbers.single() == userNumber
+        return when {
+            numbers.isEmpty() -> LineMatch.UNAVAILABLE
+            numbers.size > 1 -> LineMatch.CONFLICT
+            numbers.single() != userNumber -> LineMatch.MISMATCH
+            else -> LineMatch.MATCH
+        }
     }
 
     fun credentialSafe(s: String) = s.length in 1..256 && s.all { it.code in 32..126 }

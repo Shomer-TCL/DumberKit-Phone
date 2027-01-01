@@ -65,7 +65,7 @@ class BoundedImapTlsFixtureTest {
                             check(read(it).startsWith("A7 UID FETCH 12 (UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS"))
                             send(it, "* 1 FETCH (UID 12 FLAGS () BODYSTRUCTURE ((\"AUDIO\" \"AMR\") \"VOICE-MESSAGE\") BODY[HEADER.FIELDS (FROM DATE CONTENT-DURATION CONTENT-TYPE)] {${header.toByteArray().size}}\r\n$header)\r\nA7 OK fetch\r\n")
                             check(read(it) == "A8 UID FETCH 12 (UID FLAGS BODY.PEEK[])")
-                            send(it, "* 1 FETCH (UID 12 FLAGS () BODY[] {${payload.toByteArray().size}}\r\n$payload)\r\nA8 OK fetch\r\n")
+                            send(it, "* 1 FETCH (BODY[] {${payload.toByteArray().size}}\r\n$payload UID 12 FLAGS ())\r\nA8 OK fetch\r\n")
                         }
                     }
                 }.onFailure(failure::set)

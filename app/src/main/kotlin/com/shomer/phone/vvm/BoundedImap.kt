@@ -87,10 +87,12 @@ internal class BoundedImap private constructor(
             if (count != null) {
                 if (maxLiteral == 0 || out.any { it.literal != null }) throw IOException("Unexpected IMAP literal")
                 val data = literal(count.toIntOrNull() ?: throw IOException("Invalid IMAP literal"), maxLiteral)
-                // For supported UID FETCH response the literal ends in closing parenthesis.
+                // FETCH attributes are unordered on the wire (RFC 3501). Servers may return
+                // UID/FLAGS after the literal; never infer identity from the requested UID.
                 val tail = line()
-                if (tail.trim() != ")") throw IOException("Unsupported IMAP fetch shape")
-                out.add(Response(line, data))
+                if (!Regex("""\s*(?:UID [0-9]+\s+|FLAGS \([^()]*\)\s*)*\)\s*""", RegexOption.IGNORE_CASE).matches(tail))
+                    throw IOException("Unsupported IMAP fetch shape")
+                out.add(Response(line + " " + tail, data))
             } else out.add(Response(line))
         }
         throw IOException("Too many IMAP responses")
@@ -193,9 +195,9 @@ internal class BoundedImap private constructor(
             if ("HEADER.FIELDS" in requested) 32768 else VvmMailboxPolicy.MAX_RAW_MESSAGE)
         val fetched = rows.singleOrNull { it.literal != null && it.line.startsWith("* ") && " FETCH " in it.line.uppercase(Locale.ROOT) }
             ?: throw IOException("Message unavailable")
-        val uid = Regex("\\bUID ([0-9]+)\\b", RegexOption.IGNORE_CASE).find(fetched.line)?.groupValues?.get(1)?.toLongOrNull()
+        val uid = Regex("\\bUID ([0-9]+)\\b", RegexOption.IGNORE_CASE).findAll(fetched.line).singleOrNull()?.groupValues?.get(1)?.toLongOrNull()
         if (uid != key.uid) throw IOException("Wrong message UID")
-        val flags = Regex("\\bFLAGS \\(([^)]*)\\)", RegexOption.IGNORE_CASE).find(fetched.line)?.groupValues?.get(1)
+        val flags = Regex("\\bFLAGS \\(([^)]*)\\)", RegexOption.IGNORE_CASE).findAll(fetched.line).singleOrNull()?.groupValues?.get(1)
             ?: throw IOException("Missing message flags")
         if (flags.split(' ').any { it.equals("\\Deleted", true) }) throw IOException("Message deleted")
         return fetched to flags.split(' ').any { it.equals("\\Seen", true) }
