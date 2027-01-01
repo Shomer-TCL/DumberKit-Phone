@@ -62,6 +62,24 @@ internal object LegacyVvmPolicy {
         return CarrierVoicemailPolicy.displayCount(raw.toIntOrNull() ?: return null)
     }
 
+    /** TCL stock LegacyModeSmsHandler defaults missing SYNC count to zero.
+     * Restrict the observed compatibility case to identified VVM3 and a prior SINGLE known
+     * new voicemail. MBU can also mean an ordinary TUI exit, so never infer that multiple
+     * or unknown previously waiting messages disappeared. A present malformed count is not absent.
+     */
+    fun missingMbuClear(exactVvm3: Boolean, event: String?, trigger: String?, syncCountPresent: Boolean,
+                        previousVvm: Int): Boolean =
+        exactVvm3 && event == "SYNC" && trigger == "MBU" && !syncCountPresent && previousVvm == 1
+
+    fun exactVvm3(protocol: String?, resolvedPrefix: String?, operator: String?): Boolean =
+        resolvedPrefix == "//VZWVVM" &&
+            (protocol == "vvm_type_vvm3" || (protocol.isNullOrBlank() && operator in stockVvm3))
+
+    /** A fresh positive NM can repair a missing alert, never a user dismissal or mailbox refresh. */
+    fun restoreUnchanged(event: String?, trigger: String?, count: Int, merged: Int,
+                         missingUndismissedNotice: Boolean): Boolean =
+        event == "SYNC" && trigger == "NM" && (count > 0 || count == -1) && (merged > 0 || merged == -1) && missingUndismissedNotice
+
     /** Two independent sources, so an MWI zero refresh cannot wipe an active VVM indication. */
     fun merge(mwi: Int, vvm: Int): Int = when {
         mwi > 0 || vvm > 0 -> maxOf(mwi, vvm)

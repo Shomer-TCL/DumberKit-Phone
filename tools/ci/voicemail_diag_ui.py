@@ -9,7 +9,7 @@ from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resourc
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 assert shell("getprop", "ro.build.version.sdk") == "30"
 assert sys.argv[1] in ("debug", "release")
-FILE_PREFIX = "Phone-voicemail-diagnostics-0.1.23"
+FILE_PREFIX = "Phone-voicemail-diagnostics-0.1.24"
 shell("wm", "size", "240x320")
 shell("wm", "density", "160")
 shell("mkdir", "-p", "/sdcard/Download")
@@ -56,7 +56,7 @@ def export():
             report = shell("cat", shlex.quote("/sdcard/Download/" + names[-1])).strip()
             if "Latest 64 event categories" in report: break
         time.sleep(1)
-    for k in ("Phone 0.1.23 voicemail diagnostics", "Phone UI session: open",
+    for k in ("Phone 0.1.24 voicemail diagnostics", "Phone UI session: open",
               "Default dialer role: yes", "Telecom default matches: yes", "READ_PHONE_STATE: yes",
               "Call-capable accounts:", "Voicemail channel:", "Active own voicemail alerts:",
               "Upstream carrier / radio snapshot (read-only)", "Protected VVM callbacks and filter registration are counted below; upstream radio logs unavailable."):
@@ -98,14 +98,17 @@ if sys.argv[1] == "debug":
     assert count(first_report, "RECEIVER_ARRIVED") == 1
     assert count(first_report, "ACCOUNT_NOT_REGISTERED") == 1
     assert count(first_report, "PUBLISH_RETURNED") > 0
-    assert count(first_report, "VVM_GRAMMAR_SYNC_NM") == 1
-    assert count(first_report, "VVM_GRAMMAR_SYNC_MBU") == 3
+    assert count(first_report, "VVM_GRAMMAR_SYNC_NM") == 7
+    assert count(first_report, "VVM_GRAMMAR_SYNC_MBU") == 9
     assert count(first_report, "VVM_GRAMMAR_MBOXUPDATE") == 1
-    assert count(first_report, "VVM_GRAMMAR_STATUS") == 1
+    assert count(first_report, "VVM_GRAMMAR_STATUS") == 2
     assert count(first_report, "VVM_GRAMMAR_UNRECOGNIZED") == 1
     assert count(first_report, "VVM_GRAMMAR_OTHER") == 1
-    assert count(first_report, "VVM_COUNT_MISSING") == 1
-    assert count(first_report, "VVM_COUNT_INVALID") == 1
+    assert count(first_report, "VVM_COUNT_MISSING") == 6
+    assert count(first_report, "VVM_COUNT_INVALID") == 2
+    assert count(first_report, "VVM_MBU_MISSING_COMPAT_CLEAR") == 2
+    assert count(first_report, "VVM_MBU_MISSING_RETAIN") == 1
+    assert count(first_report, "VVM_NM_RESTORED_MISSING_ALERT") == 1
 # Ordinary internal activity transition must not create a new observer or close the session.
 key("SOFT_RIGHT")
 wait_until("settings restored", lambda ui: shows(ui, "Voicemail diagnostics"))

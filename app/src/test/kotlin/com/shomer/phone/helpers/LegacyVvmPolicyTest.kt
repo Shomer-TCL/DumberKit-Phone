@@ -57,4 +57,28 @@ class LegacyVvmPolicyTest {
         assertNull(LegacyVvmPolicy.count("SYNC", "MBU", null, "0"))
         assertNull(LegacyVvmPolicy.count("STATUS", "MBU", "0", "0"))
     }
+    @Test fun missingMbuCompatibilityRequiresExactProfileAbsentFieldAndOnePriorMessage() {
+        assertEquals(true, LegacyVvmPolicy.exactVvm3(null, "//VZWVVM", "311480"))
+        assertEquals(true, LegacyVvmPolicy.exactVvm3("vvm_type_vvm3", "//VZWVVM", "310260"))
+        assertEquals(false, LegacyVvmPolicy.exactVvm3("vvm_type_omtp", "//VZWVVM", "311480"))
+        assertEquals(false, LegacyVvmPolicy.exactVvm3(null, "//VZWVVM", "310260"))
+        assertEquals(false, LegacyVvmPolicy.exactVvm3("vvm_type_vvm3", "//VVM", "311480"))
+        assertEquals(true, LegacyVvmPolicy.missingMbuClear(true, "SYNC", "MBU", false, 1))
+        for (count in listOf(-1, 0, 2, 3, 254))
+            assertEquals(false, LegacyVvmPolicy.missingMbuClear(true, "SYNC", "MBU", false, count))
+        assertEquals(false, LegacyVvmPolicy.missingMbuClear(false, "SYNC", "MBU", false, 1))
+        assertEquals(false, LegacyVvmPolicy.missingMbuClear(true, "SYNC", "MBU", true, 1))
+        assertEquals(false, LegacyVvmPolicy.missingMbuClear(true, "SYNC", "NM", false, 1))
+        assertEquals(false, LegacyVvmPolicy.missingMbuClear(true, "STATUS", "MBU", false, 1))
+        assertEquals(false, LegacyVvmPolicy.missingMbuClear(true, "MBOXUPDATE", null, false, 1))
+    }
+    @Test fun restoreRequiresGenuinePositiveNmAndMissingUndismissedNotice() {
+        assertEquals(true, LegacyVvmPolicy.restoreUnchanged("SYNC", "NM", 1, 1, true))
+        assertEquals(true, LegacyVvmPolicy.restoreUnchanged("SYNC", "NM", -1, -1, true))
+        assertEquals(false, LegacyVvmPolicy.restoreUnchanged("SYNC", "NM", 1, 1, false))
+        assertEquals(false, LegacyVvmPolicy.restoreUnchanged("SYNC", "NM", 0, 0, true))
+        assertEquals(false, LegacyVvmPolicy.restoreUnchanged("SYNC", "MBU", 1, 1, true))
+        assertEquals(false, LegacyVvmPolicy.restoreUnchanged("MBOXUPDATE", null, 1, 1, true))
+        assertEquals(false, LegacyVvmPolicy.restoreUnchanged("STATUS", "NM", 1, 1, true))
+    }
 }

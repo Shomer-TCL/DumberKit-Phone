@@ -27,15 +27,18 @@ internal object LegacyVvm {
     private fun identifiedConfig(tm: TelephonyManager): PersistableBundle? =
         tm.carrierConfig?.takeIf { Build.VERSION.SDK_INT < 29 || CarrierConfigManager.isConfigForIdentifiedCarrier(it) }
 
-    private fun profile(context: Context, account: PhoneAccountHandle, tm: TelephonyManager): String? {
+    private data class Profile(val prefix: String, val exactVvm3: Boolean)
+    private fun profile(context: Context, account: PhoneAccountHandle, tm: TelephonyManager): Profile? {
         if (!Notice.isDefault(context) || !Notice.isKnownSim(context, account, true)) return null
         // Never replace a different framework-selected carrier service.
         val owner = tm.visualVoicemailPackageName
         if (!owner.isNullOrBlank() && owner != context.packageName) return null
         val config = identifiedConfig(tm) ?: return null
         val protocol = config.getString("vvm_type_string")
-        return LegacyVvmPolicy.prefix(protocol, config.getBoolean("vvm_legacy_mode_enabled_bool"),
-            config.getString("vvm_client_prefix_string"), tm.simOperator)
+        val operator = tm.simOperator
+        val prefix = LegacyVvmPolicy.prefix(protocol, config.getBoolean("vvm_legacy_mode_enabled_bool"),
+            config.getString("vvm_client_prefix_string"), operator) ?: return null
+        return Profile(prefix, LegacyVvmPolicy.exactVvm3(protocol, prefix, operator))
     }
 
     fun register(context: Context, account: PhoneAccountHandle) {
@@ -44,8 +47,8 @@ internal object LegacyVvm {
             val tm = manager(context, account) ?: return
             // Config not yet loaded is not proof the carrier no longer supports VVM.
             if (identifiedConfig(tm) == null) return
-            val prefix = profile(context, account, tm)
-            if (prefix == null) {
+            val profile = profile(context, account, tm)
+            if (profile == null) {
                 // This package's previous filter, if any, must not survive a carrier change.
                 if (prefs(context).getBoolean(Notice.tag(account) + ".registered", false)) {
                     tm.setVisualVoicemailSmsFilterSettings(null)
@@ -65,7 +68,7 @@ internal object LegacyVvm {
             // incoming port/originator allowlists; outbound application ports and numbers
             // are not safe substitutes. Android's matching/parsing remains authoritative.
             tm.setVisualVoicemailSmsFilterSettings(VisualVoicemailSmsFilterSettings.Builder()
-                .setClientPrefix(prefix).build())
+                .setClientPrefix(profile.prefix).build())
             prefs(context).edit().putBoolean(Notice.tag(account) + ".registered", true).apply()
             record(context, Event.VVM_FILTER_REGISTERED)
         }.onFailure { record(context, Event.VVM_FILTER_ERROR) }
@@ -139,6 +142,46 @@ internal object LegacyVvm {
     return LegacyVvmPolicy.count(event, trigger, syncCount, mailboxCount)
     }
 
+    /** Only called after the real service's account, role, profile and SMS gates.
+     * Debug emulator uses synthetic data locally to test this same state/notification path.
+     */
+    internal fun handleValidatedFields(context: Context, account: PhoneAccountHandle, exactVvm3: Boolean,
+                                       event: String?, trigger: String?, syncCount: String?,
+                                       syncCountPresent: Boolean, mailboxCount: String?) {
+        val tag = Notice.tag(account)
+        val state = prefs(context)
+        val oldVvm = state.getInt("$tag.vvm", 0)
+        val parsed = classifyAndCount(context, event, trigger, syncCount, mailboxCount)
+        val count = parsed ?: if (LegacyVvmPolicy.missingMbuClear(exactVvm3, event, trigger,
+                syncCountPresent || syncCount != null, oldVvm)) {
+            record(context, Event.VVM_MBU_MISSING_COMPAT_CLEAR)
+            0
+        } else {
+            if (exactVvm3 && event == "SYNC" && trigger == "MBU" && !syncCountPresent && syncCount == null)
+                record(context, Event.VVM_MBU_MISSING_RETAIN)
+            record(context, Event.VVM_SMS_IGNORED)
+            return
+        }
+        val mwi = state.getInt("$tag.mwi", 0)
+        val merged = LegacyVvmPolicy.merge(mwi, count)
+        val previous = LegacyVvmPolicy.merge(mwi, oldVvm)
+        state.edit().putBoolean("$tag.registered", true).putInt("$tag.vvm", count).apply()
+        record(context, if (count == 0) Event.VVM_COUNT_ZERO else Event.VVM_COUNT_POSITIVE)
+        if (merged == previous) {
+            // A fresh NM can be real even at the same persisted count after app replacement
+            // removed the system notification. Keep duplicates and user dismissals suppressed.
+            val restore = LegacyVvmPolicy.restoreUnchanged(event, trigger, count, merged, true) &&
+                Notice.missingUndismissedNotice(context, account)
+            if (!restore) {
+                record(context, if (count == 0 && mwi != 0) Event.VVM_CLEAR_MWI_RETAINS_ALERT else Event.VVM_STATE_UNCHANGED)
+                return
+            }
+            record(context, Event.VVM_NM_RESTORED_MISSING_ALERT)
+        }
+        Notice.publish(context, account, merged, false, merged != 0 && Notice.persistent(context, account),
+            null, false)
+    }
+
     fun receive(context: Context, sms: VisualVoicemailSms) {
         record(context, Event.VVM_SMS_RECEIVED)
         runCatching {
@@ -153,33 +196,15 @@ internal object LegacyVvm {
                     Event.VVM_SMS_ACCOUNT_OR_ROLE_REJECTED else Event.VVM_SMS_PROFILE_UNAVAILABLE)
                 return
             }
-            if (sms.prefix == "MBOXUPDATE" && profile != "//VZWVVM") {
+            if (sms.prefix == "MBOXUPDATE" && profile.prefix != "//VZWVVM") {
                 record(context, Event.VVM_SMS_PROFILE_MISMATCH); return
             }
             val fields = sms.fields ?: run { record(context, Event.VVM_SMS_FIELDS_MISSING); return }
             val trigger = fields.getString("ev")
             val syncCount = fields.getString("c")
             val mailboxCount = fields.getString("m")
-            val count = classifyAndCount(context, sms.prefix, trigger, syncCount, mailboxCount)
-            if (count == null) {
-                record(context, Event.VVM_SMS_IGNORED)
-                return
-            }
-            val tag = Notice.tag(account)
-            val state = prefs(context)
-            val oldVvm = state.getInt("$tag.vvm", 0)
-            val mwi = state.getInt("$tag.mwi", 0)
-            val merged = LegacyVvmPolicy.merge(mwi, count)
-            val previous = LegacyVvmPolicy.merge(mwi, oldVvm)
-            state.edit().putBoolean("$tag.registered", true).putInt("$tag.vvm", count).apply()
-            record(context, if (count == 0) Event.VVM_COUNT_ZERO else Event.VVM_COUNT_POSITIVE)
-            // Duplicate carrier count updates do not resurrect dismissed notifications or ring again.
-            if (merged == previous) {
-                record(context, if (count == 0 && mwi != 0) Event.VVM_CLEAR_MWI_RETAINS_ALERT else Event.VVM_STATE_UNCHANGED)
-                return
-            }
-            Notice.publish(context, account, merged, false, merged != 0 && Notice.persistent(context, account),
-                null, false)
+            handleValidatedFields(context, account, profile.exactVvm3, sms.prefix, trigger, syncCount,
+                fields.containsKey("c"), mailboxCount)
         }.onFailure { record(context, Event.VVM_SMS_ERROR) }
     }
 }

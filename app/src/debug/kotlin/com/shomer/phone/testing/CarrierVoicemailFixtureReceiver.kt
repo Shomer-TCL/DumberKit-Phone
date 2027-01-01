@@ -169,6 +169,75 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                 "vvm_cleared" -> {
                     check(notice(second) == null) { "second removed SIM retains notification" }
                 }
+                "vvm_compat_single" -> {
+                    check(notice(account) == null)
+                    // A persisted positive indication but its system card is missing after upgrade.
+                    context.getSharedPreferences("legacy_carrier_vvm", Context.MODE_PRIVATE).edit()
+                        .putInt(Notice.tag(account) + ".vvm", 1).apply()
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "NM", "1", true, null)
+                }
+                "vvm_compat_duplicate" -> {
+                    check(title(account) == "New voicemail") { "fresh NM did not restore missing alert" }
+                    val posted = Diag.count(context, Event.PUBLISH_RETURNED)
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "NM", "1", true, null)
+                    check(Diag.count(context, Event.PUBLISH_RETURNED) == posted) { "active same-count NM duplicated" }
+                }
+                "vvm_compat_reject" -> {
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "MBU", "", true, null)
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "NM", null, false, null)
+                    LegacyVvm.handleValidatedFields(context, account, false, "SYNC", "MBU", null, false, null)
+                    LegacyVvm.handleValidatedFields(context, account, true, "STATUS", "MBU", null, false, null)
+                    check(title(account) == "New voicemail") { "unproven clear changed alert" }
+                    check(context.getSharedPreferences("legacy_carrier_vvm", Context.MODE_PRIVATE)
+                        .getInt(Notice.tag(account) + ".vvm", 0) == 1)
+                }
+                "vvm_compat_clear" -> {
+                    check(title(account) == "New voicemail")
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "MBU", null, false, null)
+                    check(context.getSharedPreferences("legacy_carrier_vvm", Context.MODE_PRIVATE)
+                        .getInt(Notice.tag(account) + ".vvm", 1) == 0)
+                }
+                "vvm_compat_multi" -> {
+                    check(notice(account) == null) { "single VVM3 missing-count MBU did not clear" }
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "NM", "2", true, null)
+                }
+                "vvm_compat_multi_retain" -> {
+                    check(title(account) == "2 new voicemails")
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "MBU", null, false, null)
+                    check(title(account) == "2 new voicemails") { "uncertain multiple count was hidden" }
+                    check(context.getSharedPreferences("legacy_carrier_vvm", Context.MODE_PRIVATE)
+                        .getInt(Notice.tag(account) + ".vvm", 0) == 2)
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "MBU", "0", true, null)
+                }
+                "vvm_compat_mwi" -> {
+                    check(notice(account) == null) { "explicit MBU zero did not clear multiple count" }
+                    val state = context.getSharedPreferences("legacy_carrier_vvm", Context.MODE_PRIVATE)
+                    val tag = Notice.tag(account)
+                    state.edit().putInt("$tag.vvm", 1).putInt("$tag.mwi", 3).apply()
+                    event(account, 3)
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "MBU", null, false, null)
+                    check(state.getInt("$tag.vvm", 1) == 0 && state.getInt("$tag.mwi", 0) == 3)
+                }
+                "vvm_compat_mwi_retained" -> {
+                    check(title(account) == "3 new voicemails") { "compatibility clear erased genuine MWI" }
+                    LegacyVvm.remove(context, account)
+                }
+                "vvm_restore_dismiss_setup" -> {
+                    check(notice(account) == null)
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "NM", "1", true, null)
+                }
+                "vvm_restore_dismiss" -> {
+                    check(title(account) == "New voicemail")
+                    notice(account)?.notification?.deleteIntent?.send() ?: error("missing delete intent")
+                    manager.cancel(Notice.tag(account), Notice.NOTIFICATION_ID)
+                }
+                "vvm_restore_dismissed" -> {
+                    check(notice(account) == null)
+                    val posted = Diag.count(context, Event.PUBLISH_RETURNED)
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "NM", "1", true, null)
+                    check(Diag.count(context, Event.PUBLISH_RETURNED) == posted) { "same count restored explicit dismissal" }
+                    LegacyVvm.remove(context, account)
+                }
                 "post" -> { check(Notice.isDefault(context)); event(account, -1); event(second, 4) }
                 "assert_post" -> {
                     check(title(account) == "New voicemail" && notice(account)?.notification?.number == 0)

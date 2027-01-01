@@ -101,6 +101,22 @@ internal object CarrierVoicemailNotifier {
     private fun tokenKey(tag: String) = "$tag.token"
     private fun dismissedKey(tag: String) = "$tag.dismissed"
 
+    // A notify() call may take a moment to appear in activeNotifications. The short
+    // process-local guard avoids reposting a duplicate received immediately afterward.
+    private val lastPosted = mutableMapOf<String, Long>()
+    private const val POST_SETTLE_MS = 3000L
+
+    fun missingUndismissedNotice(context: Context, account: PhoneAccountHandle): Boolean = runCatching {
+        val tag = tag(account)
+        if (prefs(context).getBoolean(dismissedKey(tag), false)) return@runCatching false
+        if (lastPosted[tag]?.let { android.os.SystemClock.elapsedRealtime() - it < POST_SETTLE_MS } == true)
+            return@runCatching false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return@runCatching false
+        manager.activeNotifications.none {
+            it.id == NOTIFICATION_ID && it.tag == tag && it.notification.channelId == CHANNEL_ID
+        }
+    }.getOrDefault(false)
+
     fun isCurrent(context: Context, account: PhoneAccountHandle, token: String?): Boolean {
         val tag = tag(account)
         return !prefs(context).getBoolean(dismissedKey(tag), false) &&
@@ -118,6 +134,7 @@ internal object CarrierVoicemailNotifier {
         manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag?.startsWith(TAG_PREFIX) == true &&
             it.notification.channelId == CHANNEL_ID }.forEach { manager.cancel(it.tag, it.id) }
         prefs(context).edit().clear().apply()
+        lastPosted.clear()
     }
 
     /** Preserve an explicit carrier persistence requirement (default is dismissible). */
@@ -148,6 +165,7 @@ internal object CarrierVoicemailNotifier {
         }
         if (decision == CarrierVoicemailPolicy.Decision.CLEAR) {
             manager.cancel(tag, NOTIFICATION_ID)
+            lastPosted.remove(tag)
             saved.edit().remove(tokenKey(tag)).remove(dismissedKey(tag)).apply()
             Diag.record(context, Event.PUBLISH_CLEAR)
             return
@@ -205,6 +223,9 @@ internal object CarrierVoicemailNotifier {
         Diag.record(context, Event.PUBLISH_ATTEMPT)
         manager.notify(tag, NOTIFICATION_ID, builder().setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(builder().build()).build())
+        val postedNow = android.os.SystemClock.elapsedRealtime()
+        lastPosted.entries.removeAll { postedNow - it.value >= POST_SETTLE_MS }
+        lastPosted[tag] = postedNow
         Diag.record(context, Event.PUBLISH_RETURNED)
     }
 }
