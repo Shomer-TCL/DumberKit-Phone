@@ -121,6 +121,8 @@ internal object MailboxNetwork {
                         BoundedImap.Signal.TLS_OK -> Event.MAILBOX_TLS_OK
                         BoundedImap.Signal.TLS_REJECTED -> Event.MAILBOX_TLS_REJECTED
                         BoundedImap.Signal.AUTH_ATTEMPTED -> Event.MAILBOX_AUTH_ATTEMPTED
+                        BoundedImap.Signal.AUTH_DIGEST_MD5 -> Event.MAILBOX_AUTH_DIGEST_MD5
+                        BoundedImap.Signal.AUTH_LOGIN -> Event.MAILBOX_AUTH_LOGIN
                         BoundedImap.Signal.AUTH_OK -> Event.MAILBOX_AUTH_OK
                         BoundedImap.Signal.AUTH_REJECTED -> Event.MAILBOX_AUTH_REJECTED
                         BoundedImap.Signal.OPEN_OK -> Event.MAILBOX_OPEN_OK

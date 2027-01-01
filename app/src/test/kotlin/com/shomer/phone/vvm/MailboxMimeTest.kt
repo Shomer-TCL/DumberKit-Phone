@@ -29,4 +29,13 @@ class MailboxMimeTest {
         assertNull(MailboxMime.audio(body.replace("--voice--", "$part\r\n--voice--").toByteArray()))
         assertNull(MailboxMime.audio(body.replace("base64", "7bit").toByteArray()))
     }
+
+    @Test fun standardDateVariantsAndSinglePartAudio() {
+        val headers = "From: caller <15551230000@carrier.test>\r\nDate: 1 Jan 2027 09:00 +0000\r\n\r\n"
+        assertNotNull(MailboxMime.metadata(headers.toByteArray(), key, false))
+        val bytes = "#!AMR\n".toByteArray() + byteArrayOf(0, 1, 2)
+        val raw = "Content-Type: audio/amr\r\nContent-Transfer-Encoding: base64\r\n\r\n" + Base64.getEncoder().encodeToString(bytes) + "\r\n"
+        assertArrayEquals(bytes, MailboxMime.audio(raw.toByteArray())!!.bytes)
+        assertNull(MailboxMime.audio(raw.replace("audio/amr", "audio/wav").toByteArray()))
+    }
 }

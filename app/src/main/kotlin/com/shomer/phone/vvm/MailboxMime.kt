@@ -40,10 +40,13 @@ internal object MailboxMime {
         val candidate = addr.substringBefore('@').trim()
         val number = candidate.takeIf { Regex("\\+?[0-9]{1,32}").matches(it) }.orEmpty()
         val date = header["date"] ?: return null
-        val formatter = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US).apply { isLenient = false }
-        val pos = java.text.ParsePosition(0)
-        val ms = formatter.parse(date, pos)?.time ?: return null
-        if (pos.index != date.length || ms < 0) return null
+        // RFC 5322 permits absent weekday/seconds, and stock parsers accept both.
+        val ms = listOf("EEE, d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm Z").firstNotNullOfOrNull { pattern ->
+            val formatter = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            val pos = java.text.ParsePosition(0)
+            formatter.parse(date, pos)?.time?.takeIf { pos.index == date.length && it >= 0 }
+        } ?: return null
         val duration = header["content-duration"]?.toIntOrNull()?.coerceIn(0, 86400) ?: 0
         return Metadata(key, seen, number, ms, duration)
     }
@@ -63,6 +66,15 @@ internal object MailboxMime {
         }
     }
 
+    private fun decodeAudio(mime: String, headers: Map<String, String>, encodedBody: String): Audio? {
+        if (!headers["content-transfer-encoding"].equals("base64", true)) return null
+        val encoded = encodedBody.replace("\r\n", "")
+        if (!Regex("[A-Za-z0-9+/=]+").matches(encoded)) return null
+        val data = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull() ?: return null
+        if (data.size !in 1..VvmMailboxPolicy.MAX_AUDIO || !hasAudioSignature(mime, data)) return null
+        return Audio(mime, data)
+    }
+
     fun audio(raw: ByteArray): Audio? {
         if (raw.size !in 1..VvmMailboxPolicy.MAX_RAW_MESSAGE) return null
         val text = raw.toString(Charsets.ISO_8859_1)
@@ -70,6 +82,8 @@ internal object MailboxMime {
         if (split <= 0) return null
         val headers = headerMap(text.substring(0, split)) ?: return null
         val type = headers["content-type"] ?: return null
+        val singleType = type.substringBefore(';').trim().lowercase(Locale.ROOT)
+        if (singleType in types) return decodeAudio(singleType, headers, text.substring(split + 4))
         if (!type.startsWith("multipart/", true)) return null
         val boundary = Regex("(?i)(?:^|;)\\s*boundary\\s*=\\s*(?:\"([^\"]+)\"|([^;\\s]+))").find(type)
             ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return null
@@ -92,14 +106,7 @@ internal object MailboxMime {
             val h = headerMap(plain.substring(0, end)) ?: return null
             val mime = h["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) ?: continue
             if (mime !in types) continue
-            if (!h["content-transfer-encoding"].equals("base64", true)) return null
-            val data = runCatching {
-                val encoded = plain.substring(end + 4).replace("\r\n", "")
-                if (!Regex("[A-Za-z0-9+/=]+").matches(encoded)) return null
-                Base64.getDecoder().decode(encoded)
-            }.getOrNull() ?: return null
-            if (data.size !in 1..VvmMailboxPolicy.MAX_AUDIO || !hasAudioSignature(mime, data)) return null
-            audio.add(Audio(mime, data))
+            audio.add(decodeAudio(mime, h, plain.substring(end + 4)) ?: return null)
         }
         return audio.singleOrNull()
     }

@@ -16,7 +16,10 @@ import kotlin.concurrent.thread
 
 /** Local test CA fixture only; no custom trust path in production. Runner supplies synthetic PKCS12 trust store. */
 class BoundedImapTlsFixtureTest {
-    @Test fun trustedStartTlsMetadataAndAudioWithExactUid() {
+    @Test fun trustedStartTlsMetadataAndAudioWithExactUid() = exercise(false)
+    @Test fun stockDigestMd5OverVerifiedStartTlsListsAndDownloads() = exercise(true)
+
+    private fun exercise(digest: Boolean) {
         val path = System.getProperty("shomer.vvm.fixture.keystore")
         assumeTrue(path != null && File(path).isFile)
         val ks = KeyStore.getInstance("PKCS12").apply { File(path!!).inputStream().use { load(it, "synthetic-test".toCharArray()) } }
@@ -55,8 +58,25 @@ class BoundedImapTlsFixtureTest {
                         tls.use {
                             it.useClientMode = false; it.startHandshake()
                             check(read(it) == "3 CAPABILITY")
-                            send(it, "* CAPABILITY IMAP4rev1\r\n3 OK capabilities\r\n")
-                            check(read(it) == "4 LOGIN \"fixture\" \"fixture-secret\"")
+                            send(it, "* CAPABILITY IMAP4rev1" + (if (digest) " AUTH=DIGEST-MD5 LOGINDISABLED" else "") + "\r\n3 OK capabilities\r\n")
+                            if (digest) {
+                                check(read(it) == "4 AUTHENTICATE DIGEST-MD5")
+                                fun b64(s: String) = java.util.Base64.getEncoder().encodeToString(s.toByteArray(Charsets.US_ASCII))
+                                send(it, "+ " + b64("realm=\"fixture.test\",nonce=\"servernonce\",qop=\"auth\",algorithm=md5-sess,charset=utf-8") + "\r\n")
+                                val reply = java.util.Base64.getDecoder().decode(read(it)).toString(Charsets.US_ASCII)
+                                val cnonce = reply.substringAfter("cnonce=\"").substringBefore('"')
+                                check(cnonce.isNotBlank() && !reply.contains("fixture-secret"))
+                                fun md5(b: ByteArray) = java.security.MessageDigest.getInstance("MD5").digest(b)
+                                fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it.toInt() and 255) }
+                                val a1 = hex(md5(md5("fixture:fixture.test:fixture-secret".toByteArray()) + ":servernonce:$cnonce".toByteArray()))
+                                fun expected(method: String): String {
+                                    val a2 = hex(md5("$method:imap/fixture.imsvm.com".toByteArray()))
+                                    return hex(md5("$a1:servernonce:00000001:$cnonce:auth:$a2".toByteArray()))
+                                }
+                                check(reply.contains("response=${expected("AUTHENTICATE")}"))
+                                send(it, "+ " + b64("rspauth=${expected("")}") + "\r\n")
+                                check(read(it).isEmpty())
+                            } else check(read(it) == "4 LOGIN \"fixture\" \"fixture-secret\"")
                             send(it, "4 OK authenticated\r\n")
                             check(read(it) == "5 EXAMINE INBOX")
                             send(it, "* OK [UIDVALIDITY 42] valid\r\n5 OK [READ-ONLY] selected\r\n")

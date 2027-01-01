@@ -224,3 +224,20 @@ malformed reply, unexpected tag, empty capability and socket errors; no raw
 server responses, credentials or extra network endpoints. TLS and approved
 host/port requirements unchanged. No actual carrier request was made by the
 development environment; physical compatibility must be retested.
+
+The broader stock comparison identified another incompatibility after
+negotiation: its doLogin selects AUTH=DIGEST-MD5 when the server advertises
+it. The previous client only implemented LOGIN, so even a successful STARTTLS
+could still fail at a carrier requiring SASL. Implemented the legacy stock
+RFC 2831 auth-qop exchange **only within an already authenticated and
+hostname-validated TLS connection**, with a strict ASCII bounded challenge,
+fresh 192-bit client nonce, verified server rspauth, exact tagged completion,
+and no plaintext or downgrade fallback. MD5 here is a legacy carrier SASL
+compatibility mechanism, not the TLS trust or credential-storage primitive.
+Fixtures include independent digest vectors and a complete trusted synthetic
+TLS/DIGEST mailbox journey (metadata/audio). Also recognize legal atom as
+well as quoted audio BODYSTRUCTURE entries, common RFC 5322 date variants,
+and single-part base64 audio with unchanged MIME signature checks.
+Unknown mechanisms, absent TLS, untrusted certificates, unexpected message
+identities or unsafe MIME continue to fail closed. No new permissions or
+network destinations; real carrier support cannot be guaranteed from fixtures.

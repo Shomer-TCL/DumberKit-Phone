@@ -36,7 +36,7 @@ internal class BoundedImap private constructor(
         STARTTLS_ATTEMPTED, STARTTLS_OK, STARTTLS_FAILED, READ_TIMEOUT,
         IMAP_RESPONSE_NO, IMAP_RESPONSE_BAD, IMAP_RESPONSE_BYE, IMAP_RESPONSE_EOF,
         IMAP_RESPONSE_INVALID, IMAP_RESPONSE_WRONG_TAG, IMAP_CAPABILITY_EMPTY, IMAP_IO_ERROR,
-        TLS_ATTEMPTED, TLS_OK, TLS_REJECTED, AUTH_ATTEMPTED, AUTH_OK, AUTH_REJECTED, OPEN_OK, IMAP_FAILED
+        TLS_ATTEMPTED, TLS_OK, TLS_REJECTED, AUTH_ATTEMPTED, AUTH_DIGEST_MD5, AUTH_LOGIN, AUTH_OK, AUTH_REJECTED, OPEN_OK, IMAP_FAILED
     }
     data class Message(val key: VvmMailboxPolicy.MessageKey, val seen: Boolean, val raw: ByteArray)
     private data class Response(val line: String, val literal: ByteArray? = null) {
@@ -184,6 +184,41 @@ internal class BoundedImap private constructor(
         return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
     }
 
+    /** SASL challenge/response only after verified TLS. Exact tagged completion, no fallback. */
+    private fun digestLogin(credentials: VvmMailboxPolicy.Credentials) {
+        check(encrypted)
+        val tag = (++seq).toString()
+        fun send(wire: String) {
+            checkBudget()
+            output.write((wire + "\r\n").toByteArray(Charsets.US_ASCII))
+            output.flush()
+        }
+        fun response(): String {
+            for (ignored in 0 until 16) {
+                val row = line()
+                if (row.startsWith("* BYE", true)) protocolFailure(Signal.IMAP_RESPONSE_BYE)
+                if (row.startsWith("* ")) continue
+                if (row.startsWith("$tag NO ", true)) protocolFailure(Signal.IMAP_RESPONSE_NO)
+                if (row.startsWith("$tag BAD ", true)) protocolFailure(Signal.IMAP_RESPONSE_BAD)
+                return row
+            }
+            protocolFailure(Signal.IMAP_RESPONSE_INVALID)
+        }
+        fun challenge(): String {
+            val row = response()
+            if (!row.startsWith("+ ") || row.length <= 2) protocolFailure(Signal.IMAP_RESPONSE_INVALID)
+            return row.substring(2)
+        }
+        send("$tag AUTHENTICATE DIGEST-MD5")
+        val reply = ImapDigestMd5.respond(challenge(), credentials)
+        send(reply.encoded)
+        if (!reply.serverVerified(challenge())) throw IOException("Mailbox authentication verification failed")
+        send("")
+        val row = response()
+        if (!(row.equals("$tag OK", true) || row.startsWith("$tag OK ", true)))
+            protocolFailure(Signal.IMAP_RESPONSE_INVALID)
+    }
+
     private fun open(credentials: VvmMailboxPolicy.Credentials, writeMode: Boolean) {
         val host = VvmMailboxPolicy.approvedHost(credentials.host) ?: throw IOException("Untrusted carrier hostname")
         require(credentials.port == 143 || credentials.port == 993)
@@ -205,12 +240,18 @@ internal class BoundedImap private constructor(
             tls(host, credentials.port)
         }
         val caps = capabilities()
-        if (!encrypted || "LOGINDISABLED" in caps) {
+        if (!encrypted || ("LOGINDISABLED" in caps && "AUTH=DIGEST-MD5" !in caps)) {
             diagnostic(Signal.AUTH_REJECTED); throw IOException("Secure login unavailable")
         }
         diagnostic(Signal.AUTH_ATTEMPTED)
         try {
-            command("LOGIN ${quote(credentials.username)} ${quote(credentials.password)}")
+            if ("AUTH=DIGEST-MD5" in caps) {
+                diagnostic(Signal.AUTH_DIGEST_MD5)
+                digestLogin(credentials)
+            } else {
+                diagnostic(Signal.AUTH_LOGIN)
+                command("LOGIN ${quote(credentials.username)} ${quote(credentials.password)}")
+            }
             diagnostic(Signal.AUTH_OK)
         } catch (e: Throwable) { diagnostic(Signal.AUTH_REJECTED); throw e }
         val mailbox = command(if (writeMode) "SELECT INBOX" else "EXAMINE INBOX")
@@ -239,7 +280,7 @@ internal class BoundedImap private constructor(
 
     fun metadata(key: VvmMailboxPolicy.MessageKey): MailboxMime.Metadata? {
         val row = fetchResponse(key, "UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM DATE CONTENT-DURATION CONTENT-TYPE)]")
-        if (!Regex("[()]\\s*\"AUDIO\"\\s+\"", RegexOption.IGNORE_CASE).containsMatchIn(row.first.line)) return null
+        if (!Regex("\\(\\s*(?:\"AUDIO\"|AUDIO)\\s+(?:\"[A-Z0-9-]+\"|[A-Z0-9-]+)(?=\\s|\\))", RegexOption.IGNORE_CASE).containsMatchIn(row.first.line)) return null
         val raw = row.first.literal ?: throw IOException("Missing message header")
         return MailboxMime.metadata(raw, key, row.second)
     }
