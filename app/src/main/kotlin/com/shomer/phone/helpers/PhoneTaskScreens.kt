@@ -16,6 +16,7 @@ import com.shomer.phone.activities.VoicemailDiagnosticsActivity
  */
 internal object PhoneTaskScreens {
     private val live = mutableListOf<Activity>()
+    private val entryEpochs = mutableMapOf<Activity, String>()
     private const val STATE_EPOCH = "phone.navigation.epoch"
 
     /** Android can retain stopped Activity records across process death. Persist a bounded
@@ -28,8 +29,10 @@ internal object PhoneTaskScreens {
         val p = prefs(a)
         val old = p.all.keys.filter { it.startsWith("task.") && it != key(a) }.sorted()
         val edit = p.edit()
-        old.take((old.size - 47).coerceAtLeast(0)).forEach(edit::remove)
-        edit.putString(key(a), UUID.randomUUID().toString()).apply()
+        old.take((old.size - 47).coerceAtLeast(0)).forEach { edit.remove(it) }
+        val next = UUID.randomUUID().toString()
+        edit.putString(key(a), next).apply()
+        entryEpochs[a] = next
     }
 
     private fun auxiliary(a: Activity) = a is SettingsActivity || a is ManageSpeedDialActivity ||
@@ -41,7 +44,9 @@ internal object PhoneTaskScreens {
         if (activity is MainActivity || activity is DialpadActivity || auxiliary(activity)) live.add(activity)
         if (auxiliary(activity) || activity is DialpadActivity) {
             val saved = savedState?.getString(STATE_EPOCH)
-            if (saved != null && epoch(activity) != null && saved != epoch(activity)) {
+            val current = epoch(activity)
+            (saved ?: current)?.let { entryEpochs[activity] = it }
+            if (saved != null && current != null && saved != current) {
                 if (activity is DialpadActivity) activity.retireAbandonedKeypad() else activity.finish()
             }
         }
@@ -49,11 +54,11 @@ internal object PhoneTaskScreens {
 
     fun saving(activity: Activity, out: Bundle) {
         if (auxiliary(activity) || activity is DialpadActivity) {
-            epoch(activity)?.let { out.putString(STATE_EPOCH, it) }
+            entryEpochs[activity]?.let { out.putString(STATE_EPOCH, it) }
         }
     }
 
-    fun destroyed(activity: Activity) { live.remove(activity) }
+    fun destroyed(activity: Activity) { live.remove(activity); entryEpochs.remove(activity) }
 
     private fun other(activity: Activity): List<Activity> = live.filter {
         it !== activity && !it.isFinishing && !it.isDestroyed
