@@ -11,6 +11,7 @@ import com.shomer.phone.activities.MainActivity
 import com.shomer.phone.activities.SettingsActivity
 import com.shomer.phone.activities.ManageSpeedDialActivity
 import com.shomer.phone.activities.VoicemailDiagnosticsActivity
+import com.shomer.phone.activities.VisualVoicemailActivity
 
 /**
  * Only Phone-owned navigational surfaces, not tasks. A fresh intentional entry discards
@@ -82,7 +83,7 @@ internal object PhoneTaskScreens {
     }
 
     private fun auxiliary(a: Activity) = a is SettingsActivity || a is ManageSpeedDialActivity ||
-        a is VoicemailDiagnosticsActivity ||
+        a is VoicemailDiagnosticsActivity || a is VisualVoicemailActivity ||
         a.javaClass.name in setOf("org.fossify.commons.activities.CustomizationActivity",
             "org.fossify.commons.activities.ManageBlockedNumbersActivity")
 

@@ -179,7 +179,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     }
 
     private val isSearchOpen get() = binding.mainSearchBar.visibility == View.VISIBLE
-    private val toolbarButtons get() = listOf(binding.mainLetters, binding.mainSearch, binding.mainDialpad, binding.mainMore)
+    private val toolbarButtons get() = listOf(binding.mainLetters, binding.mainSearch, binding.mainDialpad, binding.mainVoicemail, binding.mainMore)
 
     private val callListener = object : CallManagerListener {
         override fun onStateChanged() = scheduleCallSoftkeyUpdate()
@@ -434,6 +434,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         binding.mainSearch.setOnClickListener { openSearch() }
         binding.mainLetters.setOnClickListener { showLetterDialog() }
         binding.mainDialpad.setOnClickListener { launchDialpad() }
+        binding.mainVoicemail.setOnClickListener { VisualVoicemailActivity.open(this) }
         binding.mainMore.setOnClickListener { showMoreMenu() }
         binding.mainSearchClose.setOnClickListener { closeSearch() }
 
@@ -505,7 +506,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
             R.id.port_call_stats -> CallStatsDialog(this)
             R.id.port_call_archive -> CallArchiveDialog(this)
             R.id.port_call_back_list -> CallBackListDialog(this)
-            R.id.port_voicemail -> VoicemailDialog(this)
+            R.id.port_voicemail -> VisualVoicemailActivity.open(this)
             R.id.port_recordings -> RecordingsDialog(this)
             R.id.port_blocked_numbers -> BlockedNumbersDialog(this)
             R.id.port_search_history -> openSearch(historyOnly = true)

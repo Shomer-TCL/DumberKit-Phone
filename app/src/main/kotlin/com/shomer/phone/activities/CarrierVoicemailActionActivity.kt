@@ -19,6 +19,10 @@ class CarrierVoicemailActionActivity : Activity() {
                     ?: return@runCatching false
                 if (!Notice.isDefault(this) || !Notice.isKnownSim(this, account, true) ||
                     !Notice.isCurrent(this, account, intent.getStringExtra(Notice.EXTRA_TOKEN))) return@runCatching false
+                if (com.shomer.phone.vvm.MailboxEnrollment.approvedSession(this, account) != null) {
+                    VisualVoicemailActivity.open(this, account)
+                    return@runCatching true
+                }
                 val systemAction = Notice.trustedAction(this,
                     intent.getParcelableExtra<PendingIntent>(Notice.EXTRA_SYSTEM_ACTION))
                 if (systemAction != null) {

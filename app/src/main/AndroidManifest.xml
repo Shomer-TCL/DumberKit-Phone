@@ -355,6 +355,8 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".receivers.CarrierVoicemailDismissReceiver" android:exported="false" />
+        <activity android:name=".activities.VisualVoicemailActivity"
+            android:exported="false" android:label="@string/port_visual_voicemail" android:launchMode="singleTop" />
         <activity android:name=".activities.VoicemailDiagnosticsActivity"
             android:exported="false" android:label="@string/port_voicemail_diagnostics"
             android:parentActivityName=".activities.SettingsActivity" />

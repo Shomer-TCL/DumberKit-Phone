@@ -70,6 +70,7 @@ if [[ -n ${QA_INPUTS:-} ]]; then
       adb shell cmd role add-role-holder android.app.role.DIALER com.shomer.phone.debug
       python3 tools/ci/voicemail_smoke.py
       python3 tools/ci/mailbox_setup_ui.py
+      SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/visual_voicemail_ui.py
       SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/voicemail_diag_ui.py debug
       adb install -g "$QA_INPUTS/release-test.apk"
       adb shell cmd role add-role-holder android.app.role.DIALER com.shomer.phone

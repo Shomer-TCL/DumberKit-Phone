@@ -407,9 +407,9 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun setupVoicemail(): ActivitySettingsBinding = binding.apply {
-        settingsVoicemail.text = VisualVoicemail.describe(this@SettingsActivity)
+        settingsVoicemail.text = getString(R.string.vvm_manage_mailbox)
         settingsVoicemailHolder.setOnClickListener {
-            VoicemailDialog(this@SettingsActivity) { setupVoicemail() }
+            VisualVoicemailActivity.open(this@SettingsActivity, settings = true)
         }
         settingsVoicemailDiagnosticsHolder.setOnClickListener {
             startActivity(Intent(this@SettingsActivity, VoicemailDiagnosticsActivity::class.java))

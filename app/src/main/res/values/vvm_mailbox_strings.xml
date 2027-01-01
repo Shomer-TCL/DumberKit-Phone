@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="vvm_mailbox_setup">Carrier mailbox (test)</string>
+    <string name="vvm_mailbox_setup">Carrier mailbox</string>
+    <string name="vvm_message_options">Message options</string>
+    <string name="vvm_inbox_options">Voicemail options</string>
+    <string name="vvm_choose_sim">Choose SIM</string>
+    <string name="vvm_manage_mailbox">Connect or manage carrier mailbox</string>
     <string name="vvm_mailbox_status">Check existing carrier mailbox</string>
     <string name="vvm_mailbox_status_confirm">Send one Visual Voicemail status SMS using this SIM? Android requires SMS permission. Carrier SMS charges may apply. This checks an existing mailbox; it does not activate or subscribe.</string>
-    <string name="vvm_mailbox_status_sent">Status requested. Wait for the carrier response, then reopen this menu.</string>
+    <string name="vvm_mailbox_status_sent">Status requested. Waiting for the carrier response.</string>
     <string name="vvm_mailbox_permission_denied">SMS permission is needed to check the carrier mailbox. Regular voicemail still works.</string>
     <string name="vvm_mailbox_send_failed">Carrier SMS failed · Check again</string>
     <string name="vvm_mailbox_status_failed">Status request unavailable. Call voicemail instead.</string>
