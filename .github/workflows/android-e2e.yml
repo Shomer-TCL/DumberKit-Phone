@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       profile_benchmark_reuse:
-        description: 'Retest only corrected benchmark on pinned successful build from run 53179187525; no APK build'
+        description: 'Retest matched install-dm phase only on exact run 53179187525; no APK build'
         type: boolean
         default: false
       profile_benchmark:
@@ -840,13 +840,14 @@ jobs:
 
 
   profile-benchmark-retained:
-    name: Retained exact Phone 0.1.30 A/B benchmark (not full QA)
+    name: Retained exact Phone 0.1.30 matched install-dm A/B (not full QA)
     if: ${{ inputs.profile_benchmark_reuse }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       ANDROID_SERIAL: emulator-5554
       SHOMER_CHECKS: profile-benchmark
+      SHOMER_PROFILE_BENCHMARK_PHASE: install-dm
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -907,11 +908,13 @@ jobs:
             test "$(apkanalyzer manifest debuggable "$apk")" = false
             test "$(apkanalyzer manifest application-id "$apk")" = com.shomer.phone
             build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
-            "$build_tools/apksigner" verify "$apk"
+            "$build_tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/$apk-signer.txt"
             for profile in assets/dexopt/baseline.prof assets/dexopt/baseline.profm; do
               test "$(unzip -p "$apk" "$profile" | wc -c)" -gt 0
             done
           done
+          grep -F 'certificate SHA-256 digest: 6e926682e58bbb839fe497357514ce169046553a91a7679e1bbe7da6d1e74566' "$RUNNER_TEMP/baseline-old.apk-signer.txt"
+          grep -F 'certificate SHA-256 digest: 6559b7eeb1f9f304b5c926abd7b1af6ef9f13d99089e9a9edabe8b8fc780611b' "$RUNNER_TEMP/release-test.apk-signer.txt"
           if cmp -s <(unzip -p baseline-old.apk assets/dexopt/baseline.prof) <(unzip -p release-test.apk assets/dexopt/baseline.prof); then
             echo "Candidate has not changed packaged profile" >&2; exit 1
           fi
@@ -930,5 +933,6 @@ jobs:
           path: |
             ${{ runner.temp }}/phone-profile-benchmark
             ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/*apk-signer.txt
           retention-days: 7
           if-no-files-found: warn

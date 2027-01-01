@@ -10,6 +10,8 @@ import os
 import re
 import statistics
 import subprocess
+import tempfile
+import zipfile
 import time
 from pathlib import Path
 
@@ -73,30 +75,57 @@ def compiler_snapshot(label):
             "current_bytes": current, "reference_bytes": reference}
 
 
-def compile_with(*args):
-    output = subprocess.check_output(("adb", "shell", "cmd", "package", "compile", *args, PACKAGE), text=True, timeout=180)
-    assert "Success" in output, output
+def install_dm(apk, kind):
+    # Exact packaged binary metadata, matching base.apk/base.dm stems.
+    dm = ARTIFACT / (kind + ".dm")
+    with zipfile.ZipFile(apk) as source, zipfile.ZipFile(dm, "w", compression=zipfile.ZIP_DEFLATED) as target:
+        for src, dest in (("assets/dexopt/baseline.prof", "primary.prof"),
+                          ("assets/dexopt/baseline.profm", "primary.profm")):
+            data = source.read(src)
+            assert data
+            target.writestr(dest, data)
+    with zipfile.ZipFile(apk) as source, zipfile.ZipFile(dm) as check:
+        assert set(check.namelist()) == {"primary.prof", "primary.profm"}
+        assert check.read("primary.prof") == source.read("assets/dexopt/baseline.prof")
+        assert check.read("primary.profm") == source.read("assets/dexopt/baseline.profm")
+    with tempfile.TemporaryDirectory(prefix="phone-dm-") as temporary:
+        target_apk = Path(temporary) / "base.apk"
+        target_dm = Path(temporary) / "base.dm"
+        target_apk.write_bytes(apk.read_bytes())
+        target_dm.write_bytes(dm.read_bytes())
+        result = subprocess.check_output(("adb", "install-multiple", "-g", str(target_apk),
+                                          str(target_dm)), text=True, timeout=180)
+        assert "Success" in result, result
+
+
+def assert_matched(snapshot):
+    assert snapshot["compiler"] == "speed-profile" and snapshot["reason"] == "install-dm", snapshot
+    assert snapshot["reference_bytes"] > 0, snapshot
 
 
 def profile_mode(mode, label):
-    # Setup may itself start the process. A natural APK-only install has
-    # no .dm and no forced compile/reset; record the actual ART state instead
-    # of assuming the platform chose verify. It is not an untouched OS cache.
     shell("am", "force-stop", PACKAGE)
     assert not pid()
-    if mode == "partial":
-        compile_with("--reset")
-        install = shell("am", "broadcast", "-a", "androidx.profileinstaller.action.INSTALL_PROFILE", "-n", RECEIVER)
-        (ARTIFACT / (label + "-install.txt")).write_text(install)
-        assert re.search(r"\bresult=1\b", install), install
+    if mode == "install-dm":
+        # Same initializer skip in both arms, no forced compilation.
+        skip = shell("am", "broadcast", "-a", "androidx.profileinstaller.action.SKIP_FILE", "-n", RECEIVER,
+                     "--es", "EXTRA_SKIP_FILE_OPERATION", "WRITE_SKIP_FILE")
+        (ARTIFACT / (label + "-skip.txt")).write_text(skip)
+        assert re.search(r"\bresult=10\b", skip), skip
         shell("am", "force-stop", PACKAGE)
-        installed_sizes = profile_sizes()
-        assert installed_sizes[0] > 0, f"ProfileInstaller reported success without current profile: {installed_sizes}"
-        compile_with("-f", "-m", "speed-profile")
     snapshot = compiler_snapshot(label + "-before")
-    if mode == "partial":
-        assert set(snapshot["compiler"].split("|")) == {"speed-profile"}, snapshot
-        assert snapshot["current_bytes"] > 0 or snapshot["reference_bytes"] > 0, snapshot
+    if mode == "install-dm":
+        assert_matched(snapshot)
+        base = shell("pm", "path", PACKAGE).removeprefix("package:")
+        assert base.startswith("/data/app/") and base.endswith("/base.apk") and "\n" not in base
+        ref = f"/data/misc/profiles/ref/{PACKAGE}/primary.prof"
+        dump = shell("profman", "--dump-classes-and-methods", "--profile-file=" + ref, "--apk=" + base)
+        methods = sum(bool(re.match(r"^[HSP]+L[^;]+;->", line)) for line in dump.splitlines())
+        assert methods > 0, "No actual reference ART methods for installed exact APK"
+        (ARTIFACT / (label + "-installed-reference.txt")).write_text(dump + "\n")
+        print(f"{label}: {methods} verified reference-profile method rules", flush=True)
+    else:
+        assert not snapshot["reason"].endswith("-dm"), snapshot
     assert not pid()
     return snapshot
 
@@ -151,7 +180,10 @@ def measure(kind, mode, label):
     assert not shell("pm path " + PACKAGE + " || true").startswith("package:")
     installed = False
     try:
-        assert "Success" in adb("install", "-g", str(apk))
+        if mode == "install-dm":
+            install_dm(apk, kind)
+        else:
+            assert "Success" in adb("install", "-g", str(apk))
         installed = True
         shell("cmd", "role", "add-role-holder", "android.app.role.DIALER", PACKAGE)
         wait_for_default_dialer()
@@ -189,8 +221,8 @@ def measure(kind, mode, label):
         time.sleep(3)
         warm_pss = pss(label + "-warm")
         after = compiler_snapshot(label + "-after")
-        if mode == "partial":
-            assert set(after["compiler"].split("|")) == {"speed-profile"}, after
+        if mode == "install-dm":
+            assert_matched(after)
         return dict(kind=kind, mode=mode, label=label, cold_total_ms=cold_total,
                     cold_named_ms=cold_named, cold_pss_kib=cold_pss,
                     warm_named_ms=warm_named, dial_open_ms=dial_open,
@@ -207,14 +239,18 @@ def measure(kind, mode, label):
 def main():
     hashes = {kind: hashlib.sha256(path.read_bytes()).hexdigest() for kind, path in APKS.items()}
     assert hashes["old"] == "28ca8ee620f72adbddd1af903141f2ebfab65f1bf0519a23264fc37e5e089b00"
-    assert hashes["old"] != hashes["candidate"]
+    assert hashes["candidate"] == "7965d669f86e02d036096aaaf0f3aff70f6de4d5e41d4ac959a5d584912716a6"
     (ARTIFACT / "apk-sha256.txt").write_text("".join(f"{digest} {kind}\n" for kind, digest in hashes.items()))
     seed()
     samples = []
     # Counterbalanced alternating sequences. Report modes
     # separately; do not conflate post-profile compilation with APK-only.
-    for mode, order in (("apk-only", ("old", "candidate", "candidate", "old", "old", "candidate")),
-                        ("partial", ("candidate", "old", "old", "candidate", "candidate", "old"))):
+    phase = os.environ.get("SHOMER_PROFILE_BENCHMARK_PHASE", "both")
+    assert phase in ("both", "install-dm")
+    schedule = [("install-dm", ("candidate", "old", "old", "candidate", "candidate", "old"))]
+    if phase == "both":
+        schedule.insert(0, ("apk-only", ("old", "candidate", "candidate", "old", "old", "candidate")))
+    for mode, order in schedule:
         for index, kind in enumerate(order, 1):
             sample = measure(kind, mode, f"{mode}-{index}-{kind}")
             samples.append(sample)
@@ -226,7 +262,8 @@ def main():
     lines = ["Directional Android11 x86_64 emulator timings; NOT Flip2 hardware latency.", 
              "Natural APK-only user launch follows fresh APK install and role assignment, no .dm or forced compile/reset. Not a pristine OS-cache test; descriptive only.",
              "Warm measurements include adb/accessibility sampling overhead. PSS is sampled at 3s settle."]
-    for mode in ("apk-only", "partial"):
+    lines.append("Matched phase: exact packaged .prof/.profm in .dm, Android reason=install-dm, speed-profile and nonempty actual ref.")
+    for mode, _ in schedule:
         if mode == "apk-only":
             lines.append("Natural compiler states may vary; do not attribute timing differences solely to the profile.")
         for kind in ("old", "candidate"):
