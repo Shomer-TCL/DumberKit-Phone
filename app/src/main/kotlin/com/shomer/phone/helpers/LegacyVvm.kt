@@ -120,13 +120,40 @@ internal object LegacyVvm {
     fun receive(context: Context, sms: VisualVoicemailSms) {
         record(context, Event.VVM_SMS_RECEIVED)
         runCatching {
-            val account = sms.phoneAccountHandle ?: return
-            val tm = manager(context, account) ?: return
-            val profile = profile(context, account, tm) ?: return
-            if (sms.prefix == "MBOXUPDATE" && profile != "//VZWVVM") return
-            val fields = sms.fields ?: return
-            val count = LegacyVvmPolicy.count(sms.prefix, fields.getString("ev"),
-                fields.getString("c"), fields.getString("m"))
+            val account = sms.phoneAccountHandle ?: run {
+                record(context, Event.VVM_SMS_ACCOUNT_MISSING); return
+            }
+            val tm = manager(context, account) ?: run {
+                record(context, Event.VVM_SMS_MANAGER_UNAVAILABLE); return
+            }
+            val profile = profile(context, account, tm) ?: run {
+                record(context, if (!Notice.isDefault(context) || !Notice.isKnownSim(context, account, true))
+                    Event.VVM_SMS_ACCOUNT_OR_ROLE_REJECTED else Event.VVM_SMS_PROFILE_UNAVAILABLE)
+                return
+            }
+            if (sms.prefix == "MBOXUPDATE" && profile != "//VZWVVM") {
+                record(context, Event.VVM_SMS_PROFILE_MISMATCH); return
+            }
+            val fields = sms.fields ?: run { record(context, Event.VVM_SMS_FIELDS_MISSING); return }
+            val trigger = fields.getString("ev")
+            val syncCount = fields.getString("c")
+            val mailboxCount = fields.getString("m")
+            val grammar = LegacyVvmPolicy.grammar(sms.prefix, trigger)
+            record(context, when (grammar) {
+                LegacyVvmPolicy.Grammar.SYNC_NM -> Event.VVM_GRAMMAR_SYNC_NM
+                LegacyVvmPolicy.Grammar.SYNC_MBU -> Event.VVM_GRAMMAR_SYNC_MBU
+                LegacyVvmPolicy.Grammar.SYNC_OTHER -> Event.VVM_GRAMMAR_SYNC_OTHER
+                LegacyVvmPolicy.Grammar.MBOXUPDATE -> Event.VVM_GRAMMAR_MBOXUPDATE
+                LegacyVvmPolicy.Grammar.STATUS -> Event.VVM_GRAMMAR_STATUS
+                LegacyVvmPolicy.Grammar.OTHER -> Event.VVM_GRAMMAR_OTHER
+                LegacyVvmPolicy.Grammar.MISSING -> Event.VVM_GRAMMAR_MISSING
+            })
+            when (LegacyVvmPolicy.countShape(grammar, syncCount, mailboxCount)) {
+                LegacyVvmPolicy.CountShape.MISSING -> record(context, Event.VVM_COUNT_MISSING)
+                LegacyVvmPolicy.CountShape.INVALID -> record(context, Event.VVM_COUNT_INVALID)
+                else -> Unit
+            }
+            val count = LegacyVvmPolicy.count(sms.prefix, trigger, syncCount, mailboxCount)
             if (count == null) {
                 record(context, Event.VVM_SMS_IGNORED)
                 return
@@ -140,7 +167,10 @@ internal object LegacyVvm {
             state.edit().putBoolean("$tag.registered", true).putInt("$tag.vvm", count).apply()
             record(context, if (count == 0) Event.VVM_COUNT_ZERO else Event.VVM_COUNT_POSITIVE)
             // Duplicate carrier count updates do not resurrect dismissed notifications or ring again.
-            if (merged == previous) return
+            if (merged == previous) {
+                record(context, if (count == 0 && mwi != 0) Event.VVM_CLEAR_MWI_RETAINS_ALERT else Event.VVM_STATE_UNCHANGED)
+                return
+            }
             Notice.publish(context, account, merged, false, merged != 0 && Notice.persistent(context, account),
                 null, false)
         }.onFailure { record(context, Event.VVM_SMS_ERROR) }

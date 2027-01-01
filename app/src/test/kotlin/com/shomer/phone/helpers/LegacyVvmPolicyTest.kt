@@ -45,4 +45,16 @@ class LegacyVvmPolicyTest {
         assertEquals(-1, LegacyVvmPolicy.merge(-1, 0))
         assertEquals(2, LegacyVvmPolicy.merge(-1, 2))
     }
+    @Test fun diagnosticCategoriesNeverExposeCarrierFieldsOrChangeInterpretation() {
+        assertEquals(LegacyVvmPolicy.Grammar.SYNC_MBU, LegacyVvmPolicy.grammar("SYNC", "MBU"))
+        assertEquals(LegacyVvmPolicy.Grammar.STATUS, LegacyVvmPolicy.grammar("STATUS", "private"))
+        assertEquals(LegacyVvmPolicy.Grammar.OTHER, LegacyVvmPolicy.grammar("private", "private"))
+        assertEquals(LegacyVvmPolicy.CountShape.NOT_APPLICABLE, LegacyVvmPolicy.countShape(LegacyVvmPolicy.Grammar.STATUS, "0", "0"))
+        assertEquals(LegacyVvmPolicy.CountShape.MISSING, LegacyVvmPolicy.countShape(LegacyVvmPolicy.Grammar.SYNC_MBU, null, "0"))
+        assertEquals(LegacyVvmPolicy.CountShape.INVALID, LegacyVvmPolicy.countShape(LegacyVvmPolicy.Grammar.SYNC_MBU, "", "0"))
+        assertEquals(LegacyVvmPolicy.CountShape.VALID, LegacyVvmPolicy.countShape(LegacyVvmPolicy.Grammar.SYNC_MBU, "0", null))
+        assertEquals(LegacyVvmPolicy.CountShape.VALID, LegacyVvmPolicy.countShape(LegacyVvmPolicy.Grammar.MBOXUPDATE, null, "0"))
+        assertNull(LegacyVvmPolicy.count("SYNC", "MBU", null, "0"))
+        assertNull(LegacyVvmPolicy.count("STATUS", "MBU", "0", "0"))
+    }
 }

@@ -24,6 +24,32 @@ internal object LegacyVvmPolicy {
         return if (operator in stockVvm3) "//VZWVVM" else null
     }
 
+    /** Only named categories; never expose actual prefix, trigger, count, or message body. */
+    enum class Grammar { SYNC_NM, SYNC_MBU, SYNC_OTHER, MBOXUPDATE, STATUS, OTHER, MISSING }
+    fun grammar(event: String?, trigger: String?): Grammar = when (event) {
+        "SYNC" -> when (trigger) {
+            "NM" -> Grammar.SYNC_NM
+            "MBU" -> Grammar.SYNC_MBU
+            else -> Grammar.SYNC_OTHER
+        }
+        "MBOXUPDATE" -> Grammar.MBOXUPDATE
+        "STATUS" -> Grammar.STATUS
+        null, "" -> Grammar.MISSING
+        else -> Grammar.OTHER
+    }
+
+    enum class CountShape { VALID, MISSING, INVALID, NOT_APPLICABLE }
+    fun countShape(grammar: Grammar, syncCount: String?, mailboxCount: String?): CountShape {
+        val raw = when (grammar) {
+            Grammar.SYNC_NM, Grammar.SYNC_MBU -> syncCount
+            Grammar.MBOXUPDATE -> mailboxCount
+            else -> return CountShape.NOT_APPLICABLE
+        }
+        if (raw == null) return CountShape.MISSING
+        if (raw.isEmpty() || raw.length > 9 || raw.any { it !in '0'..'9' } || raw.toIntOrNull() == null) return CountShape.INVALID
+        return CountShape.VALID
+    }
+
     fun count(event: String?, trigger: String?, syncCount: String?, mailboxCount: String?): Int? {
         val raw = when (event) {
             "SYNC" -> if (trigger == "NM" || trigger == "MBU") syncCount else null
