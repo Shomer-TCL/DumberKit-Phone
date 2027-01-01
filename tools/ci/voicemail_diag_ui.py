@@ -102,8 +102,11 @@ if sys.argv[1] == "debug":
     assert count(first_report, "RECEIVER_ARRIVED") == 1
     assert count(first_report, "ACCOUNT_NOT_REGISTERED") == 1
     assert count(first_report, "PUBLISH_RETURNED") > 0
-    assert count(first_report, "VVM_GRAMMAR_SYNC_NM") == 7
-    assert count(first_report, "VVM_GRAMMAR_SYNC_MBU") == 9
+    # The enrolled-snapshot regression adds two valid NM events (one per SIM)
+    # and one explicit zero-count MBU; authenticated snapshot commits themselves
+    # are not carrier SMS classifications. Keep exact counts, not lower bounds.
+    assert count(first_report, "VVM_GRAMMAR_SYNC_NM") == 9
+    assert count(first_report, "VVM_GRAMMAR_SYNC_MBU") == 10
     assert count(first_report, "VVM_GRAMMAR_MBOXUPDATE") == 1
     assert count(first_report, "VVM_GRAMMAR_STATUS") == 2
     assert count(first_report, "VVM_GRAMMAR_UNRECOGNIZED") == 1
