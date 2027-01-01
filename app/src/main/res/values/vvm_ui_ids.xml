@@ -1,0 +1,6 @@
+<resources>
+    <item type="id" name="vvm_title"/>
+    <item type="id" name="vvm_footer"/>
+    <item type="id" name="vvm_host"/>
+    <item type="id" name="vvm_host_description"/>
+</resources>

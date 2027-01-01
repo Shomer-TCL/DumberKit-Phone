@@ -31,6 +31,10 @@ import com.shomer.phone.helpers.*
 import com.shomer.phone.helpers.VisualVoicemail.Voicemail
 import com.shomer.phone.models.AudioRoute
 import com.shomer.phone.theme.shomerLook
+import com.shomer.phone.theme.ShomerFocus
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import com.shomer.phone.vvm.MailboxEnrollment
 import com.shomer.phone.vvm.MailboxSync
 import org.fossify.commons.helpers.PERMISSION_SEND_SMS
@@ -104,6 +108,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
     private lateinit var root: LinearLayout
     private lateinit var body: LinearLayout
     private lateinit var title: TextView
+    private lateinit var topBar: LinearLayout
     private lateinit var left: TextView
     private lateinit var center: TextView
     private lateinit var right: TextView
@@ -199,21 +204,33 @@ open class VisualVoicemailActivity : SimpleActivity() {
         selectedId = savedInstanceState?.getLong("selected", -1)?.takeIf { it >= 0 }
         unheardOnly = savedInstanceState?.getBoolean("unheard") == true
         acceptIntent(intent)
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(palette.page); isFocusableInTouchMode = true }
-        title = text("Visual Voicemail", 16f, palette.barText, true).apply {
-            setPadding(dp(7),0,dp(7),0); setBackgroundColor(palette.bar)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(palette.page)
+            isFocusableInTouchMode = true; defaultFocusHighlightEnabled = false
+            // A focus sink is not an actionable card. No whole-page blue focus wash.
+            ShomerFocus.keepOwn(this)
         }
-        root.addView(title, LinearLayout.LayoutParams(-1,dp(32)))
+        topBar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(palette.bar) }
+        title = text("Visual Voicemail", 16f, palette.barText, true).apply {
+            id = R.id.vvm_title; setPadding(dp(7),0,dp(7),0); setBackgroundColor(palette.bar)
+            maxLines=1;ellipsize=TextUtils.TruncateAt.END
+        }
+        topBar.addView(title, LinearLayout.LayoutParams(-1,dp(32)))
+        root.addView(topBar, LinearLayout.LayoutParams(-1,-2))
         scroll = ScrollView(this).apply { isFillViewport = true; isFocusable = false; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4),dp(4),dp(4),dp(4)) }
         scroll.addView(body, android.widget.FrameLayout.LayoutParams(-1,-2))
         root.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
-        val footer = LinearLayout(this).apply { setBackgroundColor(palette.bar); orientation = LinearLayout.HORIZONTAL }
+        val footer = LinearLayout(this).apply { id=R.id.vvm_footer; setBackgroundColor(palette.bar); orientation = LinearLayout.HORIZONTAL }
         left = footerLabel("Options", Gravity.START); center = footerLabel("Play", Gravity.CENTER); right = footerLabel("Back", Gravity.END)
         footer.addView(left, LinearLayout.LayoutParams(0,dp(32),1f)); footer.addView(center,LinearLayout.LayoutParams(0,dp(32),1f)); footer.addView(right,LinearLayout.LayoutParams(0,dp(32),1f))
         root.addView(footer,LinearLayout.LayoutParams(-1,dp(32)))
         left.setOnClickListener { options() }; center.setOnClickListener { primary() }; right.setOnClickListener { goBack() }
-        setContentView(root); showStatusBar(palette.bar)
+        setContentView(root)
+        // Match Phone's own fixed toolbar and softkeys: a wrap-content top bar
+        // takes status padding, a bottom margin moves labels above Android nav.
+        setupEdgeToEdge(padTopSystem = listOf(topBar), moveBottomSystem = listOf(footer))
+        showStatusBar(palette.bar)
         render()
     }
     private fun acceptIntent(intent: Intent) {
@@ -340,7 +357,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
     }
     private fun resetBody() {
         body.removeAllViews(); focusedRows.clear(); progress = null; currentTime = null; length = null; playGlyph = null; playbackHint = null
-        root.setBackgroundColor(palette.page); title.setBackgroundColor(palette.bar); title.setTextColor(palette.barText)
+        root.setBackgroundColor(palette.page); topBar.setBackgroundColor(palette.bar); title.setBackgroundColor(palette.bar); title.setTextColor(palette.barText)
     }
     private fun render() {
         if (!::body.isInitialized || isFinishing || isDestroyed || dialogShowing) return
@@ -374,7 +391,12 @@ open class VisualVoicemailActivity : SimpleActivity() {
             empty("Visual Voicemail unavailable","You can still call your voicemail. Connect a supported SIM to use this mailbox.")
             center.text = "Call voicemail"; return
         }
-        body.addView(text(stateLine(snapshot),12f,palette.dim,true).apply { setPadding(dp(3),0,dp(3),0) },LinearLayout.LayoutParams(-1,dp(22)))
+        body.addView(text(stateLine(snapshot),12f,palette.dim,true).apply {
+            setPadding(dp(3),0,dp(3),0)
+            val dot = if(snapshot.any { it.state == MailboxSync.State.OFFLINE || it.state == MailboxSync.State.NEEDS_ATTENTION })
+                dpadCancelRed() else if(snapshot.any { it.state == MailboxSync.State.READY }) dpadSaveGreen() else palette.dim
+            this.text=SpannableString(this.text).apply {setSpan(ForegroundColorSpan(dot),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
+        },LinearLayout.LayoutParams(-1,dp(22)))
         if (snapshot.any { it.state == MailboxSync.State.OFFLINE } && visibleRows.isNotEmpty()) {
             body.addView(text("Saved messages · Retry automatically",11f,palette.dim).apply {
                 gravity=Gravity.CENTER; background=listCardBackground()
@@ -428,8 +450,8 @@ open class VisualVoicemailActivity : SimpleActivity() {
         target?.requestFocus(); scroll.post { if(openMessage==null && target?.hasFocus()==true && target.top>=oldScroll && target.bottom<=oldScroll+scroll.height) scroll.scrollTo(0,oldScroll.coerceAtMost((body.height-scroll.height).coerceAtLeast(0))) }
     }
     private fun empty(heading:String,description:String) {
-        val block=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(8),dp(12),dp(8),dp(8))}
-        block.addView(tape(48,palette.chip,palette.accent))
+        val block=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(8),dp(6),dp(8),dp(5))}
+        block.addView(tape(40,palette.chip,palette.accent))
         block.addView(text(heading,17f,palette.text,true).apply {gravity=Gravity.CENTER;setPadding(0,dp(8),0,dp(6))},LinearLayout.LayoutParams(-1,-2))
         block.addView(text(description,13f,palette.dim).apply {gravity=Gravity.CENTER;setLineSpacing(dp(2).toFloat(),1f)},LinearLayout.LayoutParams(-1,-2))
         body.addView(block,LinearLayout.LayoutParams(-1,-2)); root.requestFocus()
@@ -439,12 +461,28 @@ open class VisualVoicemailActivity : SimpleActivity() {
             setPadding(dp(8),dp(5),dp(8),dp(5));isFocusable=true;background=listCardBackground();applyDpadFocusHighlight()
             setOnClickListener { primary() }
         }
-        body.addView(card,LinearLayout.LayoutParams(-1,dp(48)).apply {topMargin=dp(6)}); card.requestFocus()
+        body.addView(card,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(6)}); card.minimumHeight=dp(44); card.requestFocus()
     }
     private fun reviewHost(account:PhoneAccountHandle) {
         val host=hosts[account]
-        empty("Carrier server","Allow Phone to connect to your carrier mailbox on this SIM. Existing messages will not be changed.")
-        if(host!=null) accountCard(account,"$host · TLS encryption")
+        body.addView(text("Carrier server",17f,palette.text,true).apply {setPadding(dp(5),dp(7),dp(5),dp(8))},
+            LinearLayout.LayoutParams(-1,-2))
+        if(host!=null) {
+            val card=LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL; background=listCardBackground()
+                setPadding(dp(8),dp(8),dp(8),dp(8))
+            }
+            card.addView(text(host,14f,palette.text,true).apply {id=R.id.vvm_host},LinearLayout.LayoutParams(-1,-2))
+            card.addView(text("SIM ${accounts.indexOf(account)+1} · TLS encryption",12f,palette.dim).apply {
+                id=R.id.vvm_host_description;setPadding(0,dp(5),0,0)
+            },LinearLayout.LayoutParams(-1,-2))
+            body.addView(card,LinearLayout.LayoutParams(-1,-2).apply {setMargins(dp(3),0,dp(3),dp(8))})
+        }
+        body.addView(text("Allow Phone to connect to your carrier mailbox on this SIM.\n\nExisting messages and your mailbox will not be changed.",13f,palette.dim).apply {
+            setPadding(dp(7),dp(4),dp(7),dp(4))
+            gravity=Gravity.TOP; setLineSpacing(dp(1).toFloat(),1f)
+        },LinearLayout.LayoutParams(-1,-2))
+        root.requestFocus()
         left.text="Decline";center.text=if(host!=null)"Allow" else "";right.text="Back"
     }
     private fun selected() = visibleRows.firstOrNull { it.id==selectedId } ?: visibleRows.getOrNull(selectedPosition)
@@ -543,23 +581,27 @@ open class VisualVoicemailActivity : SimpleActivity() {
     private fun drawPlayerScreen(){resetBody();openMessage?.let(::drawPlayer)}
     private fun drawPlayer(row:Voicemail) {
         title.text="Voicemail";left.text="Options";right.text="Back"
-        val block=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(6),dp(8),dp(6),dp(8))}
-        block.addView(tape(46,palette.chip,palette.accent))
-        block.addView(text(name(row),17f,palette.text,true).apply{gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,dp(26)))
-        block.addView(text(listOfNotNull(row.number.takeIf{it.isNotBlank()},sim(row)).joinToString(" · "),12f,palette.dim).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(19)))
-        block.addView(text(day(row.date)+", "+time(row.date),12f,palette.dim).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(19)))
+        val block=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(6),dp(3),dp(6),dp(4))}
+        block.addView(tape(34,palette.chip,palette.accent))
+        block.addView(text(name(row),17f,palette.text,true).apply{gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,dp(22)))
+        block.addView(text(listOfNotNull(row.number.takeIf{it.isNotBlank()},sim(row)).joinToString(" · "),12f,palette.dim).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(16)))
+        block.addView(text(day(row.date)+", "+time(row.date),12f,palette.dim).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(16)))
         body.addView(block,LinearLayout.LayoutParams(-1,-2))
-        val controls=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(6),dp(12),dp(6));background=listCardBackground()}
+        val controls=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(3),dp(12),dp(4));background=listCardBackground()}
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progressTintList=android.content.res.ColorStateList.valueOf(palette.accent)}
-        controls.addView(progress,LinearLayout.LayoutParams(-1,dp(14)))
+        controls.addView(progress,LinearLayout.LayoutParams(-1,dp(11)))
         val times=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         currentTime=text("0:00",12f,palette.dim);length=text(duration(row.durationSeconds),12f,palette.dim).apply{gravity=Gravity.END}
-        times.addView(currentTime,LinearLayout.LayoutParams(0,dp(18),1f));times.addView(length,LinearLayout.LayoutParams(0,dp(18),1f));controls.addView(times)
+        times.addView(currentTime,LinearLayout.LayoutParams(0,dp(15),1f));times.addView(length,LinearLayout.LayoutParams(0,dp(15),1f));controls.addView(times)
         val buttons=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-        buttons.addView(text("‹‹ 5s",13f,palette.text,true).apply{gravity=Gravity.CENTER;setOnClickListener{player.seek(-5000)}},LinearLayout.LayoutParams(0,dp(42),1f))
-        playGlyph=text("▶",21f,palette.text,true).apply{gravity=Gravity.CENTER;background=circle(palette.focusFill);isFocusable=true;applyDpadRoundFocusHighlight();setOnClickListener{togglePlayback()}}
-        buttons.addView(playGlyph,LinearLayout.LayoutParams(dp(42),dp(42)))
-        buttons.addView(text("5s ››",13f,palette.text,true).apply{gravity=Gravity.CENTER;setOnClickListener{player.seek(5000)}},LinearLayout.LayoutParams(0,dp(42),1f));controls.addView(buttons)
+        buttons.addView(text("‹‹ 5s",13f,palette.text,true).apply{gravity=Gravity.CENTER;setOnClickListener{player.seek(-5000)}},LinearLayout.LayoutParams(0,dp(36),1f))
+        playGlyph=text("▶",21f,palette.text,true).apply{
+            gravity=Gravity.CENTER; isFocusable=true;defaultFocusHighlightEnabled=false;ShomerFocus.keepOwn(this)
+            background=circle(palette.focusFill).apply {setStroke(dp(2).coerceAtLeast(2),palette.accent)}
+            setOnClickListener{togglePlayback()}
+        }
+        buttons.addView(playGlyph,LinearLayout.LayoutParams(dp(36),dp(36)))
+        buttons.addView(text("5s ››",13f,palette.text,true).apply{gravity=Gravity.CENTER;setOnClickListener{player.seek(5000)}},LinearLayout.LayoutParams(0,dp(36),1f));controls.addView(buttons)
         body.addView(controls,LinearLayout.LayoutParams(-1,-2))
         playbackHint=text("",11f,palette.dim).apply{gravity=Gravity.CENTER;setPadding(0,dp(4),0,0)}
         body.addView(playbackHint,LinearLayout.LayoutParams(-1,-2));playGlyph?.requestFocus();scroll.scrollTo(0,0);updatePlayer()

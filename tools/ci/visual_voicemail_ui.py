@@ -1,7 +1,7 @@
 """240x320 production voicemail UI journey using guarded synthetic fixture only; never carrier traffic."""
 import os, time
 from pathlib import Path
-from android_smoke import PACKAGE, shell, start, key, shows, wait_until, snapshot, adb
+from android_smoke import PACKAGE, shell, start, key, shows, wait_until, snapshot, adb, resource, bounds
 
 assert PACKAGE == "com.shomer.phone.debug"
 assert shell("getprop", "ro.build.version.sdk") == "30"
@@ -13,6 +13,34 @@ def capture(name):
     target=out/("vvm-"+name+".png")
     with target.open("wb") as f:
         subprocess.run(["adb","exec-out","screencap","-p"],stdout=f,check=True)
+    if name=="delete-confirm": return
+    # Actual native hierarchy bounds, not a screenshot title substring hidden behind system bars.
+    ui=snapshot()
+    title=resource(ui,"vvm_title")
+    footer=resource(ui,"vvm_footer")
+    assert len(title)==1 and len(footer)==1,(name,title,footer)
+    expected="Voicemail" if name in ("playing","paused","dark-player") else "Visual Voicemail"
+    assert title[0].get("text")==expected,(name,title)
+    l,t,r,b=bounds(title[0])
+    fl,ft,fr,fb=bounds(footer[0])
+    assert t>=20 and b-t>=20 and ft>b and fb<=288,(name,(l,t,r,b),(fl,ft,fr,fb))
+    if name=="review":
+        host=resource(ui,"vvm_host")[0];description=resource(ui,"vvm_host_description")[0]
+        assert host.get("text")=="fixture.imsvm.com" and description.get("text")=="SIM 1 · TLS encryption"
+        assert bounds(host)[3] <= bounds(description)[1] and bounds(description)[3] < ft,(host,description,ft)
+    if name=="empty":
+        import struct
+        raw=subprocess.check_output(["adb","exec-out","screencap"],timeout=25)
+        width,height=struct.unpack("<II",raw[:8])
+        assert (width,height)==(240,320)
+        rgba=raw[-4*width*height:]
+        # Untouched page near both edges is light page, not blue focus fill.
+        def pixel(x,y):
+            offset=4*(y*width+x)
+            return tuple(rgba[offset:offset+3])
+        for x in (2,237):
+            assert pixel(x,ft-5)==(226,236,247),(x,ft,pixel(x,ft-5))
+    print("PASS native title/softkey inset and bounds:",name,(l,t,r,b),(fl,ft,fr,fb),flush=True)
 def open_mode(mode):
     shell("am","force-stop",PACKAGE)
     start("-n",fixture,"--es","mode",mode)
