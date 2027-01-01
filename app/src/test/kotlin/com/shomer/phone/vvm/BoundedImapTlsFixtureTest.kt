@@ -80,10 +80,10 @@ class BoundedImapTlsFixtureTest {
                             send(it, "4 OK authenticated\r\n")
                             check(read(it) == "5 EXAMINE INBOX")
                             send(it, "* OK [UIDVALIDITY 42] valid\r\n5 OK [READ-ONLY] selected\r\n")
-                            check(read(it) == "6 UID SEARCH UNDELETED")
+                            check(read(it) == "6 UID SEARCH 1:* NOT DELETED")
                             send(it, "* SEARCH 12\r\n6 OK search\r\n")
-                            check(read(it).startsWith("7 UID FETCH 12 (UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS"))
-                            send(it, "* 1 FETCH (UID 12 FLAGS () BODYSTRUCTURE ((\"AUDIO\" \"AMR\") \"VOICE-MESSAGE\") BODY[HEADER.FIELDS (FROM DATE CONTENT-DURATION CONTENT-TYPE)] {${header.toByteArray().size}}\r\n$header)\r\n7 OK fetch\r\n")
+                            check(read(it).startsWith("7 UID FETCH 12 (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS"))
+                            send(it, "* 1 FETCH (UID 12 FLAGS () INTERNALDATE \"31-Dec-2026 18:00:00 +0000\" RFC822.SIZE 300 BODY[HEADER.FIELDS (DATE SUBJECT FROM CONTENT-TYPE TO CC MESSAGE-ID CONTENT-DURATION)] {${header.toByteArray().size}}\r\n$header BODYSTRUCTURE ((AUDIO AMR) \"VOICE-MESSAGE\"))\r\n7 OK fetch\r\n")
                             check(read(it) == "8 UID FETCH 12 (UID FLAGS BODY.PEEK[])")
                             send(it, "* 1 FETCH (BODY[] {${payload.toByteArray().size}}\r\n$payload UID 12 FLAGS ())\r\n8 OK fetch\r\n")
                         }

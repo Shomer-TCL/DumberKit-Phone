@@ -31,7 +31,7 @@ internal object MailboxMime {
         return map
     }
 
-    fun metadata(bytes: ByteArray, key: VvmMailboxPolicy.MessageKey, seen: Boolean): Metadata? {
+    fun metadata(bytes: ByteArray, key: VvmMailboxPolicy.MessageKey, seen: Boolean, internalDate: String? = null): Metadata? {
         if (bytes.size > 32768) return null
         val header = headerMap(bytes.toString(Charsets.ISO_8859_1).substringBefore("\r\n\r\n")) ?: return null
         val from = header["from"].orEmpty()
@@ -39,14 +39,17 @@ internal object MailboxMime {
         val addr = if ('<' in from && '>' in from) from.substringAfter('<').substringBefore('>') else from
         val candidate = addr.substringBefore('@').trim()
         val number = candidate.takeIf { Regex("\\+?[0-9]{1,32}").matches(it) }.orEmpty()
-        val date = header["date"] ?: return null
-        // RFC 5322 permits absent weekday/seconds, and stock parsers accept both.
-        val ms = listOf("EEE, d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss Z",
-            "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm Z").firstNotNullOfOrNull { pattern ->
+        fun dateMs(date: String, patterns: List<String>): Long? = patterns.firstNotNullOfOrNull { pattern ->
             val formatter = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
             val pos = java.text.ParsePosition(0)
             formatter.parse(date, pos)?.time?.takeIf { pos.index == date.length && it >= 0 }
-        } ?: return null
+        }
+        // RFC 5322 permits absent weekday/seconds. If absent, use authenticated INTERNALDATE.
+        val ms = header["date"]?.let { dateMs(it, listOf("EEE, d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm Z")) }
+            ?: internalDate?.takeIf { it.startsWith('"') && it.endsWith('"') }
+                ?.let { dateMs(it.substring(1, it.length - 1).trim(), listOf("d-MMM-yyyy HH:mm:ss Z")) }
+            ?: return null
         val duration = header["content-duration"]?.toIntOrNull()?.coerceIn(0, 86400) ?: 0
         return Metadata(key, seen, number, ms, duration)
     }

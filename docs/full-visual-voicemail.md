@@ -241,3 +241,24 @@ and single-part base64 audio with unchanged MIME signature checks.
 Unknown mechanisms, absent TLS, untrusted certificates, unexpected message
 identities or unsafe MIME continue to fail closed. No new permissions or
 network destinations; real carrier support cannot be guaranteed from fixtures.
+
+Further original stock evidence: GcsDialer classes.dex includes
+`1:* NOT DELETED`, `UID FETCH %s (%s)`, `INTERNALDATE`, `RFC822.SIZE`,
+and exact `BODY.PEEK[HEADER.FIELDS (date subject from content-type to cc
+message-id content-duration)]`; matching AOSP ImapFolder.getMessages and
+fetchInternal confirm the semantics. Use the stock search and envelope
+request (still EXAMINE unless user explicitly chooses a mutation), and
+parse top-level bounded FETCH attribute lists irrespective of literal order.
+Quoted/nested attachment parameters can never stand in for UID/FLAGS.
+Check the returned literal body section and exact UID, reject duplicate keys.
+Use valid INTERNALDATE only as an authenticated fallback if the message Date
+is unavailable/invalid. Stock getMessageOrNull scans direct multipart audio;
+our direct multipart path retains unique audio and signatures, with bounded
+single-part audio additionally supported. Unknown nested formats are not
+silently executed. Stock may EXPUNGE on close; intentionally refuse broad
+EXPUNGE and use UIDPLUS for the explicitly selected deletion only. Stock digest
+URI uses imap/<transport host>, realm defaults empty, qop auth, nc=1, then
+verified rspauth and empty final response. Ambiguous repeated realms,
+unsupported charset/auth-conf, malformed challenges fail closed rather than
+guess. Synthetic real TLS fixture returns stock metadata fields out of order,
+with BODYSTRUCTURE after header literal, and validates the actual audio fetch.

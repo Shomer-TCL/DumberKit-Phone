@@ -122,8 +122,9 @@ internal class BoundedImap private constructor(
                 // FETCH attributes are unordered on the wire (RFC 3501). Servers may return
                 // UID/FLAGS after the literal; never infer identity from the requested UID.
                 val tail = line()
-                if (!Regex("""\s*(?:UID [0-9]+\s+|FLAGS \([^()]*\)\s*)*\)\s*""", RegexOption.IGNORE_CASE).matches(tail))
-                    throw IOException("Unsupported IMAP fetch shape")
+                // Fetch fields may follow the literal in any order, including BODYSTRUCTURE
+                // and INTERNALDATE. Parse the combined bounded attribute list, not quoted text.
+                ImapFetchFields.parse(line + " " + tail)
                 out.add(Response(line + " " + tail, data))
             } else out.add(Response(line))
         }
@@ -268,7 +269,7 @@ internal class BoundedImap private constructor(
 
     fun keys(): List<VvmMailboxPolicy.MessageKey> {
         if (mailboxValidity == 0L) throw IOException("Mailbox not open")
-        val searches = command("UID SEARCH UNDELETED").filter { it.line.startsWith("* SEARCH", true) }
+        val searches = command("UID SEARCH 1:* NOT DELETED").filter { it.line.startsWith("* SEARCH", true) }
         if (searches.size != 1) throw IOException("Invalid IMAP search")
         val ids = searches.single().line.substring(8).trim().split(Regex(" +")).filter(String::isNotBlank)
         if (ids.size > VvmMailboxPolicy.MAX_MESSAGES || ids.distinct().size != ids.size)
@@ -279,29 +280,37 @@ internal class BoundedImap private constructor(
     }
 
     fun metadata(key: VvmMailboxPolicy.MessageKey): MailboxMime.Metadata? {
-        val row = fetchResponse(key, "UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM DATE CONTENT-DURATION CONTENT-TYPE)]")
-        if (!Regex("\\(\\s*(?:\"AUDIO\"|AUDIO)\\s+(?:\"[A-Z0-9-]+\"|[A-Z0-9-]+)(?=\\s|\\))", RegexOption.IGNORE_CASE).containsMatchIn(row.first.line)) return null
+        val row = fetchResponse(key, "UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (date subject from content-type to cc message-id content-duration)] BODYSTRUCTURE")
+        val structure = row.second["BODYSTRUCTURE"] ?: throw IOException("Missing message structure")
+        if (!Regex("\\(\\s*(?:\"AUDIO\"|AUDIO)\\s+(?:\"[A-Z0-9-]+\"|[A-Z0-9-]+)(?=\\s|\\))", RegexOption.IGNORE_CASE).containsMatchIn(structure)) return null
         val raw = row.first.literal ?: throw IOException("Missing message header")
-        return MailboxMime.metadata(raw, key, row.second)
+        return MailboxMime.metadata(raw, key, "\\SEEN" in ImapFetchFields.flags(row.second), row.second["INTERNALDATE"])
     }
 
-    private fun fetchResponse(key: VvmMailboxPolicy.MessageKey, requested: String): Pair<Response, Boolean> {
+    private fun fetchResponse(key: VvmMailboxPolicy.MessageKey, requested: String): Pair<Response, Map<String, String>> {
         if (key.validity != mailboxValidity) throw IOException("Mailbox identity changed")
+        val isHeader = "HEADER.FIELDS" in requested
         val rows = command("UID FETCH ${key.uid} ($requested)",
-            if ("HEADER.FIELDS" in requested) 32768 else VvmMailboxPolicy.MAX_RAW_MESSAGE)
+            if (isHeader) 32768 else VvmMailboxPolicy.MAX_RAW_MESSAGE)
         val fetched = rows.singleOrNull { it.literal != null && it.line.startsWith("* ") && " FETCH " in it.line.uppercase(Locale.ROOT) }
             ?: throw IOException("Message unavailable")
-        val uid = Regex("\\bUID ([0-9]+)\\b", RegexOption.IGNORE_CASE).findAll(fetched.line).singleOrNull()?.groupValues?.get(1)?.toLongOrNull()
-        if (uid != key.uid) throw IOException("Wrong message UID")
-        val flags = Regex("\\bFLAGS \\(([^)]*)\\)", RegexOption.IGNORE_CASE).findAll(fetched.line).singleOrNull()?.groupValues?.get(1)
-            ?: throw IOException("Missing message flags")
-        if (flags.split(' ').any { it.equals("\\Deleted", true) }) throw IOException("Message deleted")
-        return fetched to flags.split(' ').any { it.equals("\\Seen", true) }
+        val fields = ImapFetchFields.parse(fetched.line)
+        if (fields["UID"]?.toLongOrNull() != key.uid) throw IOException("Wrong message UID")
+        if ("\\DELETED" in ImapFetchFields.flags(fields)) throw IOException("Message deleted")
+        val bodyKey = if (isHeader) "BODY[HEADER.FIELDS (DATE SUBJECT FROM CONTENT-TYPE TO CC MESSAGE-ID CONTENT-DURATION)]" else "BODY[]"
+        // Header field order may differ; compare the requested field set rather than literal ordering.
+        fields.entries.singleOrNull { (name, value) ->
+            value == "{${fetched.literal!!.size}}" && (name == bodyKey || (isHeader &&
+                name.startsWith("BODY[HEADER.FIELDS (") && name.endsWith(")]") &&
+                name.substringAfter('(').substringBeforeLast(')').split(' ').filter(String::isNotBlank).toSet() ==
+                    bodyKey.substringAfter('(').substringBeforeLast(')').split(' ').toSet()))
+        } ?: throw IOException("Unexpected message body")
+        return fetched to fields
     }
 
     fun fetch(key: VvmMailboxPolicy.MessageKey): Message {
         val row = fetchResponse(key, "UID FLAGS BODY.PEEK[]")
-        return Message(key, row.second, row.first.literal!!)
+        return Message(key, "\\SEEN" in ImapFetchFields.flags(row.second), row.first.literal!!)
     }
 
     private fun flags(key: VvmMailboxPolicy.MessageKey): Set<String>? {
@@ -310,12 +319,9 @@ internal class BoundedImap private constructor(
             it.line.startsWith("* ") && " FETCH " in it.line.uppercase(Locale.ROOT)
         }
         if (rows.isEmpty()) return null
-        val row = rows.singleOrNull()?.line ?: throw IOException("Ambiguous UID response")
-        val uid = Regex("\\bUID ([0-9]+)\\b", RegexOption.IGNORE_CASE).find(row)?.groupValues?.get(1)?.toLongOrNull()
-        if (uid != key.uid) throw IOException("Wrong message UID")
-        return Regex("\\bFLAGS \\(([^)]*)\\)", RegexOption.IGNORE_CASE).find(row)?.groupValues?.get(1)
-            ?.split(' ')?.filter(String::isNotBlank)?.map { it.uppercase(Locale.ROOT) }?.toSet()
-            ?: throw IOException("Missing flags")
+        val fields = ImapFetchFields.parse(rows.singleOrNull()?.line ?: throw IOException("Ambiguous UID response"))
+        if (fields["UID"]?.toLongOrNull() != key.uid) throw IOException("Wrong message UID")
+        return ImapFetchFields.flags(fields)
     }
 
     /** Only called after persisting an explicitly selected user operation. */
