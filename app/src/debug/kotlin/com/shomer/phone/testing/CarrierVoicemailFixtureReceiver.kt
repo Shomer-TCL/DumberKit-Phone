@@ -106,6 +106,9 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                         check(!com.shomer.phone.helpers.VisualVoicemail.delete(context, stale))
                         check(com.shomer.phone.helpers.VisualVoicemail.markRead(context, read(firstId)))
                         check(read(firstId).isRead && !read(secondId).isRead)
+                        check(!com.shomer.phone.helpers.VisualVoicemail.markUnread(context, stale))
+                        check(com.shomer.phone.helpers.VisualVoicemail.markUnread(context, read(firstId)))
+                        check(!read(firstId).isRead && !read(secondId).isRead)
                         check(com.shomer.phone.helpers.VisualVoicemail.delete(context, read(firstId)))
                         check(!read(secondId).isRead)
                     } finally {
@@ -123,6 +126,11 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                     check(!journal.complete(context, scope, key, readAction))
                     check(journal.pending(context, key.sourceData(scope)))
                     check(journal.stage(context, otherScope, key, readAction))
+                    check(journal.pendingReads(context, scope).isEmpty())
+                    check(journal.pendingReads(context, otherScope) == setOf(key))
+                    check(!journal.stage(context, scope, key, com.shomer.phone.vvm.MailboxMutationJournal.Action.UNREAD))
+                    journal.retireAbsent(context, otherScope, setOf(key))
+                    check(journal.pending(context, key.sourceData(otherScope)))
                     journal.revoke(context, setOf(scope))
                     check(!journal.pending(context, key.sourceData(scope)))
                     check(journal.pending(context, key.sourceData(otherScope)))
@@ -139,6 +147,8 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                         Intent("android.telephony.VisualVoicemailService").setPackage(context.packageName), 0)
                     check(services.size == 1) { "expected exactly one VVM service: ${services.size}" }
                     val service = services.single().serviceInfo
+                    val sync = context.packageManager.getServiceInfo(ComponentName(context, com.shomer.phone.vvm.MailboxSyncJob::class.java), 0)
+                    check(!sync.exported && sync.permission == "android.permission.BIND_JOB_SERVICE")
                     check(service.exported && service.permission == "android.permission.BIND_VISUAL_VOICEMAIL_SERVICE") {
                         "VVM service must require BIND_VISUAL_VOICEMAIL_SERVICE"
                     }
@@ -237,6 +247,24 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                     LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "NM", "1", true, null)
                     check(Diag.count(context, Event.PUBLISH_RETURNED) == posted) { "same count restored explicit dismissal" }
                     LegacyVvm.remove(context, account)
+                }
+                "vvm_enrolled_signal" -> {
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "NM", "2", true, null, enrolled = true)
+                    LegacyVvm.handleValidatedFields(context, second, true, "SYNC", "NM", "1", true, null)
+                }
+                "vvm_enrolled_retains" -> {
+                    check(title(account) == "2 new voicemails" && title(second) == "New voicemail")
+                    LegacyVvm.handleValidatedFields(context, account, true, "SYNC", "MBU", "0", true, null, enrolled = true)
+                    check(title(account) == "2 new voicemails") { "carrier MBU cleared before verified snapshot" }
+                    LegacyVvm.applyValidatedMailboxSnapshot(context, account, 1)
+                }
+                "vvm_enrolled_clears" -> {
+                    check(title(account) == "New voicemail" && title(second) == "New voicemail")
+                    LegacyVvm.applyValidatedMailboxSnapshot(context, account, 0)
+                }
+                "vvm_enrolled_isolated" -> {
+                    check(notice(account) == null && title(second) == "New voicemail")
+                    LegacyVvm.remove(context, second)
                 }
                 "post" -> { check(Notice.isDefault(context)); event(account, -1); event(second, 4) }
                 "assert_post" -> {

@@ -68,6 +68,7 @@ class App : FossifyApp() {
         AppForeground.install(this)
         VoicemailDiagnosticSession.install(this)
         com.shomer.phone.helpers.LegacyVvm.registerAll(this)
+        com.shomer.phone.vvm.MailboxSync.requestAll(this)
         // Migrate the existing private switch into TCL Telecom at process start, including boot/update.
         NativeFlipOpenAnswer.syncPreference(this)
         // Commons' check for old installs with an orange icon switches the icon to green, never wanted here

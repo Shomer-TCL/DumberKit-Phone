@@ -106,6 +106,7 @@ internal object CarrierVoicemailNotifier {
     private val lastPosted = mutableMapOf<String, Long>()
     private const val POST_SETTLE_MS = 3000L
 
+    @Synchronized
     fun missingUndismissedNotice(context: Context, account: PhoneAccountHandle): Boolean = runCatching {
         val tag = tag(account)
         if (prefs(context).getBoolean(dismissedKey(tag), false)) return@runCatching false
@@ -117,6 +118,7 @@ internal object CarrierVoicemailNotifier {
         }
     }.getOrDefault(false)
 
+    @Synchronized
     fun isCurrent(context: Context, account: PhoneAccountHandle, token: String?): Boolean {
         val tag = tag(account)
         return !prefs(context).getBoolean(dismissedKey(tag), false) &&
@@ -124,11 +126,13 @@ internal object CarrierVoicemailNotifier {
     }
 
     /** Once dismissed, an old refresh cannot resurrect it; an actual new MWI can. */
+    @Synchronized
     fun dismiss(context: Context, account: PhoneAccountHandle, token: String?) {
         if (!isCurrent(context, account, token)) return
         prefs(context).edit().putBoolean(dismissedKey(tag(account)), true).apply()
     }
 
+    @Synchronized
     fun cancelOwn(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag?.startsWith(TAG_PREFIX) == true &&
@@ -150,8 +154,9 @@ internal object CarrierVoicemailNotifier {
 
     /** Called synchronously in broadcast order. Only the protected receiver validates public inputs.
      * The internal debug fixture exercises this publisher directly, never as a production broadcast. */
+    @Synchronized
     fun publish(context: Context, account: PhoneAccountHandle, count: Int, refresh: Boolean,
-                persistent: Boolean, systemAction: PendingIntent?, opensSettings: Boolean) {
+                persistent: Boolean, systemAction: PendingIntent?, opensSettings: Boolean, visualInbox: Boolean = false) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: run {
             Diag.record(context, Event.PUBLISH_ERROR)
             return
@@ -203,7 +208,7 @@ internal object CarrierVoicemailNotifier {
             .setSmallIcon(android.R.drawable.stat_notify_voicemail)
             .setContentTitle(title)
             .setContentText(context.getString(if (opensSettings) R.string.port_carrier_voicemail_setup
-                else R.string.port_voicemail_call))
+                else if (visualInbox) R.string.port_visual_voicemail else R.string.port_voicemail_call))
             .setCategory(Notification.CATEGORY_STATUS)
             .setWhen(System.currentTimeMillis())
             .setNumber(count.coerceAtLeast(0))

@@ -303,3 +303,65 @@ complete a second connection through verified TLS, SASL or LOGIN, UID list,
 metadata and audio. CI requires these and existing negative-certificate
 and UIDPLUS tests to actually execute. Real carrier TCP behavior and genuine
 certificate/credential acceptance remain a physical-device validation.
+
+
+## Production inbox and automatic synchronization (0.1.29)
+
+Design A separates enrollment from normal mailbox operation. Existing
+approved accounts keep the exact 0.1.28 selected-SIM TLS transport, credentials
+and host/port. The new UI may request a single explicitly confirmed STATUS
+through the existing exact carrier API; the protected STATUS callback only
+stores pending credentials and notifies the setup screen. It cannot authorize
+a host or activate/subscribe/change PIN. User review of the verified host
+enables that scope and immediately queues the initial mailbox list. No
+background STATUS SMS, new endpoint, certificate exception, or permission
+was added.
+
+A private system JobService and one serialized queue persist only a random
+enrollment scope, request generation, last successful sync, unread count,
+next due time and bounded retry state. Events: protected validated NM/MBU
+(or supported MBOXUPDATE), service connection, boot/package replacement,
+carrier configuration, stale app/open inbox, manual Refresh and exact user
+mutation. No periodic poll or permanent foreground service. Active work
+coalesces; duplicate carrier messages cannot indefinitely postpone a request,
+defeat retry backoff or immediately reopen a new connection after a
+superseded result. A 30-second normal event cooldown, 3-second debounce,
+bounded exponential retry and five-failure attention stop protect battery.
+Manual refresh can retry explicitly. Job stop and consent/SIM/role removal
+cancel the precise socket and resolver wait. Pending work and old cache
+cannot cross an enrollment scope or subscription identity.
+
+Only a complete authenticated UID snapshot with one exact metadata result
+for every requested UID is authoritative. Missing metadata, duplicate or
+wrong identities and provider failures preserve last-known unread state;
+no empty-mailbox inference from a failed first fetch. The captured request
+generation and approval are checked at the final commit, serialized with
+protected carrier-event invalidation and immediate positive notification.
+An older in-flight snapshot cannot erase a newer positive notification.
+Approved mailbox clearing waits for a complete current snapshot; unapproved
+accounts retain the previously proven legacy compatibility notification
+path. Independent positive traditional MWI still wins. Same per-SIM channel,
+user dismissal token, privacy, no Phone badge. Notification taps for approved
+accounts enter the inbox; regular dial fallback remains available in UI.
+
+Provider cache stays own-source and scope/UIDVALIDITY/UID exact. Cached
+metadata remains available offline for the same approved account. Only
+complete authenticated snapshot pruning or explicit confirmed deletion
+removes a voicemail row; failed/partial network fetches cannot prune.
+The 20-file audio bound now evicts only an unpinned own-source cached audio
+file after replacement content is ready, retaining its metadata. Playback
+pins and fresh HAS_CONTENT checks avoid evicting a current message. No
+automatic audio prefetch or remote deletion. Heard is marked only by the
+existing user-started playback/action and may replay exact idempotent READ
+journal intent on a subsequent authenticated sync; ambiguous DELETE and
+explicit UNREAD are never automatically replayed. Explicit unheard uses
+exact UID STORE -FLAGS.SILENT (\Seen) and readback. A complete authoritative
+UID list can retire obsolete local journal entries without a server mutation.
+
+Host fixtures require actual verified TLS and new unread, retry/cancel,
+generation/cooldown and partial snapshot tests. The existing native carrier
+fixture adds exact provider read/unread/delete identity, enrolled alert
+retention until snapshot, independent SIM alert clearing, durable journal
+scope isolation and private JobService manifest check. The real carrier is
+not contacted by these tests; physical sync/playback and timing remain
+the final hardware acceptance.

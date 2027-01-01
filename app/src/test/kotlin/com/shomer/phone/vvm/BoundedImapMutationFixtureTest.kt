@@ -50,6 +50,7 @@ class BoundedImapMutationFixtureTest {
                                     (if (absent) "" else "* 1 FETCH (UID 12 FLAGS ($flags))\r\n") + "$tag OK fetch\r\n"
                                 }
                                 command == "UID STORE 12 +FLAGS.SILENT (\\Seen)" -> { seen = true; "$tag OK store\r\n" }
+                                command == "UID STORE 12 -FLAGS.SILENT (\\Seen)" -> { seen = false; "$tag OK store\r\n" }
                                 command == "UID STORE 12 +FLAGS.SILENT (\\Deleted)" && uidPlus -> { deleted = true; "$tag OK store\r\n" }
                                 command == "UID EXPUNGE 12" && uidPlus && deleted -> { absent = true; "* 1 EXPUNGE\r\n$tag OK expunge\r\n" }
                                 else -> throw AssertionError("Unexpected synthetic IMAP command")
@@ -75,6 +76,14 @@ class BoundedImapMutationFixtureTest {
         val exact = VvmMailboxPolicy.MessageKey(42, 12)
         assertTrue(client.markSeen(exact))
         assertTrue(client.removeSelected(exact))
+    }
+
+    @Test fun targetedReadThenUnreadWithValidatedTls() = fixture(false) { client ->
+        val exact = VvmMailboxPolicy.MessageKey(42, 12)
+        assertFalse(client.markUnseen(VvmMailboxPolicy.MessageKey(41, 12)))
+        assertTrue(client.markSeen(exact))
+        assertTrue(client.markUnseen(exact))
+        assertTrue(client.markUnseen(exact)) // already unread; no unnecessary STORE
     }
 
     @Test fun noDeleteFlagWithoutUidPlus() = fixture(false) { client ->

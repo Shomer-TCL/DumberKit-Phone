@@ -331,6 +331,8 @@
                 <action android:name="android.telephony.VisualVoicemailService" />
             </intent-filter>
         </service>
+        <service android:name=".vvm.MailboxSyncJob"
+            android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".vvm.MailboxStatusSentReceiver" android:exported="false" />
         <receiver android:name=".receivers.LegacyVvmRefreshReceiver" android:exported="false">
             <intent-filter>

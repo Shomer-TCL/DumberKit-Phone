@@ -114,11 +114,13 @@ internal object MailboxEnrollment {
                 .putExtra("account", a), PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
             tm.sendVisualVoicemailSms("900080006200", 0, "STATUS", sent)
             Diag.record(c, Event.MAILBOX_SMS_SUBMITTED)
+            MailboxSync.enrollmentPending()
             true
         }.getOrElse {
             Diag.record(c, Event.MAILBOX_STATUS_REQUEST_FAILED)
             Diag.record(c, if (it is SecurityException) Event.MAILBOX_SMS_SECURITY_DENIED else Event.MAILBOX_SMS_SEND_FAILED)
-            p.edit().remove("$t.pending").remove("$t.boot").remove("$t.send_nonce").putString("$t.result", Status.SEND_FAILED.name).commit(); false
+            p.edit().remove("$t.pending").remove("$t.boot").remove("$t.send_nonce").putString("$t.result", Status.SEND_FAILED.name).commit()
+            MailboxSync.changed(); false
         }
     }
 
@@ -139,6 +141,7 @@ internal object MailboxEnrollment {
             else -> Event.MAILBOX_SMS_SEND_FAILED
         })
         p.edit().remove("$t.pending").remove("$t.boot").putString("$t.result", Status.SEND_FAILED.name).commit()
+        MailboxSync.changed()
     }
 
     @Synchronized
@@ -272,6 +275,7 @@ internal object MailboxEnrollment {
         val host = load(c, a)?.host
         val approved = host != null && displayedHost == host && prefs(c).edit().putString("${tag(a)}.approved", host).commit()
         Diag.record(c, if (approved) Event.MAILBOX_HOST_APPROVED else Event.MAILBOX_HOST_NOT_APPROVED)
+        if (approved) MailboxSync.enrolled(c, a) else MailboxSync.changed()
         return approved
     }
 
@@ -315,6 +319,7 @@ internal object MailboxEnrollment {
         // Clear only downloaded cache of this source; no network or server deletion.
         if (scope != null) {
             Diag.record(c, Event.MAILBOX_CONSENT_REVOKED)
+            MailboxSync.revoke(c, setOf(scope))
             MailboxMutationJournal.revoke(c, setOf(scope))
             Thread { runCatching { MailboxProvider.purgeLocal(c.applicationContext, setOf(scope), a) } }.start()
         }
@@ -330,6 +335,7 @@ internal object MailboxEnrollment {
         }
         if (scopes.isNotEmpty()) {
             Diag.record(c, Event.MAILBOX_CONSENT_REVOKED)
+            MailboxSync.revoke(c, scopes)
             MailboxMutationJournal.revoke(c, scopes)
             Thread { runCatching { MailboxProvider.purgeLocal(c.applicationContext, scopes) } }.start()
         }

@@ -10,6 +10,7 @@ class LegacyVvmRefreshReceiver : BroadcastReceiver() {
         if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
                 "android.telecom.action.DEFAULT_DIALER_CHANGED")) {
             LegacyVvm.registerAll(context)
+            com.shomer.phone.vvm.MailboxSync.requestAll(context)
         }
     }
 }
@@ -18,6 +19,9 @@ class LegacyVvmRefreshReceiver : BroadcastReceiver() {
 /** Android's privileged telephony process may be a different UID from system_server. */
 class LegacyVvmCarrierConfigReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == "android.telephony.action.CARRIER_CONFIG_CHANGED") LegacyVvm.registerAll(context)
+        if (intent.action == "android.telephony.action.CARRIER_CONFIG_CHANGED") {
+            LegacyVvm.registerAll(context)
+            com.shomer.phone.vvm.MailboxSync.requestAll(context)
+        }
     }
 }

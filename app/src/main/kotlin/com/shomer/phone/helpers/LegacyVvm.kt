@@ -41,6 +41,7 @@ internal object LegacyVvm {
         return Profile(prefix, LegacyVvmPolicy.exactVvm3(protocol, prefix, operator))
     }
 
+    @Synchronized
     fun register(context: Context, account: PhoneAccountHandle) {
         if (!Notice.isDefault(context) || !Notice.isKnownSim(context, account, true)) return
         runCatching {
@@ -100,6 +101,7 @@ internal object LegacyVvm {
         Notice.cancelOwn(context)
     }
 
+    @Synchronized
     fun remove(context: Context, account: PhoneAccountHandle) {
         if (!Notice.isOwnSimIdentity(account)) return
         val tag = Notice.tag(account)
@@ -108,6 +110,7 @@ internal object LegacyVvm {
     }
 
     /** Called before the original publisher; null means active VVM state supersedes redundant MWI. */
+    @Synchronized
     fun effectiveMwi(context: Context, account: PhoneAccountHandle, count: Int): Int? {
         if (count < -1) return count
         val tag = Notice.tag(account)
@@ -145,9 +148,10 @@ internal object LegacyVvm {
     /** Only called after the real service's account, role, profile and SMS gates.
      * Debug emulator uses synthetic data locally to test this same state/notification path.
      */
+    @Synchronized
     internal fun handleValidatedFields(context: Context, account: PhoneAccountHandle, exactVvm3: Boolean,
                                        event: String?, trigger: String?, syncCount: String?,
-                                       syncCountPresent: Boolean, mailboxCount: String?) {
+                                       syncCountPresent: Boolean, mailboxCount: String?, enrolled: Boolean = false) {
         val tag = Notice.tag(account)
         val state = prefs(context)
         val oldVvm = state.getInt("$tag.vvm", 0)
@@ -162,6 +166,9 @@ internal object LegacyVvm {
             record(context, Event.VVM_SMS_IGNORED)
             return
         }
+        // Approved visual mailboxes reconcile clearing from a complete current snapshot.
+        // Unapproved carriers keep the proven legacy missing-MBU compatibility behavior.
+        if (enrolled && count == 0) return
         val mwi = state.getInt("$tag.mwi", 0)
         val merged = LegacyVvmPolicy.merge(mwi, count)
         val previous = LegacyVvmPolicy.merge(mwi, oldVvm)
@@ -179,7 +186,32 @@ internal object LegacyVvm {
             record(context, Event.VVM_NM_RESTORED_MISSING_ALERT)
         }
         Notice.publish(context, account, merged, false, merged != 0 && Notice.persistent(context, account),
-            null, false)
+            null, false, visualInbox = enrolled)
+    }
+
+    /** Only called by the generation-checked approved mailbox worker. */
+    @Synchronized
+    fun applyMailboxSnapshot(context: Context, account: PhoneAccountHandle, unread: Int) {
+        if (unread !in 0..com.shomer.phone.vvm.VvmMailboxPolicy.MAX_MESSAGES ||
+            !Notice.isDefault(context) || !Notice.isKnownSim(context, account, true) ||
+            com.shomer.phone.vvm.MailboxEnrollment.manager(context, account) == null) return
+        applyValidatedMailboxSnapshot(context, account, unread)
+    }
+
+    /** Shared commit path, after the actual worker validates scope/role/SIM. */
+    @Synchronized
+    internal fun applyValidatedMailboxSnapshot(context: Context, account: PhoneAccountHandle, unread: Int) {
+        if (unread !in 0..com.shomer.phone.vvm.VvmMailboxPolicy.MAX_MESSAGES) return
+        val tag = Notice.tag(account)
+        val state = prefs(context)
+        val mwi = state.getInt("$tag.mwi", 0)
+        val before = LegacyVvmPolicy.merge(mwi, state.getInt("$tag.vvm", 0))
+        val count = unread // actual verified unread count, not a carrier overflow indicator
+        val merged = LegacyVvmPolicy.merge(mwi, count)
+        state.edit().putBoolean("$tag.registered", true).putInt("$tag.vvm", count).apply()
+        if (before == merged && merged != 0 && !Notice.missingUndismissedNotice(context, account)) return
+        Notice.publish(context, account, merged, before != 0 && (before < 0 || merged <= before),
+            merged != 0 && Notice.persistent(context, account), null, false, visualInbox = true)
     }
 
     fun receive(context: Context, sms: VisualVoicemailSms) {
@@ -203,8 +235,17 @@ internal object LegacyVvm {
             val trigger = fields.getString("ev")
             val syncCount = fields.getString("c")
             val mailboxCount = fields.getString("m")
-            handleValidatedFields(context, account, profile.exactVvm3, sms.prefix, trigger, syncCount,
-                fields.containsKey("c"), mailboxCount)
+            val grammar = LegacyVvmPolicy.grammar(sms.prefix, trigger)
+            val countShape = LegacyVvmPolicy.countShape(grammar, syncCount, mailboxCount)
+            val mailboxEvent = profile.exactVvm3 &&
+                (grammar == LegacyVvmPolicy.Grammar.SYNC_NM && countShape == LegacyVvmPolicy.CountShape.VALID ||
+                 grammar == LegacyVvmPolicy.Grammar.SYNC_MBU && countShape != LegacyVvmPolicy.CountShape.INVALID ||
+                 grammar == LegacyVvmPolicy.Grammar.MBOXUPDATE && countShape == LegacyVvmPolicy.CountShape.VALID)
+            // Invalidate an older in-flight snapshot BEFORE publishing a newer carrier event.
+            fun publish(enrolled: Boolean) = handleValidatedFields(context, account, profile.exactVvm3,
+                sms.prefix, trigger, syncCount, fields.containsKey("c"), mailboxCount, enrolled)
+            if (mailboxEvent) com.shomer.phone.vvm.MailboxSync.carrierSignal(context, account, ::publish)
+            else publish(false)
         }.onFailure { record(context, Event.VVM_SMS_ERROR) }
     }
 }

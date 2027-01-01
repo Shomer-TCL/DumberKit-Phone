@@ -28,8 +28,12 @@ import java.util.concurrent.atomic.AtomicReference
 /** Only a network bound to the selected SIM; never global/default network binding. */
 @SuppressLint("MissingPermission")
 internal object MailboxNetwork {
-    fun <T> withClient(c: Context, account: PhoneAccountHandle, writeMode: Boolean = false, block: (BoundedImap) -> T): T {
+    class Failure(val permanent: Boolean) : IOException("Carrier mailbox operation failed")
+
+    fun <T> withClient(c: Context, account: PhoneAccountHandle, writeMode: Boolean = false,
+                       cancel: MailboxCancel? = null, block: (BoundedImap) -> T): T {
         if (Build.VERSION.SDK_INT < 30) throw IOException("SIM-specific network unavailable")
+        if (cancel?.active() == false) throw IOException("Mailbox operation canceled")
         val deadline = System.nanoTime() + BoundedImap.OPERATION_TIMEOUT_NS
         val session = MailboxEnrollment.approvedSession(c, account) ?: throw IOException("Mailbox not approved")
         val credentials = session.credentials
@@ -68,8 +72,15 @@ internal object MailboxNetwork {
         // Also bounds the rare blocked socket write/handshake; a timeout never enables retry.
         val watchdog = scheduler.schedule({ runCatching { activeSocket.get()?.close() } },
             (deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+        var permanentFailure = false
+        var mailboxOpened = false
         try {
-            if (!latch.await(minOf(13_000L, remainingMs()), TimeUnit.MILLISECONDS)) throw IOException("Carrier data unavailable")
+            val waiting = java.io.Closeable { latch.countDown() }
+            cancel?.attach(waiting)
+            try {
+                if (!latch.await(minOf(13_000L, remainingMs()), TimeUnit.MILLISECONDS)) throw IOException("Carrier data unavailable")
+            } finally { cancel?.detach(waiting) }
+            if (cancel?.active() == false) throw IOException("Mailbox operation canceled")
             val network = selected.get() ?: throw IOException("Carrier data unavailable")
             if (manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) != true)
                 throw IOException("Wrong network")
@@ -78,7 +89,7 @@ internal object MailboxNetwork {
             var allowed = true
             fun stillAllowed(): Boolean {
                 val now = System.nanoTime()
-                if (now >= deadline) return false
+                if (now >= deadline || cancel?.active() == false) return false
                 if (allowed && (selected.get() != network || !approvalGuard())) {
                     allowed = false
                     Diag.record(c, Event.MAILBOX_NETWORK_REVOKED)
@@ -101,8 +112,11 @@ internal object MailboxNetwork {
                     val query = executor.submit<List<java.net.InetAddress>> {
                         network.getAllByName(credentials.host).toList()
                     }
+                    val cancelDns = java.io.Closeable { query.cancel(true) }
+                    cancel?.attach(cancelDns)
                     val values = try { query.get(minOf(12_000L, remainingMs()), TimeUnit.MILLISECONDS) }
                     catch (e: TimeoutException) { query.cancel(true); throw IOException("Carrier DNS timed out") }
+                    finally { cancel?.detach(cancelDns) }
                     MailboxTransportRetry.addresses(values).ifEmpty { throw IOException("Carrier host unavailable") }
                 } finally { executor.shutdownNow() }
             } catch (e: Throwable) {
@@ -126,6 +140,7 @@ internal object MailboxNetwork {
                     throw MailboxTransportRetry.TcpFailure()
                 }
                 activeSocket.set(attempt)
+                cancel?.attach(attempt)
                 Diag.record(c, Event.MAILBOX_TCP_ATTEMPTED)
                 try {
                     if (!stillAllowed()) throw IOException("Mailbox no longer approved")
@@ -138,6 +153,11 @@ internal object MailboxNetwork {
                     throw MailboxTransportRetry.TcpFailure()
                 }
                 BoundedImap.connect(attempt, credentials, writeMode, { signal ->
+                    if (signal == BoundedImap.Signal.OPEN_OK) mailboxOpened = true
+                    if (!mailboxOpened && signal in setOf(BoundedImap.Signal.TLS_REJECTED, BoundedImap.Signal.AUTH_REJECTED,
+                            BoundedImap.Signal.IMAP_RESPONSE_BAD, BoundedImap.Signal.IMAP_RESPONSE_NO,
+                            BoundedImap.Signal.IMAP_RESPONSE_INVALID, BoundedImap.Signal.IMAP_RESPONSE_WRONG_TAG,
+                            BoundedImap.Signal.IMAP_CAPABILITY_EMPTY)) permanentFailure = true
                     Diag.record(c, when (signal) {
                         BoundedImap.Signal.GREETING_ATTEMPTED -> Event.MAILBOX_GREETING_ATTEMPTED
                         BoundedImap.Signal.GREETING_OK -> Event.MAILBOX_GREETING_OK
@@ -189,11 +209,14 @@ internal object MailboxNetwork {
             return client.use(block)
         } catch (e: Exception) {
             Diag.record(c, Event.MAILBOX_NETWORK_FAILED)
-            throw IOException("Carrier mailbox operation failed")
+            throw Failure(permanentFailure)
         } finally {
             watchdog.cancel(false)
             scheduler.shutdownNow()
-            runCatching { activeSocket.getAndSet(null)?.close() }
+            activeSocket.getAndSet(null)?.let { socket ->
+                cancel?.detach(socket)
+                runCatching { socket.close() }
+            }
             runCatching { manager.unregisterNetworkCallback(callback) }
         }
     }

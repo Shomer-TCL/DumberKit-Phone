@@ -398,6 +398,16 @@ internal class BoundedImap private constructor(
         return flags(key)?.contains("\\SEEN") == true
     }
 
+    /** Explicit unheard action, exact UID and readback; no broad STORE. */
+    fun markUnseen(key: VvmMailboxPolicy.MessageKey): Boolean {
+        if (!writable || key.validity != mailboxValidity) return false
+        val old = flags(key) ?: return false
+        if ("\\DELETED" in old) return false
+        if ("\\SEEN" in old) command("UID STORE ${key.uid} -FLAGS.SILENT (\\Seen)")
+        val updated = flags(key) ?: return false
+        return "\\SEEN" !in updated && "\\DELETED" !in updated
+    }
+
     /** UIDPLUS is mandatory; never use mailbox-wide EXPUNGE or the CLOSE command. */
     fun removeSelected(key: VvmMailboxPolicy.MessageKey): Boolean {
         if (!writable || !uidPlus || key.validity != mailboxValidity) return false

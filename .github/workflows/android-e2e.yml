@@ -149,7 +149,11 @@ jobs:
                       "eofAfterGreetingRetriesStartTlsFirstAndDownloads",
                       "boundedMixedFamilyAlternationAndOneFallback",
                       "neverRetryAfterProtocolRejectionTlsOrAuthentication",
-                      "neverRetryOnRevocationOrExpiredBudget", "noStartTlsFallbackWithoutCapabilityTransportFailure"}
+                      "neverRetryOnRevocationOrExpiredBudget", "noStartTlsFallbackWithoutCapabilityTransportFailure",
+                      "targetedReadThenUnreadWithValidatedTls", "duplicateSignalsCoalesceAndSupersedeOldSnapshot", "inFlightClaimPersistsCooldownForNewCarrierSignal",
+                      "offlineFailurePreservesUnreadAndBackoffAgainstDuplicateSms", "transientAttemptsBoundedAndPermanentRequiresExplicitRetry",
+                      "staleForegroundOpenOnlyAcceleratesNormalWorkNotBackoff", "partialDuplicateAndChangedUidValidityNeverAuthoritative",
+                      "revokeCancelsCurrentAndLaterSocketAndDetachIsIdentityScoped"}
           passed = set()
           for name in glob.glob("app/build/test-results/testFossDebugUnitTest/TEST-*.xml"):
               for case in ET.parse(name).getroot().findall("testcase"):

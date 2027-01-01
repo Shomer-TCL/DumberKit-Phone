@@ -49,9 +49,14 @@ class CarrierVoicemailReceiver : BroadcastReceiver() {
             val persistent = count != 0 && Notice.persistent(context, account)
             if (persistent) record(Event.CARRIER_PERSISTENT)
             runCatching {
-                val effective = com.shomer.phone.helpers.LegacyVvm.effectiveMwi(context, account, count) ?: return
-                Notice.publish(context, account, effective, refresh, effective != 0 && Notice.persistent(context, account),
-                    call ?: settings, call == null && intent.hasExtra(TelephonyManager.EXTRA_LAUNCH_VOICEMAIL_SETTINGS_INTENT))
+                // Background mailbox reconciliation and the protected MWI broadcast must
+                // serialize merged count and publication; a stale MWI zero must not clear a
+                // newer complete Visual Voicemail snapshot between these two operations.
+                synchronized(com.shomer.phone.helpers.LegacyVvm) {
+                    val effective = com.shomer.phone.helpers.LegacyVvm.effectiveMwi(context, account, count) ?: return
+                    Notice.publish(context, account, effective, refresh, effective != 0 && Notice.persistent(context, account),
+                        call ?: settings, call == null && intent.hasExtra(TelephonyManager.EXTRA_LAUNCH_VOICEMAIL_SETTINGS_INTENT))
+                }
             }.onFailure { record(Event.PUBLISH_ERROR) }
         }.onFailure { record(Event.RECEIVER_ERROR) }
     }

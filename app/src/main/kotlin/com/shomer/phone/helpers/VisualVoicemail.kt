@@ -152,6 +152,33 @@ object VisualVoicemail {
         context.contentResolver.update(voicemail.uriFor(context), values, match.clause, match.arguments) == 1
     }.getOrDefault(false)
 
+    fun hasAudio(context: Context, voicemail: Voicemail): Boolean = runCatching {
+        val match = voicemail.identity.selection()
+        context.contentResolver.query(voicemail.uriFor(context), arrayOf(VoicemailContract.Voicemails.HAS_CONTENT),
+            match.clause, match.arguments, null)?.use { it.moveToFirst() && it.getInt(0) == 1 } == true
+    }.getOrDefault(false)
+
+    fun pinAudio(context: Context, voicemail: Voicemail): java.io.Closeable =
+        if (isMailboxOwned(context, voicemail) && voicemail.identity.sourceData != null)
+            com.shomer.phone.vvm.MailboxProvider.pinAudio(context, voicemail.id, voicemail.identity.sourceData)
+        else java.io.Closeable {}
+
+    fun accountMatches(voicemail: Voicemail, account: android.telecom.PhoneAccountHandle): Boolean =
+        voicemail.identity.accountId == account.id && voicemail.identity.accountComponent == account.componentName.flattenToString()
+
+    fun markUnread(context: Context, voicemail: Voicemail): Boolean = runCatching {
+        if (isMailboxOwned(context, voicemail)) {
+            val account = accountFor(context, voicemail) ?: return false
+            val key = com.shomer.phone.vvm.VvmMailboxPolicy.MessageKey.parse(voicemail.identity.sourceData) ?: return false
+            if (!hasExactIdentity(context, voicemail)) return false
+            return com.shomer.phone.vvm.MailboxProvider.mutate(context, account, voicemail.id, key,
+                com.shomer.phone.vvm.MailboxMutationJournal.Action.UNREAD)
+        }
+        val match = voicemail.identity.selection()
+        val values = ContentValues().apply { put(VoicemailContract.Voicemails.IS_READ, 0) }
+        context.contentResolver.update(voicemail.uriFor(context), values, match.clause, match.arguments) == 1
+    }.getOrDefault(false)
+
     fun delete(context: Context, voicemail: Voicemail): Boolean = runCatching {
         if (isMailboxOwned(context, voicemail)) {
             val account = accountFor(context, voicemail) ?: return false
