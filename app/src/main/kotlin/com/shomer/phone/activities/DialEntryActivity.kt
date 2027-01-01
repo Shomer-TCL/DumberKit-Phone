@@ -10,6 +10,7 @@ import com.shomer.phone.R
 import com.shomer.phone.extensions.parseTelPrefill
 import com.shomer.phone.helpers.CallManager
 import com.shomer.phone.helpers.NoCall
+import com.shomer.phone.helpers.PhoneTaskScreens
 import org.fossify.commons.extensions.toast
 
 /**
@@ -33,7 +34,12 @@ class DialEntryActivity : Activity() {
             val preview = Intent(Intent.ACTION_DIAL, parsed?.let { Uri.fromParts("tel", it.dial, null) })
                 .setClass(this, DialpadActivity::class.java)
             // During a call the transient add-call keypad is a distinct session. Do not reorder it.
-            if (canReorderDialpad(this)) preview.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            if (canReorderDialpad(this)) {
+                preview.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                PhoneTaskScreens.offerStandalone(this, incoming)?.let {
+                    preview.putExtra(PhoneTaskScreens.EXTRA_STANDALONE_DIAL, it)
+                }
+            }
             startActivity(preview)
         } finally {
             finish()
