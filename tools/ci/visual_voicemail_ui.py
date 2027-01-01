@@ -63,3 +63,18 @@ print("PASS production one-time explicit mailbox status/host approval and automa
 open_mode("offline");wait("Offline");wait("Saved messages");capture("offline")
 open_mode("empty");wait("No voicemails");capture("empty")
 print("PASS offline and genuine synced-empty are distinct",flush=True)
+# Theme images from the native system-follow state, not mockup artwork.
+original=shell("settings","get","secure","ui_night_mode")
+try:
+    shell("cmd","uimode","night","yes")
+    open_mode("inbox");wait("2 unheard");capture("dark-inbox")
+    key("DPAD_DOWN");key("DPAD_CENTER");wait("Pause");capture("dark-player")
+    # A synthetic incoming emulator call must supersede playback. No real number or carrier is dialed.
+    adb("emu","gsm","call","5550199")
+    wait_until("incoming call supersedes player",lambda ui:shows(ui,"5550199") or shows(ui,"Incoming"))
+    adb("emu","gsm","cancel","5550199")
+    wait("Play");assert not shows(snapshot(),"Pause")
+    print("PASS dark UI + simulated incoming call interrupts voicemail playback",flush=True)
+finally:
+    adb("emu","gsm","cancel","5550199")
+    shell("cmd","uimode","night",{"1":"no","2":"yes"}.get(original,"auto"))

@@ -138,6 +138,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
     private var playerError: String? = null
     private var speaker = true
     private var contactSnapshot: PhoneContactsIndex.Snapshot? = null
+    private var publicNames: CallerNames? = null
     private val player = MailboxUiPlayer()
     private val focusedRows = linkedMapOf<Long, View>()
         private var lastRenderedState: List<MailboxSync.Snapshot> = emptyList()
@@ -148,7 +149,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
         override fun onAudioStateChanged(audioState: AudioRoute) = Unit
     }
     private val contactListener: (PhoneContactsIndex.Change) -> Unit = { change ->
-        contactSnapshot = (change as? PhoneContactsIndex.Change.ProjectionReplaced)?.snapshot
+        adoptNames((change as? PhoneContactsIndex.Change.ProjectionReplaced)?.snapshot)
         if (active && openMessage == null) render()
         if (change is PhoneContactsIndex.Change.SourceInvalidated) loadNames()
     }
@@ -164,8 +165,8 @@ open class VisualVoicemailActivity : SimpleActivity() {
     private fun ensurePin(row:Voicemail) {if(audioPin==null)audioPin=source.pin(row)}
 
     private fun name(row: Voicemail): String =
-        contactSnapshot?.takeIf { PhoneContactsIndex.isCurrent(this, it) && !it.hasPhoneLocalPrivate }
-            ?.callers?.name(row.number)?.takeIf { it.isNotBlank() }
+        contactSnapshot?.takeIf { PhoneContactsIndex.isCurrent(this, it) }
+            ?.let { publicNames?.name(row.number) }?.takeIf { it.isNotBlank() }
             ?: row.number.ifBlank { getString(R.string.unknown_caller) }
     private fun sim(row: Voicemail) = accounts.indexOfFirst { source.matches(row, it) }.takeIf { it >= 0 }?.let { "SIM ${it + 1}" }
     private fun duration(seconds: Long): String = "%d:%02d".format(seconds.coerceAtLeast(0) / 60, seconds.coerceAtLeast(0) % 60)
@@ -241,15 +242,33 @@ open class VisualVoicemailActivity : SimpleActivity() {
     }
     override fun onPause() {
         active = false; dataGeneration++; listener?.close(); listener = null
-        CallManager.removeListener(callListener); PhoneContactsIndex.removeListener(contactListener); contactSnapshot = null; playerIdentityValidated = false
+        CallManager.removeListener(callListener); PhoneContactsIndex.removeListener(contactListener); contactSnapshot = null; publicNames=null; playerIdentityValidated = false
         handler.removeCallbacks(ticker); interruptPlayback()
         super.onPause()
     }
     override fun onDestroy() { handler.removeCallbacksAndMessages(null); player.stop(); releasePin(); super.onDestroy() }
+    private fun adoptNames(snapshot: PhoneContactsIndex.Snapshot?) {
+        if (contactSnapshot === snapshot && publicNames != null) return
+        contactSnapshot=snapshot;publicNames=null
+        if (snapshot==null) return
+        if (!snapshot.hasPhoneLocalPrivate && snapshot.privateRows.isEmpty()) {
+            publicNames=snapshot.callers;return
+        }
+        // Reuse public entries from the authorized index. Never retain companion/private labels.
+        val entries=snapshot.list.filter {!it.privateProvider && !it.contact.isPrivate()}.map {it.contact}
+        ensureBackgroundThread {
+            val names=RecentsHelper(applicationContext).callerNames(entries)
+            runOnUiThread {
+                if (active && contactSnapshot===snapshot && PhoneContactsIndex.isCurrent(this,snapshot)) {
+                    publicNames=names;if(openMessage==null)render() else drawPlayerScreen()
+                }
+            }
+        }
+    }
     private fun loadNames() {
-        contactSnapshot = PhoneContactsIndex.currentRetainedSnapshot(this)
+        adoptNames(PhoneContactsIndex.currentRetainedSnapshot(this))
         PhoneContactsIndex.load(this, this, { active }) { snap ->
-            if (active) { contactSnapshot = snap; if (openMessage == null) render() }
+            if (active) { adoptNames(snap); if (openMessage == null) render() }
         }
     }
     private val ticker = object : Runnable {
