@@ -29,6 +29,7 @@ class VoicemailDialog(
 ) {
     companion object {
         private const val CALL = -1
+        private const val MAILBOX = -2
         private const val PLAY = 0
         private const val CALL_BACK = 1
         private const val MARK_READ = 2
@@ -62,6 +63,9 @@ class VoicemailDialog(
     private fun show(result: Result<List<Voicemail>>, serviceActive: Boolean) {
         val voicemails = result.getOrDefault(emptyList())
         val items = arrayListOf(RadioItem(CALL, activity.getString(R.string.port_voicemail_call)))
+        if (com.shomer.phone.vvm.MailboxEnrollment.eligibleAccounts(activity).isNotEmpty()) {
+            items.add(RadioItem(MAILBOX, activity.getString(R.string.vvm_mailbox_setup)))
+        }
         voicemails.forEachIndexed { index, voicemail -> items.add(RadioItem(index, label(voicemail))) }
         when {
             result.isFailure -> activity.toast(R.string.phone_voicemail_unavailable)
@@ -72,7 +76,10 @@ class VoicemailDialog(
         DpadRadioGroupDialog(activity, items, focusId, R.string.port_visual_voicemail, cancelCallback = ::close) { picked ->
             if (!valid()) return@DpadRadioGroupDialog
             val id = picked as Int
-            if (id == CALL) {
+            if (id == MAILBOX) {
+                close()
+                MailboxSetupDialog(activity) { VoicemailDialog(activity, onDone = onDone) }.open()
+            } else if (id == CALL) {
                 close()
                 if (!VisualVoicemail.callVoicemail(activity)) activity.toast(R.string.port_voicemail_failed)
             } else voicemails.getOrNull(id)?.let { showWhenReturned { showActions(it, id) } }
@@ -85,13 +92,15 @@ class VoicemailDialog(
             activity, voicemail.date, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH
         )
         val new = if (voicemail.isRead) "" else "${activity.getString(R.string.port_voicemail_new)} · "
-        val text = "$new$who · $time · ${voicemail.durationSeconds.toInt().getFormattedDuration()}"
+        val pending = if (VisualVoicemail.pending(activity, voicemail)) "${activity.getString(R.string.vvm_mailbox_pending)} · " else ""
+        val text = "$pending$new$who · $time · ${voicemail.durationSeconds.toInt().getFormattedDuration()}"
         return if (voicemail.transcription.isNotEmpty()) "$text\n${voicemail.transcription.take(300)}" else text
     }
 
     private fun showActions(voicemail: Voicemail, position: Int) {
         if (!valid()) return
         val playing = activity.voicemailPlayer.owns(activity, voicemail.uri)
+        val localMailbox = VisualVoicemail.isMailboxOwned(activity, voicemail)
         val items = arrayListOf(
             RadioItem(PLAY, activity.getString(if (playing) R.string.port_stop else R.string.port_play)),
             RadioItem(CALL_BACK, activity.getString(R.string.port_call_back)),
@@ -111,13 +120,14 @@ class VoicemailDialog(
                         ensureBackgroundThread {
                             val requested = VisualVoicemail.requestDownload(activity, voicemail)
                             showWhenReturned {
-                                activity.toast(if (requested) R.string.phone_voicemail_request_sent
+                                activity.toast(if (requested) (if (localMailbox) R.string.vvm_mailbox_audio_ready else R.string.phone_voicemail_request_sent)
                                     else R.string.phone_voicemail_unavailable)
                                 VoicemailDialog(activity, voicemail.id, onDone = onDone)
                             }
                         }
                     } else {
-                        val opened = activity.voicemailPlayer.start(activity, voicemail.uri, ::valid, started = {
+                        val opened = activity.voicemailPlayer.start(activity, voicemail.uri,
+                            { valid() && (!localMailbox || VisualVoicemail.canStillPlay(activity, voicemail)) }, started = {
                             ensureBackgroundThread { VisualVoicemail.markRead(activity, voicemail) }
                         }, error = { activity.toast(R.string.port_play_failed) })
                         if (!opened) activity.toast(R.string.port_play_failed)

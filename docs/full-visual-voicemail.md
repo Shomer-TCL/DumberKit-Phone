@@ -110,3 +110,76 @@ No delete-all, auto-delete quota policy, or automatic archive.
 - On actual carrier handset: confirm eligibility, actual authorized enrolled
   mailbox metadata and playback, read state and explicitly chosen test-message
   delete only. Do not claim generic carrier compatibility from fixtures.
+
+## Experimental implementation (private candidate, not a release)
+
+The subsequent local candidate implements a deliberately narrow VVM3 mailbox
+client against the source-proven TCL legacy VVM3 SIM profile. It is not a
+universal OMTP/CVVM client, and cannot prove actual carrier eligibility.
+
+- Phone options > Visual Voicemail > Carrier mailbox (test) exposes eligible
+  physical SIM accounts. Checking an existing mailbox requires explicit
+  confirmation and sends only the stock VVM3 `STATUS` to the OEM configured
+  number/port. No activation, subscription, general SMS capability or background
+  retries. Protected service accepts a STATUS response within a two-minute
+  same-account boot/subscription/profile window. Only initialized status R/0.
+- The complete numeric username before @ must match one consistent current
+  framework-provided NANP SIM phone number. If unavailable/mismatched, do not
+  persist or authenticate. Even a syntactically valid SMS is not an authenticated
+  sender. The server must be under an independently verified carrier-controlled
+  domain, imsvm.com or vzims.com, and the user explicitly reviews the hostname
+  before access. Verizon's own OneTalk network documentation identifies those
+  domains for carrier voicemail; it does not establish consumer/MVNO mailbox
+  eligibility. Never extend the allowlist based on an incoming SMS alone.
+- Default Android TLS trust + HTTPS endpoint identity verification, TLS 1.2/1.3,
+  direct port 993 or required STARTTLS on port 143. No plaintext login or
+  arbitrary hosts. LOGIN over TLS is the first supported auth mechanism;
+  incompatible or proprietary authentication fails closed. No real account
+  was contacted. OMTP status credentials sent by SMS have known risk (CERT
+  VU#383864); source whitelisting/line matching/pending review reduce risk but
+  cannot cryptographically authenticate the SMS itself.
+- Credentials encrypted per account using AndroidKeyStore AES/GCM, matching
+  account/subscription/carrier fingerprint in associated data, stored in
+  credential-protected app preferences, randomized enrollment scope. App
+  backup already disabled. No raw SMS or credentials recorded/exported.
+  Explicit Forget, role loss, SIM removal revoke credentials + consent,
+  cancel queued operations and hide/purge only their local downloaded cache.
+  Connection checks authorization/network approximately every 250 ms and
+  terminates at bounded socket/deadline.
+- New manifest permissions exactly INTERNET, ACCESS_NETWORK_STATE,
+  CHANGE_NETWORK_STATE. These are broad platform capabilities, not limited by
+  permission declaration itself; a separate release review must approve them.
+  The implemented feature requests Android 30+ selected-subscription cellular
+  INTERNET network using TelephonyNetworkSpecifier; no process-wide default
+  routing, browser, non-carrier host fallback or cleartext credentials.
+  Carrier may require specific APN, supported TLS/auth and correct active
+  SIM data session; those cannot be guaranteed. Existing alert path independent.
+- Manual EXAMINE/UID SEARCH, exact UIDVALIDITY + UID metadata listing, bounded
+  BODYSTRUCTURE and header retrieval, verified source-owned provider row
+  identity and manual audio fetch. Conservative subset of MIME with one
+  recognized base64 audio part and magic-byte validation. 500 messages,
+  32 KiB metadata header, 8 MiB raw message, 5 MiB decoded audio, at most
+  20 downloaded audio entries. Complete authoritative UID search permits
+  pruning obsolete **local cache only**. Unsupported response shapes fail
+  without making a remote mutation. No automatic background sync implemented.
+- Exact selected read action or playback starts a durable per-message
+  mutation intent. CID/UIDVALIDITY/UID and exact active enrollment scope
+  checked before use. Confirmed delete only if SELECT returns READ-WRITE
+  and server advertises UIDPLUS: exact UID STORE Deleted then UID EXPUNGE
+  exact UID, verify missing UID; never mailbox-wide EXPUNGE or CLOSE.
+  Mark-seen verifies exact UID flag. Pending/uncertain operation remains
+  visible and stored until explicit retry/confirmed server + provider update,
+  or consent revoked. No automatic retry or remote mutation from refresh.
+
+Host tests exercise actual local STARTTLS/implicit TLS synthetic servers,
+valid certificate/hostname plus wrong-host rejection, no LOGIN without
+STARTTLS, exact UID/UIDVALIDITY metadata/audio, targeted read + delete, and
+missing UIDPLUS refusal. The new Kotlin helper/UI/service code compiles
+against official Android 36 API using minimal existing-app collaborator
+stubs; not a full Gradle app build or Android provider/Keystore test.
+Production/native gates still required: full app build with actual dependencies,
+emulator keypad and provider tests (source scoping, local cache cleanup and
+pending journal interruption), protected service + exact account Android
+fixtures, permission review, and physical same-carrier enrollment/listen/read/
+delete of owner-selected test message. Integrate confirmed later legacy-clear
+fix and remove temporary diagnostics only after testing and before release.

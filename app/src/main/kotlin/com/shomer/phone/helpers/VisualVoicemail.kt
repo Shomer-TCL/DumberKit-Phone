@@ -49,6 +49,9 @@ object VisualVoicemail {
             VoicemailContract.Voicemails.PHONE_ACCOUNT_COMPONENT_NAME,
             VoicemailContract.Voicemails.PHONE_ACCOUNT_ID
         )
+        val activeScopes: Set<Triple<String?, String?, String?>> = com.shomer.phone.vvm.MailboxEnrollment.eligibleAccounts(context).mapNotNull { a ->
+            com.shomer.phone.vvm.MailboxEnrollment.scope(context, a)?.let { Triple(a.componentName.flattenToString(), a.id, it) }
+        }.toSet()
         val result = ArrayList<Voicemail>()
         checkNotNull(context.contentResolver.query(
                 VoicemailContract.Voicemails.CONTENT_URI,
@@ -58,6 +61,8 @@ object VisualVoicemail {
                 "${VoicemailContract.Voicemails.DATE} DESC"
             )).use { cursor ->
                 while (result.size < 500 && cursor.moveToNext()) {
+                    if (cursor.getString(7) == context.packageName && cursor.getString(8)?.startsWith("shomer-vvm3:") == true &&
+                        Triple(cursor.getString(9), cursor.getString(10), com.shomer.phone.vvm.VvmMailboxPolicy.sourceScope(cursor.getString(8))) !in activeScopes) continue
                     result.add(
                         Voicemail(
                             id = cursor.getLong(0),
@@ -115,13 +120,46 @@ object VisualVoicemail {
             } == true
         }
 
+    // Carrier-owned rows use exact queued remote operations, never provider-only writes.
+    internal fun isMailboxOwned(context: Context, voicemail: Voicemail): Boolean =
+        voicemail.sourcePackage == context.packageName && voicemail.identity.sourceData?.startsWith("shomer-vvm3:") == true
+
+    private fun accountFor(context: Context, voicemail: Voicemail): android.telecom.PhoneAccountHandle? =
+        com.shomer.phone.vvm.MailboxEnrollment.eligibleAccounts(context).singleOrNull {
+            it.id == voicemail.identity.accountId && it.componentName.flattenToString() == voicemail.identity.accountComponent &&
+                com.shomer.phone.vvm.VvmMailboxPolicy.sourceScope(voicemail.identity.sourceData)?.let { scope ->
+                    scope == com.shomer.phone.vvm.MailboxEnrollment.scope(context, it)
+                } == true
+        }
+
+    internal fun canStillPlay(context: Context, voicemail: Voicemail): Boolean = runCatching {
+        hasExactIdentity(context, voicemail) && (!isMailboxOwned(context, voicemail) || accountFor(context, voicemail) != null)
+    }.getOrDefault(false)
+
+    fun pending(context: Context, voicemail: Voicemail): Boolean = isMailboxOwned(context, voicemail) &&
+        voicemail.identity.sourceData?.let { com.shomer.phone.vvm.MailboxMutationJournal.pending(context, it) } == true
+
     fun markRead(context: Context, voicemail: Voicemail): Boolean = runCatching {
+        if (isMailboxOwned(context, voicemail)) {
+            val account = accountFor(context, voicemail) ?: return false
+            val key = com.shomer.phone.vvm.VvmMailboxPolicy.MessageKey.parse(voicemail.identity.sourceData) ?: return false
+            if (!hasExactIdentity(context, voicemail)) return false
+            return com.shomer.phone.vvm.MailboxProvider.mutate(context, account, voicemail.id, key,
+                com.shomer.phone.vvm.MailboxMutationJournal.Action.READ)
+        }
         val match = voicemail.identity.selection()
         val values = ContentValues().apply { put(VoicemailContract.Voicemails.IS_READ, 1) }
         context.contentResolver.update(voicemail.uri, values, match.clause, match.arguments) == 1
     }.getOrDefault(false)
 
     fun delete(context: Context, voicemail: Voicemail): Boolean = runCatching {
+        if (isMailboxOwned(context, voicemail)) {
+            val account = accountFor(context, voicemail) ?: return false
+            val key = com.shomer.phone.vvm.VvmMailboxPolicy.MessageKey.parse(voicemail.identity.sourceData) ?: return false
+            if (!hasExactIdentity(context, voicemail)) return false
+            return com.shomer.phone.vvm.MailboxProvider.mutate(context, account, voicemail.id, key,
+                com.shomer.phone.vvm.MailboxMutationJournal.Action.DELETE)
+        }
         val match = voicemail.identity.selection()
         context.contentResolver.delete(voicemail.uri, match.clause, match.arguments) == 1
     }.getOrDefault(false)
@@ -129,6 +167,11 @@ object VisualVoicemail {
     /** Target only the recorded voicemail source; no unscoped broadcast on missing source. */
     fun requestDownload(context: Context, voicemail: Voicemail): Boolean = runCatching {
         if (voicemail.sourcePackage.isBlank() || !hasExactIdentity(context, voicemail)) return false
+        if (isMailboxOwned(context, voicemail)) {
+            val account = accountFor(context, voicemail) ?: return false
+            val key = com.shomer.phone.vvm.VvmMailboxPolicy.MessageKey.parse(voicemail.identity.sourceData) ?: return false
+            return com.shomer.phone.vvm.MailboxProvider.download(context, account, voicemail.id, key)
+        }
         context.sendBroadcast(Intent(VoicemailContract.ACTION_FETCH_VOICEMAIL, voicemail.uri)
             .setPackage(voicemail.sourcePackage))
         true

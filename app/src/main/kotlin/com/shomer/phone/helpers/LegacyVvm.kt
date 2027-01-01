@@ -92,6 +92,7 @@ internal object LegacyVvm {
     }
 
     fun clear(context: Context) {
+        runCatching { com.shomer.phone.vvm.MailboxEnrollment.clear(context) }
         prefs(context).edit().clear().apply()
         Notice.cancelOwn(context)
     }

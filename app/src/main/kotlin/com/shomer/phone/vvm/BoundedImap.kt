@@ -1,0 +1,238 @@
+package com.shomer.phone.vvm
+
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.IOException
+import java.net.Socket
+import java.util.Locale
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
+/**
+ * Minimal read-only IMAP client. No general raw command entry point, STARTTLS before LOGIN,
+ * exact UID on fetch, bounded literals/line count/deadline. A server that needs proprietary
+ * auth or unsupported IMAP extensions fails closed.
+ */
+internal class BoundedImap private constructor(
+    private var socket: Socket,
+    private val deadlineNanos: Long,
+    private val stillAllowed: () -> Boolean
+) : Closeable {
+    private var input: InputStream = socket.getInputStream().buffered()
+    private var output: OutputStream = socket.getOutputStream().buffered()
+    private var seq = 0
+    private var mailboxValidity = 0L
+    private var encrypted = false
+    private var writable = false
+    private var uidPlus = false
+
+    data class Message(val key: VvmMailboxPolicy.MessageKey, val seen: Boolean, val raw: ByteArray)
+    private data class Response(val line: String, val literal: ByteArray? = null) {
+        override fun toString() = "Response(redacted)"
+    }
+
+    private fun checkBudget() {
+        if (!stillAllowed() || System.nanoTime() > deadlineNanos) throw IOException("Mailbox operation expired")
+    }
+
+    private fun line(): String {
+        val out = ByteArrayOutputStream()
+        while (out.size() < 16384) {
+            checkBudget()
+            val b = input.read()
+            if (b < 0) throw IOException("Mailbox connection closed")
+            if (b == 13) {
+                if (input.read() != 10) throw IOException("Invalid IMAP line")
+                return out.toString(Charsets.US_ASCII.name())
+            }
+            if (b == 10 || b == 0) throw IOException("Invalid IMAP line")
+            out.write(b)
+        }
+        throw IOException("Oversized IMAP line")
+    }
+
+    private fun literal(length: Int, max: Int): ByteArray {
+        if (length !in 0..max) throw IOException("Oversized IMAP literal")
+        val bytes = ByteArray(length)
+        var position = 0
+        while (position < bytes.size) {
+            checkBudget()
+            val n = input.read(bytes, position, bytes.size - position)
+            if (n <= 0) throw IOException("Incomplete IMAP literal")
+            position += n
+        }
+        return bytes
+    }
+
+    private fun command(command: String, maxLiteral: Int = 0): List<Response> {
+        checkBudget()
+        val tag = "A${++seq}"
+        output.write("$tag $command\r\n".toByteArray(Charsets.US_ASCII))
+        output.flush()
+        val out = ArrayList<Response>()
+        while (out.size < 2048) {
+            val line = line()
+            if (line.startsWith("$tag ")) {
+                if (!(line.equals("$tag OK", true) || line.startsWith("$tag OK ", ignoreCase = true))) throw IOException("Mailbox command rejected")
+                out.add(Response(line))
+                return out
+            }
+            if (line.startsWith("* BYE", ignoreCase = true) || line.startsWith("+"))
+                throw IOException("Unsupported IMAP response")
+            val count = Regex("\\{([0-9]+)\\}$").find(line)?.groupValues?.get(1)
+            if (count != null) {
+                if (maxLiteral == 0 || out.any { it.literal != null }) throw IOException("Unexpected IMAP literal")
+                val data = literal(count.toIntOrNull() ?: throw IOException("Invalid IMAP literal"), maxLiteral)
+                // For supported UID FETCH response the literal ends in closing parenthesis.
+                val tail = line()
+                if (tail.trim() != ")") throw IOException("Unsupported IMAP fetch shape")
+                out.add(Response(line, data))
+            } else out.add(Response(line))
+        }
+        throw IOException("Too many IMAP responses")
+    }
+
+    private fun capabilities() = command("CAPABILITY")
+        .filter { it.line.startsWith("* CAPABILITY ", true) }
+        .flatMap { it.line.substringAfter("CAPABILITY ", "").uppercase(Locale.ROOT).split(' ') }
+        .toSet()
+
+    private fun tls(host: String, port: Int) {
+        checkBudget()
+        val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        val secured = factory.createSocket(socket, host, port, true) as SSLSocket
+        socket = secured
+        secured.soTimeout = 5000
+        secured.sslParameters = secured.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+        secured.enabledProtocols = secured.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+        secured.startHandshake()
+        checkBudget()
+        encrypted = true
+        input = secured.inputStream.buffered()
+        output = secured.outputStream.buffered()
+    }
+
+    private fun greeting() {
+        if (!line().startsWith("* OK", true)) throw IOException("Mailbox unavailable")
+    }
+
+    private fun quote(value: String): String {
+        require(VvmMailboxPolicy.credentialSafe(value))
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    }
+
+    private fun open(credentials: VvmMailboxPolicy.Credentials, writeMode: Boolean) {
+        val host = VvmMailboxPolicy.approvedHost(credentials.host) ?: throw IOException("Untrusted carrier hostname")
+        require(credentials.port == 143 || credentials.port == 993)
+        if (credentials.port == 993) {
+            tls(host, credentials.port)
+            greeting()
+        } else {
+            greeting()
+            if ("STARTTLS" !in capabilities()) throw IOException("Carrier TLS required")
+            command("STARTTLS")
+            tls(host, credentials.port)
+        }
+        val caps = capabilities()
+        if (!encrypted || "LOGINDISABLED" in caps) throw IOException("Secure login unavailable")
+        command("LOGIN ${quote(credentials.username)} ${quote(credentials.password)}")
+        val mailbox = command(if (writeMode) "SELECT INBOX" else "EXAMINE INBOX")
+        writable = writeMode && mailbox.any { it.line.contains("[READ-WRITE]", true) } &&
+            mailbox.none { it.line.contains("[READ-ONLY]", true) }
+        if (writable) uidPlus = "UIDPLUS" in capabilities()
+        val validity = mailbox.mapNotNull {
+            Regex("\\[UIDVALIDITY ([0-9]+)\\]", RegexOption.IGNORE_CASE).find(it.line)?.groupValues?.get(1)?.toLongOrNull()
+        }.distinct()
+        if (validity.size != 1 || validity[0] !in 1..4_294_967_295L) throw IOException("Missing mailbox identity")
+        mailboxValidity = validity[0]
+    }
+
+    fun keys(): List<VvmMailboxPolicy.MessageKey> {
+        if (mailboxValidity == 0L) throw IOException("Mailbox not open")
+        val searches = command("UID SEARCH UNDELETED").filter { it.line.startsWith("* SEARCH", true) }
+        if (searches.size != 1) throw IOException("Invalid IMAP search")
+        val ids = searches.single().line.substring(8).trim().split(Regex(" +")).filter(String::isNotBlank)
+        if (ids.size > VvmMailboxPolicy.MAX_MESSAGES || ids.distinct().size != ids.size)
+            throw IOException("Mailbox size unsupported")
+        return ids.map {
+            VvmMailboxPolicy.MessageKey(mailboxValidity, it.toLongOrNull() ?: throw IOException("Invalid message UID"))
+        }
+    }
+
+    fun metadata(key: VvmMailboxPolicy.MessageKey): MailboxMime.Metadata? {
+        val row = fetchResponse(key, "UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM DATE CONTENT-DURATION CONTENT-TYPE)]")
+        if (!Regex("[()]\\s*\"AUDIO\"\\s+\"", RegexOption.IGNORE_CASE).containsMatchIn(row.first.line)) return null
+        val raw = row.first.literal ?: throw IOException("Missing message header")
+        return MailboxMime.metadata(raw, key, row.second)
+    }
+
+    private fun fetchResponse(key: VvmMailboxPolicy.MessageKey, requested: String): Pair<Response, Boolean> {
+        if (key.validity != mailboxValidity) throw IOException("Mailbox identity changed")
+        val rows = command("UID FETCH ${key.uid} ($requested)",
+            if ("HEADER.FIELDS" in requested) 32768 else VvmMailboxPolicy.MAX_RAW_MESSAGE)
+        val fetched = rows.singleOrNull { it.literal != null && it.line.startsWith("* ") && " FETCH " in it.line.uppercase(Locale.ROOT) }
+            ?: throw IOException("Message unavailable")
+        val uid = Regex("\\bUID ([0-9]+)\\b", RegexOption.IGNORE_CASE).find(fetched.line)?.groupValues?.get(1)?.toLongOrNull()
+        if (uid != key.uid) throw IOException("Wrong message UID")
+        val flags = Regex("\\bFLAGS \\(([^)]*)\\)", RegexOption.IGNORE_CASE).find(fetched.line)?.groupValues?.get(1)
+            ?: throw IOException("Missing message flags")
+        if (flags.split(' ').any { it.equals("\\Deleted", true) }) throw IOException("Message deleted")
+        return fetched to flags.split(' ').any { it.equals("\\Seen", true) }
+    }
+
+    fun fetch(key: VvmMailboxPolicy.MessageKey): Message {
+        val row = fetchResponse(key, "UID FLAGS BODY.PEEK[]")
+        return Message(key, row.second, row.first.literal!!)
+    }
+
+    private fun flags(key: VvmMailboxPolicy.MessageKey): Set<String>? {
+        if (key.validity != mailboxValidity) throw IOException("Mailbox identity changed")
+        val rows = command("UID FETCH ${key.uid} (UID FLAGS)").filter {
+            it.line.startsWith("* ") && " FETCH " in it.line.uppercase(Locale.ROOT)
+        }
+        if (rows.isEmpty()) return null
+        val row = rows.singleOrNull()?.line ?: throw IOException("Ambiguous UID response")
+        val uid = Regex("\\bUID ([0-9]+)\\b", RegexOption.IGNORE_CASE).find(row)?.groupValues?.get(1)?.toLongOrNull()
+        if (uid != key.uid) throw IOException("Wrong message UID")
+        return Regex("\\bFLAGS \\(([^)]*)\\)", RegexOption.IGNORE_CASE).find(row)?.groupValues?.get(1)
+            ?.split(' ')?.filter(String::isNotBlank)?.map { it.uppercase(Locale.ROOT) }?.toSet()
+            ?: throw IOException("Missing flags")
+    }
+
+    /** Only called after persisting an explicitly selected user operation. */
+    fun markSeen(key: VvmMailboxPolicy.MessageKey): Boolean {
+        if (!writable || key.validity != mailboxValidity) return false
+        val old = flags(key) ?: return false
+        if ("\\DELETED" in old) return false
+        if ("\\SEEN" !in old) command("UID STORE ${key.uid} +FLAGS.SILENT (\\Seen)")
+        return flags(key)?.contains("\\SEEN") == true
+    }
+
+    /** UIDPLUS is mandatory; never use mailbox-wide EXPUNGE or the CLOSE command. */
+    fun removeSelected(key: VvmMailboxPolicy.MessageKey): Boolean {
+        if (!writable || !uidPlus || key.validity != mailboxValidity) return false
+        val old = flags(key) ?: return true // same authenticated mailbox generation, exact UID absent
+        if ("\\DELETED" !in old) command("UID STORE ${key.uid} +FLAGS.SILENT (\\Deleted)")
+        if (flags(key)?.contains("\\DELETED") != true) return false
+        command("UID EXPUNGE ${key.uid}")
+        return flags(key) == null
+    }
+
+    override fun close() { runCatching { socket.close() } }
+
+    companion object {
+        // Socket is already connected using the selected Android cellular network. Never use a
+        // fallback/default network. Certificate validation is independently done by default TLS.
+        fun connect(socket: Socket, credentials: VvmMailboxPolicy.Credentials, writeMode: Boolean = false, stillAllowed: () -> Boolean): BoundedImap {
+            socket.soTimeout = 5000
+            val client = BoundedImap(socket, System.nanoTime() + 45_000_000_000L, stillAllowed)
+            try { client.open(credentials, writeMode); return client } catch (error: Throwable) {
+                client.close()
+                // Do not expose network exceptions or server content to logs or UI.
+                throw IOException("Secure mailbox could not be opened")
+            }
+        }
+    }
+}
