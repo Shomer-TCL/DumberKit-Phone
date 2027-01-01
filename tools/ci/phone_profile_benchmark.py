@@ -51,8 +51,26 @@ def dexopt(label):
     block = re.split(r"(?m)^\s*\[[a-zA-Z][a-zA-Z0-9_.]+\]\s*$", output[match.end():], maxsplit=1)[0]
     (ARTIFACT / (label + "-dexopt.txt")).write_text(block)
     states = re.findall(r"\[status=([^\]]+)\]", block)
+    reasons = re.findall(r"\[reason=([^\]]+)\]", block)
     assert states, block
-    return states
+    return states, reasons
+
+
+def profile_sizes():
+    sizes = []
+    for folder in ("cur/0", "ref"):
+        path = f"/data/misc/profiles/{folder}/{PACKAGE}/primary.prof"
+        size = shell(f"if test -f {path}; then stat -c %s {path}; else echo 0; fi")
+        assert re.fullmatch(r"\d+", size), size
+        sizes.append(int(size))
+    return tuple(sizes)
+
+
+def compiler_snapshot(label):
+    states, reasons = dexopt(label)
+    current, reference = profile_sizes()
+    return {"compiler": "|".join(states), "reason": "|".join(reasons) or "not-reported",
+            "current_bytes": current, "reference_bytes": reference}
 
 
 def compile_with(*args):
@@ -61,23 +79,26 @@ def compile_with(*args):
 
 
 def profile_mode(mode, label):
-    # Role assignment may itself warm the process, so reset compilation
-    # before every measured user-visible start. No claim of untouched OS cache.
+    # Setup may itself start the process. A natural APK-only install has
+    # no .dm and no forced compile/reset; record the actual ART state instead
+    # of assuming the platform chose verify. It is not an untouched OS cache.
     shell("am", "force-stop", PACKAGE)
     assert not pid()
-    compile_with("--reset")
     if mode == "partial":
+        compile_with("--reset")
         install = shell("am", "broadcast", "-a", "androidx.profileinstaller.action.INSTALL_PROFILE", "-n", RECEIVER)
         (ARTIFACT / (label + "-install.txt")).write_text(install)
         assert re.search(r"\bresult=1\b", install), install
         shell("am", "force-stop", PACKAGE)
+        installed_sizes = profile_sizes()
+        assert installed_sizes[0] > 0, f"ProfileInstaller reported success without current profile: {installed_sizes}"
         compile_with("-f", "-m", "speed-profile")
-        assert set(dexopt(label)) == {"speed-profile"}
-    else:
-        # APK-only: no forced profile install or AOT. The shipped initializer
-        # is allowed to run normally on the following first UI launch.
-        assert set(dexopt(label)) <= {"verify", "extract", "run-from-apk", "run-from-vdex"}, "Unexpected compiled APK-only start"
+    snapshot = compiler_snapshot(label + "-before")
+    if mode == "partial":
+        assert set(snapshot["compiler"].split("|")) == {"speed-profile"}, snapshot
+        assert snapshot["current_bytes"] > 0 or snapshot["reference_bytes"] > 0, snapshot
     assert not pid()
+    return snapshot
 
 
 def seed():
@@ -136,7 +157,7 @@ def measure(kind, mode, label):
         wait_for_default_dialer()
         for permission in ("READ_CONTACTS", "READ_CALL_LOG"):
             shell("pm", "grant", PACKAGE, "android.permission." + permission)
-        profile_mode(mode, label)
+        before = profile_mode(mode, label)
         cold_total, cold_named = launch_named()
         assert cold_total is not None and cold_total > 0
         process = pid()
@@ -167,10 +188,15 @@ def measure(kind, mode, label):
         assert pid() == process, "Warm-cache scenario replaced process on Back"
         time.sleep(3)
         warm_pss = pss(label + "-warm")
+        after = compiler_snapshot(label + "-after")
+        if mode == "partial":
+            assert set(after["compiler"].split("|")) == {"speed-profile"}, after
         return dict(kind=kind, mode=mode, label=label, cold_total_ms=cold_total,
                     cold_named_ms=cold_named, cold_pss_kib=cold_pss,
                     warm_named_ms=warm_named, dial_open_ms=dial_open,
-                    query_ms=query_time, recents_return_ms=recents_return, warm_pss_kib=warm_pss)
+                    query_ms=query_time, recents_return_ms=recents_return, warm_pss_kib=warm_pss,
+                    **{f"before_{k}": v for k, v in before.items()},
+                    **{f"after_{k}": v for k, v in after.items()})
     finally:
         # Only the package just installed by this harness, on a guarded wiped
         # emulator; uninstall removes profile/data, not provider fixtures.
@@ -185,7 +211,7 @@ def main():
     (ARTIFACT / "apk-sha256.txt").write_text("".join(f"{digest} {kind}\n" for kind, digest in hashes.items()))
     seed()
     samples = []
-    # Balanced alternating sequences (ABBA then BAAB). Report modes
+    # Counterbalanced alternating sequences. Report modes
     # separately; do not conflate post-profile compilation with APK-only.
     for mode, order in (("apk-only", ("old", "candidate", "candidate", "old", "old", "candidate")),
                         ("partial", ("candidate", "old", "old", "candidate", "candidate", "old"))):
@@ -198,12 +224,16 @@ def main():
                 writer.writeheader()
                 writer.writerows(samples)
     lines = ["Directional Android11 x86_64 emulator timings; NOT Flip2 hardware latency.", 
-             "Fresh APK-only user launch follows role assignment and reset; it is not a pristine OS-cache test.",
+             "Natural APK-only user launch follows fresh APK install and role assignment, no .dm or forced compile/reset. Not a pristine OS-cache test; descriptive only.",
              "Warm measurements include adb/accessibility sampling overhead. PSS is sampled at 3s settle."]
     for mode in ("apk-only", "partial"):
+        if mode == "apk-only":
+            lines.append("Natural compiler states may vary; do not attribute timing differences solely to the profile.")
         for kind in ("old", "candidate"):
             group = [sample for sample in samples if sample["kind"] == kind and sample["mode"] == mode]
             assert len(group) == 3
+            for sample in group:
+                lines.append(f"{sample['label']}: before={sample['before_compiler']}/{sample['before_reason']} current={sample['before_current_bytes']} ref={sample['before_reference_bytes']}; after={sample['after_compiler']}/{sample['after_reason']} current={sample['after_current_bytes']} ref={sample['after_reference_bytes']}")
             for metric in [m for m in group[0] if m.endswith(("_ms", "_kib"))]:
                 values = [sample[metric] for sample in group]
                 lines.append(f"{mode} {kind} {metric}: median={statistics.median(values)} range={min(values)}..{max(values)} n={len(values)}")
