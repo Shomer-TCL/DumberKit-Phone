@@ -63,6 +63,7 @@ class VoicemailDialog(
     private fun show(result: Result<List<Voicemail>>, serviceActive: Boolean) {
         val voicemails = result.getOrDefault(emptyList())
         val items = arrayListOf(RadioItem(CALL, activity.getString(R.string.port_voicemail_call)))
+        com.shomer.phone.vvm.MailboxEnrollment.recordProfile(activity)
         if (com.shomer.phone.vvm.MailboxEnrollment.eligibleAccounts(activity).isNotEmpty()) {
             items.add(RadioItem(MAILBOX, activity.getString(R.string.vvm_mailbox_setup)))
         }
@@ -99,7 +100,7 @@ class VoicemailDialog(
 
     private fun showActions(voicemail: Voicemail, position: Int) {
         if (!valid()) return
-        val playing = activity.voicemailPlayer.owns(activity, voicemail.uri)
+        val playing = activity.voicemailPlayer.owns(activity, voicemail.uriFor(activity))
         val localMailbox = VisualVoicemail.isMailboxOwned(activity, voicemail)
         val items = arrayListOf(
             RadioItem(PLAY, activity.getString(if (playing) R.string.port_stop else R.string.port_play)),
@@ -126,7 +127,7 @@ class VoicemailDialog(
                             }
                         }
                     } else {
-                        val opened = activity.voicemailPlayer.start(activity, voicemail.uri,
+                        val opened = activity.voicemailPlayer.start(activity, voicemail.uriFor(activity),
                             { valid() && (!localMailbox || VisualVoicemail.canStillPlay(activity, voicemail)) }, started = {
                             ensureBackgroundThread { VisualVoicemail.markRead(activity, voicemail) }
                         }, error = { activity.toast(R.string.port_play_failed) })

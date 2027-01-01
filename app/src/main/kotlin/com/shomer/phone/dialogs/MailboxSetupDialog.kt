@@ -12,14 +12,42 @@ import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.RadioItem
 
-/** Only explicit keypad choices initiate status or network operations. */
-internal class MailboxSetupDialog(private val activity: SimpleActivity, private val done: () -> Unit) {
+internal interface MailboxSetupAccess {
+    fun accounts(): List<PhoneAccountHandle>
+    fun label(account: PhoneAccountHandle): String?
+    fun status(account: PhoneAccountHandle): MailboxEnrollment.Status
+    fun host(account: PhoneAccountHandle): String?
+    fun approved(account: PhoneAccountHandle): Boolean
+    fun request(account: PhoneAccountHandle): Boolean
+    fun approve(account: PhoneAccountHandle, host: String): Boolean
+    fun refresh(account: PhoneAccountHandle)
+    fun forget(account: PhoneAccountHandle)
+}
+
+private class LiveMailboxSetupAccess(private val activity: SimpleActivity) : MailboxSetupAccess {
+    override fun accounts() = MailboxEnrollment.eligibleAccounts(activity)
+    override fun label(account: PhoneAccountHandle) = runCatching {
+        activity.getSystemService(TelecomManager::class.java)?.getPhoneAccount(account)?.label?.toString()
+    }.getOrNull()
+    override fun status(account: PhoneAccountHandle) = MailboxEnrollment.status(activity, account)
+    override fun host(account: PhoneAccountHandle) = MailboxEnrollment.hostToReview(activity, account)
+    override fun approved(account: PhoneAccountHandle) = MailboxEnrollment.approved(activity, account) != null
+    override fun request(account: PhoneAccountHandle) = MailboxEnrollment.requestStatus(activity, account)
+    override fun approve(account: PhoneAccountHandle, host: String) = MailboxEnrollment.approveHost(activity, account, host)
+    override fun refresh(account: PhoneAccountHandle) { MailboxProvider.refresh(activity.applicationContext, account) }
+    override fun forget(account: PhoneAccountHandle) { MailboxEnrollment.forget(activity, account) }
+}
+
+/** Only explicit keypad choices initiate status or network operations. The debug fixture uses
+ * a separate in-memory implementation from its source set; production entry always uses Live. */
+internal class MailboxSetupDialog(private val activity: SimpleActivity,
+    private val access: MailboxSetupAccess = LiveMailboxSetupAccess(activity),
+    private val done: () -> Unit) {
     fun open() {
-        val accounts = MailboxEnrollment.eligibleAccounts(activity)
+        val accounts = access.accounts()
         if (accounts.isEmpty()) { activity.toast(R.string.vvm_mailbox_status_failed); done(); return }
-        val telecom = activity.getSystemService(TelecomManager::class.java)
         val labels = accounts.mapIndexed { i, account ->
-            val label = runCatching { telecom?.getPhoneAccount(account)?.label?.toString() }.getOrNull()
+            val label = access.label(account)
             RadioItem(i, label?.takeIf { it.isNotBlank() } ?: activity.getString(R.string.vvm_mailbox_account, i + 1))
         }
         DpadRadioGroupDialog(activity, ArrayList(labels), -1, R.string.vvm_mailbox_setup, cancelCallback = done) {
@@ -28,11 +56,11 @@ internal class MailboxSetupDialog(private val activity: SimpleActivity, private 
     }
 
     private fun options(account: PhoneAccountHandle) {
-        if (account !in MailboxEnrollment.eligibleAccounts(activity)) { done(); return }
-        val candidate = MailboxEnrollment.hostToReview(activity, account)
-        val approved = MailboxEnrollment.approved(activity, account) != null
+        if (account !in access.accounts()) { done(); return }
+        val candidate = access.host(account)
+        val approved = access.approved(account)
         val items = arrayListOf<RadioItem>()
-        val status = MailboxEnrollment.status(activity, account)
+        val status = access.status(account)
         if (candidate == null) {
             val hint = when (status) {
                 MailboxEnrollment.Status.WAITING -> R.string.vvm_mailbox_waiting
@@ -53,16 +81,16 @@ internal class MailboxSetupDialog(private val activity: SimpleActivity, private 
                 0 -> if (status == MailboxEnrollment.Status.WAITING) {
                     activity.toast(R.string.vvm_mailbox_waiting); done()
                 } else confirm(activity.getString(R.string.vvm_mailbox_status_confirm)) {
-                    activity.toast(if (MailboxEnrollment.requestStatus(activity, account))
+                    activity.toast(if (access.request(account))
                         R.string.vvm_mailbox_status_sent else R.string.vvm_mailbox_status_failed)
                     done()
                 }
                 1 -> if (candidate != null) confirm(activity.getString(R.string.vvm_mailbox_review_confirm, candidate)) {
-                    if (!MailboxEnrollment.approveHost(activity, account, candidate)) activity.toast(R.string.vvm_mailbox_status_failed)
+                    if (!access.approve(account, candidate)) activity.toast(R.string.vvm_mailbox_status_failed)
                     done()
                 }
                 2 -> ensureBackgroundThread {
-                    val result = runCatching { MailboxProvider.refresh(activity.applicationContext, account) }
+                    val result = runCatching { access.refresh(account) }
                     activity.runOnUiThread {
                         if (!activity.isFinishing && !activity.isDestroyed) {
                             activity.toast(if (result.isSuccess) R.string.vvm_mailbox_refresh_ok else R.string.vvm_mailbox_refresh_failed)
@@ -71,7 +99,7 @@ internal class MailboxSetupDialog(private val activity: SimpleActivity, private 
                     }
                 }
                 3 -> confirm(activity.getString(R.string.vvm_mailbox_forget_confirm)) {
-                    MailboxEnrollment.forget(activity, account); done()
+                    access.forget(account); done()
                 }
             }
         }

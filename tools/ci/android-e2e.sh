@@ -69,10 +69,12 @@ if [[ -n ${QA_INPUTS:-} ]]; then
       adb install -g "$QA_INPUTS/debug.apk"
       adb shell cmd role add-role-holder android.app.role.DIALER com.shomer.phone.debug
       python3 tools/ci/voicemail_smoke.py
+      python3 tools/ci/mailbox_setup_ui.py
       SHOMER_PACKAGE=com.shomer.phone.debug python3 tools/ci/voicemail_diag_ui.py debug
       adb install -g "$QA_INPUTS/release-test.apk"
       adb shell cmd role add-role-holder android.app.role.DIALER com.shomer.phone
       SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/voicemail_diag_ui.py release
+      SHOMER_PACKAGE=com.shomer.phone python3 tools/ci/mailbox_release_ui.py
       ;;
     copies)
       adb install -g "$QA_INPUTS/debug.apk"

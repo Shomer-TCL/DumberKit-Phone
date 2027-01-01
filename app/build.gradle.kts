@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.Test
 import org.gradle.api.artifacts.dsl.LockMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -168,4 +169,15 @@ dependencies {
     implementation(libs.geocoder)
     detektPlugins(libs.compose.detekt)
     testImplementation("junit:junit:4.13.2")
+}
+
+
+// Synthetic test CA only for host JVM workers; never APK resources or signing material.
+tasks.withType<Test>().configureEach {
+    val fixture = providers.environmentVariable("SHOMER_VVM_TEST_KEYSTORE").orNull
+    if (!fixture.isNullOrBlank()) {
+        systemProperty("javax.net.ssl.trustStore", fixture)
+        systemProperty("javax.net.ssl.trustStorePassword", "synthetic-test")
+        systemProperty("shomer.vvm.fixture.keystore", fixture)
+    }
 }

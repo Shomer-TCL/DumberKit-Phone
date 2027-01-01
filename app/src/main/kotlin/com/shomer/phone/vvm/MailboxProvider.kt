@@ -6,6 +6,8 @@ import android.content.Context
 import android.provider.VoicemailContract
 import android.telecom.PhoneAccountHandle
 import java.io.IOException
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
 
 /** Source-scoped cache; remote mutations only via durable exact selected operation. */
 internal object MailboxProvider {
@@ -71,6 +73,16 @@ internal object MailboxProvider {
     /** Refresh only from a complete valid snapshot. Do not prune on partial/network failure. */
     @Synchronized
     fun refresh(c: Context, a: PhoneAccountHandle): Int {
+        Diag.record(c, Event.MAILBOX_SYNC_ATTEMPTED)
+        return try {
+            refreshInternal(c, a).also {
+                Diag.record(c, Event.MAILBOX_SYNC_OK)
+                if (it == 0) Diag.record(c, Event.MAILBOX_SYNC_EMPTY)
+            }
+        } catch (e: Throwable) { Diag.record(c, Event.MAILBOX_SYNC_FAILED); throw e }
+    }
+
+    private fun refreshInternal(c: Context, a: PhoneAccountHandle): Int {
         val scope = MailboxEnrollment.scope(c, a) ?: throw IOException("Mailbox not approved")
         val snapshot = MailboxNetwork.withClient(c, a) { client ->
             val keys = client.keys()
@@ -119,10 +131,18 @@ internal object MailboxProvider {
 
     @Synchronized
     fun mutate(c: Context, a: PhoneAccountHandle, localId: Long, key: VvmMailboxPolicy.MessageKey,
+               action: MailboxMutationJournal.Action): Boolean = try {
+        mutateInternal(c, a, localId, key, action).also {
+            Diag.record(c, if (it) Event.MAILBOX_MUTATION_CONFIRMED else Event.MAILBOX_MUTATION_FAILED)
+        }
+    } catch (e: Throwable) { Diag.record(c, Event.MAILBOX_MUTATION_FAILED); throw e }
+
+    private fun mutateInternal(c: Context, a: PhoneAccountHandle, localId: Long, key: VvmMailboxPolicy.MessageKey,
                action: MailboxMutationJournal.Action): Boolean {
         val scope = MailboxEnrollment.scope(c, a) ?: return false
         if (row(c, a, key)?.id != localId) return false
         if (!MailboxMutationJournal.stage(c, scope, key, action)) return false
+        Diag.record(c, Event.MAILBOX_MUTATION_PENDING)
         val confirmed = MailboxNetwork.withClient(c, a, writeMode = true) { client ->
             when (action) {
                 MailboxMutationJournal.Action.READ -> client.markSeen(key)
@@ -146,6 +166,15 @@ internal object MailboxProvider {
 
     @Synchronized
     fun download(c: Context, a: PhoneAccountHandle, localId: Long, key: VvmMailboxPolicy.MessageKey): Boolean {
+        Diag.record(c, Event.MAILBOX_AUDIO_ATTEMPTED)
+        return try {
+            downloadInternal(c, a, localId, key).also {
+                Diag.record(c, if (it) Event.MAILBOX_AUDIO_OK else Event.MAILBOX_AUDIO_FAILED)
+            }
+        } catch (e: Throwable) { Diag.record(c, Event.MAILBOX_AUDIO_FAILED); throw e }
+    }
+
+    private fun downloadInternal(c: Context, a: PhoneAccountHandle, localId: Long, key: VvmMailboxPolicy.MessageKey): Boolean {
         if (row(c, a, key)?.id != localId) return false
         val downloaded = cacheRows(c).filter { it.hasAudio }
         if (downloaded.size >= 20 && downloaded.none { it.id == localId }) return false

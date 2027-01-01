@@ -12,6 +12,8 @@ import android.telecom.PhoneAccountHandle
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import java.io.IOException
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -40,12 +42,16 @@ internal object MailboxNetwork {
             override fun onUnavailable() { latch.countDown() }
             override fun onLost(network: Network) { selected.compareAndSet(network, null) }
         }
-        manager.requestNetwork(request, callback, 12000)
+        Diag.record(c, Event.MAILBOX_NETWORK_REQUESTED)
+        try { manager.requestNetwork(request, callback, 12000) } catch (e: Throwable) {
+            Diag.record(c, Event.MAILBOX_NETWORK_FAILED); throw e
+        }
         try {
             if (!latch.await(13, TimeUnit.SECONDS)) throw IOException("Carrier data unavailable")
             val network = selected.get() ?: throw IOException("Carrier data unavailable")
             if (manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) != true)
                 throw IOException("Wrong network")
+            Diag.record(c, Event.MAILBOX_NETWORK_READY)
             var nextCheck = 0L
             var allowed = true
             fun stillAllowed(): Boolean {
@@ -54,6 +60,7 @@ internal object MailboxNetwork {
                     nextCheck = now + 250_000_000L
                     allowed = selected.get() == network && MailboxEnrollment.scope(c, account) == approvedScope &&
                         MailboxEnrollment.approved(c, account) == credentials
+                    if (!allowed) Diag.record(c, Event.MAILBOX_NETWORK_REVOKED)
                 }
                 return allowed
             }
@@ -64,8 +71,22 @@ internal object MailboxNetwork {
             val socket = network.socketFactory.createSocket()
             socket.use {
                 it.connect(InetSocketAddress(address, credentials.port), 5000)
-                return BoundedImap.connect(it, credentials, writeMode, ::stillAllowed).use(block)
+                return BoundedImap.connect(it, credentials, writeMode, { signal ->
+                    Diag.record(c, when (signal) {
+                        BoundedImap.Signal.TLS_ATTEMPTED -> Event.MAILBOX_TLS_ATTEMPTED
+                        BoundedImap.Signal.TLS_OK -> Event.MAILBOX_TLS_OK
+                        BoundedImap.Signal.TLS_REJECTED -> Event.MAILBOX_TLS_REJECTED
+                        BoundedImap.Signal.AUTH_ATTEMPTED -> Event.MAILBOX_AUTH_ATTEMPTED
+                        BoundedImap.Signal.AUTH_OK -> Event.MAILBOX_AUTH_OK
+                        BoundedImap.Signal.AUTH_REJECTED -> Event.MAILBOX_AUTH_REJECTED
+                        BoundedImap.Signal.OPEN_OK -> Event.MAILBOX_OPEN_OK
+                        BoundedImap.Signal.IMAP_FAILED -> Event.MAILBOX_IMAP_FAILED
+                    })
+                }, ::stillAllowed).use(block)
             }
+        } catch (e: Throwable) {
+            Diag.record(c, Event.MAILBOX_NETWORK_FAILED)
+            throw e
         } finally {
             runCatching { manager.unregisterNetworkCallback(callback) }
         }

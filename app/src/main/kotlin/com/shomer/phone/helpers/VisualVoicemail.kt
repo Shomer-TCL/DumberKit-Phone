@@ -30,6 +30,8 @@ object VisualVoicemail {
         internal val identity: ProviderVoicemailIdentity
     ) {
         val uri: Uri get() = ContentUris.withAppendedId(VoicemailContract.Voicemails.CONTENT_URI, id)
+        fun uriFor(context: Context): Uri = if (sourcePackage == context.packageName)
+            ContentUris.withAppendedId(VoicemailContract.Voicemails.buildSourceUri(context.packageName), id) else uri
     }
 
     fun list(context: Context): List<Voicemail> = load(context).getOrDefault(emptyList())
@@ -53,13 +55,11 @@ object VisualVoicemail {
             com.shomer.phone.vvm.MailboxEnrollment.scope(context, a)?.let { Triple(a.componentName.flattenToString(), a.id, it) }
         }.toSet()
         val result = ArrayList<Voicemail>()
-        checkNotNull(context.contentResolver.query(
-                VoicemailContract.Voicemails.CONTENT_URI,
-                columns,
-                "${VoicemailContract.Voicemails.DELETED} = 0",
-                null,
-                "${VoicemailContract.Voicemails.DATE} DESC"
-            )).use { cursor ->
+        fun query(uri: Uri) = context.contentResolver.query(uri, columns,
+            "${VoicemailContract.Voicemails.DELETED} = 0", null, "${VoicemailContract.Voicemails.DATE} DESC")
+        val cursor = try { query(VoicemailContract.Voicemails.CONTENT_URI) }
+            catch (_: SecurityException) { query(VoicemailContract.Voicemails.buildSourceUri(context.packageName)) }
+        checkNotNull(cursor).use { cursor ->
                 while (result.size < 500 && cursor.moveToNext()) {
                     if (cursor.getString(7) == context.packageName && cursor.getString(8)?.startsWith("shomer-vvm3:") == true &&
                         Triple(cursor.getString(9), cursor.getString(10), com.shomer.phone.vvm.VvmMailboxPolicy.sourceScope(cursor.getString(8))) !in activeScopes) continue
@@ -114,7 +114,7 @@ object VisualVoicemail {
 
     private fun hasExactIdentity(context: Context, voicemail: Voicemail): Boolean =
         voicemail.identity.selection().let { match ->
-            context.contentResolver.query(voicemail.uri,
+            context.contentResolver.query(voicemail.uriFor(context),
                 arrayOf(VoicemailContract.Voicemails._ID), match.clause, match.arguments, null)?.use {
                 it.moveToFirst() && it.getLong(0) == voicemail.id
             } == true
@@ -149,7 +149,7 @@ object VisualVoicemail {
         }
         val match = voicemail.identity.selection()
         val values = ContentValues().apply { put(VoicemailContract.Voicemails.IS_READ, 1) }
-        context.contentResolver.update(voicemail.uri, values, match.clause, match.arguments) == 1
+        context.contentResolver.update(voicemail.uriFor(context), values, match.clause, match.arguments) == 1
     }.getOrDefault(false)
 
     fun delete(context: Context, voicemail: Voicemail): Boolean = runCatching {
@@ -161,7 +161,7 @@ object VisualVoicemail {
                 com.shomer.phone.vvm.MailboxMutationJournal.Action.DELETE)
         }
         val match = voicemail.identity.selection()
-        context.contentResolver.delete(voicemail.uri, match.clause, match.arguments) == 1
+        context.contentResolver.delete(voicemail.uriFor(context), match.clause, match.arguments) == 1
     }.getOrDefault(false)
 
     /** Target only the recorded voicemail source; no unscoped broadcast on missing source. */
@@ -172,7 +172,7 @@ object VisualVoicemail {
             val key = com.shomer.phone.vvm.VvmMailboxPolicy.MessageKey.parse(voicemail.identity.sourceData) ?: return false
             return com.shomer.phone.vvm.MailboxProvider.download(context, account, voicemail.id, key)
         }
-        context.sendBroadcast(Intent(VoicemailContract.ACTION_FETCH_VOICEMAIL, voicemail.uri)
+        context.sendBroadcast(Intent(VoicemailContract.ACTION_FETCH_VOICEMAIL, voicemail.uriFor(context))
             .setPackage(voicemail.sourcePackage))
         true
     }.getOrDefault(false)

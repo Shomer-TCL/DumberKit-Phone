@@ -75,6 +75,65 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                     check(Diag.count(context, Event.VVM_COUNT_MISSING) == 1)
                     check(Diag.count(context, Event.VVM_COUNT_INVALID) == 1)
                 }
+                "mailbox_native_identity" -> {
+                    val provider = context.contentResolver
+                    // Source URI only; create two disposable rows in this wiped emulator.
+                    val source = android.provider.VoicemailContract.Voicemails.buildSourceUri(context.packageName)
+                    fun insert(uid: String): android.net.Uri {
+                        val values = android.content.ContentValues().apply {
+                            put(android.provider.VoicemailContract.Voicemails.SOURCE_PACKAGE, context.packageName)
+                            put(android.provider.VoicemailContract.Voicemails.SOURCE_DATA, uid)
+                            put(android.provider.VoicemailContract.Voicemails.NUMBER, "5550123")
+                            put(android.provider.VoicemailContract.Voicemails.DATE, 1000L)
+                            put(android.provider.VoicemailContract.Voicemails.DURATION, 1L)
+                            put(android.provider.VoicemailContract.Voicemails.IS_READ, 0)
+                            put(android.provider.VoicemailContract.Voicemails.PHONE_ACCOUNT_COMPONENT_NAME, account.componentName.flattenToString())
+                            put(android.provider.VoicemailContract.Voicemails.PHONE_ACCOUNT_ID, account.id)
+                        }
+                        return checkNotNull(provider.insert(source, values))
+                    }
+                    val first = insert("fixture-identity-one")
+                    val secondRow = insert("fixture-identity-two")
+                    try {
+                        val firstId = android.content.ContentUris.parseId(first)
+                        val secondId = android.content.ContentUris.parseId(secondRow)
+                        fun read(id: Long) = com.shomer.phone.helpers.VisualVoicemail.load(context).getOrThrow().single { it.id == id }
+                        val stale = read(firstId)
+                        check(provider.update(first, android.content.ContentValues().apply {
+                            put(android.provider.VoicemailContract.Voicemails.SOURCE_DATA, "fixture-identity-changed")
+                        }, null, null) == 1)
+                        check(!com.shomer.phone.helpers.VisualVoicemail.markRead(context, stale))
+                        check(!com.shomer.phone.helpers.VisualVoicemail.delete(context, stale))
+                        check(com.shomer.phone.helpers.VisualVoicemail.markRead(context, read(firstId)))
+                        check(read(firstId).isRead && !read(secondId).isRead)
+                        check(com.shomer.phone.helpers.VisualVoicemail.delete(context, read(firstId)))
+                        check(!read(secondId).isRead)
+                    } finally {
+                        provider.delete(first, null, null)
+                        provider.delete(secondRow, null, null)
+                    }
+                    val scope = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    val otherScope = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    val key = com.shomer.phone.vvm.VvmMailboxPolicy.MessageKey(42, 12)
+                    val journal = com.shomer.phone.vvm.MailboxMutationJournal
+                    val readAction = com.shomer.phone.vvm.MailboxMutationJournal.Action.READ
+                    val deleteAction = com.shomer.phone.vvm.MailboxMutationJournal.Action.DELETE
+                    check(journal.stage(context, scope, key, deleteAction))
+                    check(!journal.stage(context, scope, key, readAction))
+                    check(!journal.complete(context, scope, key, readAction))
+                    check(journal.pending(context, key.sourceData(scope)))
+                    check(journal.stage(context, otherScope, key, readAction))
+                    journal.revoke(context, setOf(scope))
+                    check(!journal.pending(context, key.sourceData(scope)))
+                    check(journal.pending(context, key.sourceData(otherScope)))
+                    check(journal.complete(context, otherScope, key, readAction))
+                    check(!journal.pending(context, key.sourceData(otherScope)))
+                    // No carrier or network; only fixed synthetic categories.
+                    Diag.record(context, Event.MAILBOX_STATUS_UNVERIFIED_SERVER)
+                    Diag.record(context, Event.MAILBOX_MUTATION_PENDING)
+                    Diag.record(context, Event.MAILBOX_MUTATION_CONFIRMED)
+                    check(!Diag.evidence(context).contains("fixture-identity"))
+                }
                 "vvm_sources" -> {
                     val services = context.packageManager.queryIntentServices(
                         Intent("android.telephony.VisualVoicemailService").setPackage(context.packageName), 0)

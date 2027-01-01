@@ -132,8 +132,27 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'platforms;android-36' 'platform-tools'
           tests=()
-          if [[ "$FEATURES_ONLY" != true ]]; then tests=(:app:testFossDebugUnitTest); fi
+          if [[ "$FEATURES_ONLY" != true ]]; then
+            tests=(:app:testFossDebugUnitTest)
+            export SHOMER_VVM_TEST_KEYSTORE="$RUNNER_TEMP/vvm-synthetic-fixture.p12"
+            keytool -genkeypair -storetype PKCS12 -keystore "$SHOMER_VVM_TEST_KEYSTORE" -storepass synthetic-test -keypass synthetic-test -alias fixture -keyalg RSA -keysize 2048 -validity 3 -dname 'CN=fixture.imsvm.com' -ext 'SAN=dns:fixture.imsvm.com'
+          fi
           ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g "${tests[@]}" :app:assembleFossDebug :app:assembleFossRelease
+          if [[ "$FEATURES_ONLY" != true ]]; then
+            python3 - <<'PYCODE'
+          import glob, xml.etree.ElementTree as ET
+          required = {"trustedStartTlsMetadataAndAudioWithExactUid", "wrongHostnameCertificateNeverSendsLogin",
+                      "targetedReadAndDeleteWithUidPlus", "noDeleteFlagWithoutUidPlus"}
+          passed = set()
+          for name in glob.glob("app/build/test-results/testFossDebugUnitTest/TEST-*.xml"):
+              for case in ET.parse(name).getroot().findall("testcase"):
+                  if case.get("name") in required:
+                      assert case.find("skipped") is None and case.find("failure") is None and case.find("error") is None
+                      passed.add(case.get("name"))
+          assert passed == required, (passed, required)
+          print("All four required synthetic TLS tests actually ran and passed")
+          PYCODE
+          fi
       - name: Save dependency cache from successful trusted build
         if: github.event_name != 'pull_request' && steps.shomer_dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3

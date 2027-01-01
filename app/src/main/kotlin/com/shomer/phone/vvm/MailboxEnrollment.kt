@@ -15,6 +15,8 @@ import android.telephony.TelephonyManager
 import android.telephony.VisualVoicemailSms
 import android.util.Base64
 import com.shomer.phone.helpers.CarrierVoicemailNotifier as Notice
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
+import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
 import com.shomer.phone.helpers.LegacyVvmPolicy
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -54,6 +56,9 @@ internal object MailboxEnrollment {
         runCatching { c.getSystemService(TelecomManager::class.java)?.callCapablePhoneAccounts.orEmpty()
             .take(16).filter { manager(c, it) != null } }.getOrDefault(emptyList())
 
+    fun recordProfile(c: Context) = Diag.record(c, if (eligibleAccounts(c).isEmpty())
+        Event.MAILBOX_PROFILE_UNAVAILABLE else Event.MAILBOX_PROFILE_AVAILABLE)
+
     fun manager(c: Context, a: PhoneAccountHandle): TelephonyManager? {
         if (Build.VERSION.SDK_INT < 30 || !unlocked(c) || !Notice.isDefault(c) || !Notice.isKnownSim(c, a, true)) return null
         return runCatching {
@@ -90,22 +95,29 @@ internal object MailboxEnrollment {
         if (!p.edit().putLong("$t.pending", now).putInt("$t.boot", currentBoot)
                 .putString("$t.profile", fingerprint).remove("$t.result").remove("$t.approved").remove("$t.scope").remove("$t.encrypted").commit()) return false
         return runCatching {
+            Diag.record(c, Event.MAILBOX_STATUS_REQUESTED)
             tm.sendVisualVoicemailSms("900080006200", 0, "STATUS", null)
             true
-        }.getOrElse { p.edit().remove("$t.pending").remove("$t.boot").commit(); false }
+        }.getOrElse {
+            Diag.record(c, Event.MAILBOX_STATUS_REQUEST_FAILED)
+            p.edit().remove("$t.pending").remove("$t.boot").commit(); false
+        }
     }
 
     @Synchronized
     fun acceptStatus(c: Context, sms: VisualVoicemailSms) {
         if (sms.prefix != "STATUS") return
-        val a = sms.phoneAccountHandle ?: return
-        if (manager(c, a) == null) return
+        Diag.record(c, Event.MAILBOX_STATUS_RECEIVED)
+        val a = sms.phoneAccountHandle ?: run { Diag.record(c, Event.MAILBOX_STATUS_REJECTED_ACCOUNT); return }
+        if (manager(c, a) == null) { Diag.record(c, Event.MAILBOX_STATUS_REJECTED_ACCOUNT); return }
         val t = tag(a)
         val p = prefs(c)
         if (p.getString("$t.profile", null) != fingerprintText(c, a) ||
             p.getInt("$t.boot", -2) != boot(c) ||
-            !VvmMailboxPolicy.eligible(t, t, SystemClock.elapsedRealtime(), p.getLong("$t.pending", -1))) return
-        val f = sms.fields ?: return
+            !VvmMailboxPolicy.eligible(t, t, SystemClock.elapsedRealtime(), p.getLong("$t.pending", -1))) {
+            Diag.record(c, Event.MAILBOX_STATUS_REJECTED_WINDOW); return
+        }
+        val f = sms.fields ?: run { Diag.record(c, Event.MAILBOX_STATUS_INVALID); return }
         val fields = listOf("st", "rc", "srv", "ipt", "u", "pw").associateWith { f.getString(it) }
         val credentials = VvmMailboxPolicy.status(fields)
         if (credentials == null) {
@@ -114,20 +126,25 @@ internal object MailboxEnrollment {
                 fields["srv"] == null || VvmMailboxPolicy.approvedHost(fields["srv"]!!) == null -> Status.UNVERIFIED_SERVER
                 else -> Status.INVALID_RESPONSE
             }
+            Diag.record(c, when(status) {
+                Status.NEEDS_SETUP -> Event.MAILBOX_STATUS_NEEDS_SETUP
+                Status.UNVERIFIED_SERVER -> Event.MAILBOX_STATUS_UNVERIFIED_SERVER
+                else -> Event.MAILBOX_STATUS_INVALID
+            })
             p.edit().remove("$t.pending").remove("$t.boot").putString("$t.result", status.name).commit()
             return
         }
         // The carrier may send a valid STATUS format with someone else's mailbox identity.
         // Confirm exact selected line from the framework before storing any credentials.
         if (!subscriberMatches(c, a, credentials.username)) {
+            Diag.record(c, Event.MAILBOX_STATUS_UNVERIFIED_LINE)
             p.edit().remove("$t.pending").remove("$t.boot").putString("$t.result", Status.ACCOUNT_UNVERIFIED.name).commit()
             return
         }
         // STATUS does not authenticate its origin. Save encrypted pending credentials only;
         // a later explicit host-review action is required before they become usable.
-        runCatching {
-            save(c, a, credentials)
-        }
+        val saved = runCatching { save(c, a, credentials) }.getOrDefault(false)
+        Diag.record(c, if (saved) Event.MAILBOX_STATUS_ACCEPTED else Event.MAILBOX_CREDENTIAL_STORE_FAILED)
     }
 
     private fun subscriberMatches(c: Context, a: PhoneAccountHandle, username: String): Boolean {
@@ -203,8 +220,10 @@ internal object MailboxEnrollment {
 
     @Synchronized
     fun approveHost(c: Context, a: PhoneAccountHandle, displayedHost: String): Boolean {
-        val host = load(c, a)?.host ?: return false
-        return displayedHost == host && prefs(c).edit().putString("${tag(a)}.approved", host).commit()
+        val host = load(c, a)?.host
+        val approved = host != null && displayedHost == host && prefs(c).edit().putString("${tag(a)}.approved", host).commit()
+        Diag.record(c, if (approved) Event.MAILBOX_HOST_APPROVED else Event.MAILBOX_HOST_NOT_APPROVED)
+        return approved
     }
 
     fun scope(c: Context, a: PhoneAccountHandle): String? {
@@ -226,6 +245,7 @@ internal object MailboxEnrollment {
         runCatching { keyStore().deleteEntry(alias(a)) }
         // Clear only downloaded cache of this source; no network or server deletion.
         if (scope != null) {
+            Diag.record(c, Event.MAILBOX_CONSENT_REVOKED)
             MailboxMutationJournal.revoke(c, setOf(scope))
             Thread { runCatching { MailboxProvider.purgeLocal(c.applicationContext, setOf(scope), a) } }.start()
         }
@@ -240,6 +260,7 @@ internal object MailboxEnrollment {
             ks.aliases().toList().filter { it.startsWith(KEY_PREFIX) }.forEach(ks::deleteEntry)
         }
         if (scopes.isNotEmpty()) {
+            Diag.record(c, Event.MAILBOX_CONSENT_REVOKED)
             MailboxMutationJournal.revoke(c, scopes)
             Thread { runCatching { MailboxProvider.purgeLocal(c.applicationContext, scopes) } }.start()
         }

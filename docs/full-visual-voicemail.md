@@ -183,3 +183,19 @@ pending journal interruption), protected service + exact account Android
 fixtures, permission review, and physical same-carrier enrollment/listen/read/
 delete of owner-selected test message. Integrate confirmed later legacy-clear
 fix and remove temporary diagnostics only after testing and before release.
+
+### 0.1.23 owner-approved diagnostic trial integration
+The owner approved the exact three network permissions and asked to retain
+and expand diagnostics. This branch integrates the full trial onto the
+0.1.22 clear-diagnostic source (no diagnostic removal). Fixed categories
+cover profile availability, status request/reply/validation, credential save
+outcome, explicit host approval/revocation, selected network, TLS/auth,
+sync/audio/mutation outcome; no raw inputs or timestamps/identifiers
+are appended. Production setup is available only for a known eligible SIM.
+Debug-only protected fixture uses the real UI dialogs with a pure in-memory
+fake access interface: zero carrier telephony/network calls. Android provider
+fixture writes disposable own-source rows, tests stale UID and mutation
+journal scope, then removes only those local fixtures. The actual optimized
+APK tests the Settings entry on an unsupported emulator without initiating
+a carrier operation. CI uses a temporary synthetic CA in the host JVM only;
+no private test certificate or production signing credential is retained.

@@ -9,7 +9,7 @@ from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resourc
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 assert shell("getprop", "ro.build.version.sdk") == "30"
 assert sys.argv[1] in ("debug", "release")
-FILE_PREFIX = "Phone-voicemail-diagnostics-0.1.22"
+FILE_PREFIX = "Phone-voicemail-diagnostics-0.1.23"
 shell("wm", "size", "240x320")
 shell("wm", "density", "160")
 shell("mkdir", "-p", "/sdcard/Download")
@@ -56,7 +56,7 @@ def export():
             report = shell("cat", shlex.quote("/sdcard/Download/" + names[-1])).strip()
             if "Latest 64 event categories" in report: break
         time.sleep(1)
-    for k in ("Phone 0.1.22 voicemail diagnostics", "Phone UI session: open",
+    for k in ("Phone 0.1.23 voicemail diagnostics", "Phone UI session: open",
               "Default dialer role: yes", "Telecom default matches: yes", "READ_PHONE_STATE: yes",
               "Call-capable accounts:", "Voicemail channel:", "Active own voicemail alerts:",
               "Upstream carrier / radio snapshot (read-only)", "Protected VVM callbacks and filter registration are counted below; upstream radio logs unavailable."):
@@ -71,6 +71,11 @@ def export():
     for field in ("VVM_GRAMMAR_SYNC_NM", "VVM_GRAMMAR_SYNC_MBU", "VVM_GRAMMAR_MBOXUPDATE", "VVM_GRAMMAR_STATUS",
                   "VVM_GRAMMAR_UNRECOGNIZED", "VVM_GRAMMAR_OTHER", "VVM_COUNT_MISSING", "VVM_COUNT_INVALID"):
         assert re.search(r"(?m)^" + field + r": \d+$", report), field
+    for field in ("MAILBOX_STATUS_REQUESTED", "MAILBOX_STATUS_RECEIVED", "MAILBOX_STATUS_UNVERIFIED_SERVER",
+                  "MAILBOX_NETWORK_READY", "MAILBOX_TLS_OK", "MAILBOX_AUTH_OK", "MAILBOX_SYNC_OK",
+                  "MAILBOX_AUDIO_OK", "MAILBOX_MUTATION_PENDING", "MAILBOX_MUTATION_CONFIRMED"):
+        assert re.search(r"(?m)^" + field + r": \d+$", report), field
+    assert not re.search(r"fixture-identity|fixture.imsvm.com|fixture-secret", report), report
     return report
 
 def count(report, event):
@@ -85,7 +90,11 @@ key("DPAD_DOWN"); key("DPAD_UP"); key("DPAD_CENTER")  # refresh, not manual moni
 first_report = export()
 assert count(first_report, "FOREGROUND_OPEN") >= 1
 assert count(first_report, "OBSERVER_STARTED") >= 1
+assert count(first_report, "MAILBOX_STATUS_REQUESTED") == 0
+assert count(first_report, "MAILBOX_NETWORK_REQUESTED") == 0
 if sys.argv[1] == "debug":
+    assert count(first_report, "MAILBOX_STATUS_UNVERIFIED_SERVER") == 1
+    assert count(first_report, "MAILBOX_MUTATION_CONFIRMED") == 1
     assert count(first_report, "RECEIVER_ARRIVED") == 1
     assert count(first_report, "ACCOUNT_NOT_REGISTERED") == 1
     assert count(first_report, "PUBLISH_RETURNED") > 0
