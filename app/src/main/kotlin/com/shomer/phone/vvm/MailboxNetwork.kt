@@ -15,6 +15,10 @@ import java.io.IOException
 import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
 import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
 import java.net.InetSocketAddress
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeoutException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
@@ -26,13 +30,21 @@ import java.util.concurrent.atomic.AtomicReference
 internal object MailboxNetwork {
     fun <T> withClient(c: Context, account: PhoneAccountHandle, writeMode: Boolean = false, block: (BoundedImap) -> T): T {
         if (Build.VERSION.SDK_INT < 30) throw IOException("SIM-specific network unavailable")
-        val credentials = MailboxEnrollment.approved(c, account) ?: throw IOException("Mailbox not approved")
-        val approvedScope = MailboxEnrollment.scope(c, account) ?: throw IOException("Mailbox not approved")
+        val deadline = System.nanoTime() + BoundedImap.OPERATION_TIMEOUT_NS
+        val session = MailboxEnrollment.approvedSession(c, account) ?: throw IOException("Mailbox not approved")
+        val credentials = session.credentials
+        val approvalGuard = MailboxEnrollment.approvalGuard(c, account, session)
+        fun remainingMs(): Long {
+            val value = (deadline - System.nanoTime()) / 1_000_000
+            if (value <= 0) throw IOException("Mailbox operation expired")
+            return value
+        }
         val tm = c.getSystemService(TelephonyManager::class.java) ?: throw IOException("SIM unavailable")
         val sub = tm.getSubscriptionId(account)
         if (!SubscriptionManager.isValidSubscriptionId(sub)) throw IOException("SIM unavailable")
         val manager = c.getSystemService(ConnectivityManager::class.java) ?: throw IOException("Network unavailable")
         val selected = AtomicReference<Network?>(null)
+        val activeSocket = AtomicReference<Socket?>(null)
         val latch = CountDownLatch(1)
         val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -42,14 +54,22 @@ internal object MailboxNetwork {
                 selected.set(network); latch.countDown()
             }
             override fun onUnavailable() { latch.countDown() }
-            override fun onLost(network: Network) { selected.compareAndSet(network, null) }
+            override fun onLost(network: Network) {
+                if (selected.compareAndSet(network, null)) runCatching { activeSocket.get()?.close() }
+            }
         }
         Diag.record(c, Event.MAILBOX_NETWORK_REQUESTED)
         try { manager.requestNetwork(request, callback, 12000) } catch (e: Throwable) {
-            Diag.record(c, Event.MAILBOX_NETWORK_FAILED); throw e
+            Diag.record(c, Event.MAILBOX_NETWORK_FAILED)
+            runCatching { manager.unregisterNetworkCallback(callback) }
+            throw IOException("Carrier network request failed")
         }
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        // Also bounds the rare blocked socket write/handshake; a timeout never enables retry.
+        val watchdog = scheduler.schedule({ runCatching { activeSocket.get()?.close() } },
+            (deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
         try {
-            if (!latch.await(13, TimeUnit.SECONDS)) throw IOException("Carrier data unavailable")
+            if (!latch.await(minOf(13_000L, remainingMs()), TimeUnit.MILLISECONDS)) throw IOException("Carrier data unavailable")
             val network = selected.get() ?: throw IOException("Carrier data unavailable")
             if (manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) != true)
                 throw IOException("Wrong network")
@@ -58,46 +78,66 @@ internal object MailboxNetwork {
             var allowed = true
             fun stillAllowed(): Boolean {
                 val now = System.nanoTime()
-                if (now >= nextCheck) {
+                if (now >= deadline) return false
+                if (allowed && (selected.get() != network || !approvalGuard())) {
+                    allowed = false
+                    Diag.record(c, Event.MAILBOX_NETWORK_REVOKED)
+                }
+                if (allowed && now >= nextCheck) {
                     nextCheck = now + 250_000_000L
-                    allowed = selected.get() == network && MailboxEnrollment.scope(c, account) == approvedScope &&
-                        MailboxEnrollment.approved(c, account) == credentials
+                    allowed = selected.get() == network && MailboxEnrollment.approvedSession(c, account) == session
                     if (!allowed) Diag.record(c, Event.MAILBOX_NETWORK_REVOKED)
                 }
-                return allowed
+                return allowed && System.nanoTime() < deadline && selected.get() == network
             }
             if (!stillAllowed()) throw IOException("Mailbox no longer approved")
             Diag.record(c, if (credentials.port == 993) Event.MAILBOX_PORT_IMPLICIT_TLS else Event.MAILBOX_PORT_STARTTLS)
             Diag.record(c, Event.MAILBOX_DNS_ATTEMPTED)
             val addresses = try {
-                network.getAllByName(credentials.host).filter {
-                    !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isMulticastAddress
-                }.distinct().take(3).ifEmpty { throw IOException("Carrier host unavailable") }
+                // Resolve once on the selected SIM. Bound the caller's DNS wait too; if
+                // the platform resolver is still running after cancel, it cannot connect.
+                val executor = Executors.newSingleThreadExecutor()
+                try {
+                    val query = executor.submit<List<java.net.InetAddress>> {
+                        network.getAllByName(credentials.host).toList()
+                    }
+                    val values = try { query.get(minOf(12_000L, remainingMs()), TimeUnit.MILLISECONDS) }
+                    catch (e: TimeoutException) { query.cancel(true); throw IOException("Carrier DNS timed out") }
+                    MailboxTransportRetry.addresses(values).ifEmpty { throw IOException("Carrier host unavailable") }
+                } finally { executor.shutdownNow() }
             } catch (e: Throwable) {
                 Diag.record(c, Event.MAILBOX_DNS_FAILED); throw e
             }
             Diag.record(c, Event.MAILBOX_DNS_OK)
-            var connected: Socket? = null
-            // Only retry TCP failures, before any IMAP command or login. Each address is
-            // resolved from the same explicitly approved hostname on the selected SIM.
-            for (address in addresses) {
-                if (!stillAllowed()) throw IOException("Mailbox no longer approved")
-                val attempt = network.socketFactory.createSocket()
+            if (addresses.any { it is Inet4Address }) Diag.record(c, Event.MAILBOX_DNS_IPV4)
+            if (addresses.any { it is Inet6Address }) Diag.record(c, Event.MAILBOX_DNS_IPV6)
+            val client = MailboxTransportRetry.connect(addresses, deadline, ::stillAllowed, { signal ->
+                Diag.record(c, when (signal) {
+                    MailboxTransportRetry.Signal.ATTEMPT_IPV4 -> Event.MAILBOX_ATTEMPT_IPV4
+                    MailboxTransportRetry.Signal.ATTEMPT_IPV6 -> Event.MAILBOX_ATTEMPT_IPV6
+                    MailboxTransportRetry.Signal.RETRY_ADDRESS -> Event.MAILBOX_RETRY_ADDRESS
+                    MailboxTransportRetry.Signal.RETRY_STARTTLS_FIRST -> Event.MAILBOX_RETRY_STARTTLS_FIRST
+                    MailboxTransportRetry.Signal.DEADLINE -> Event.MAILBOX_OPERATION_DEADLINE
+                })
+            }) { address, startTlsFirst ->
+                val attempt = try { network.socketFactory.createSocket() }
+                catch (_: IOException) {
+                    Diag.record(c, Event.MAILBOX_TCP_FAILED)
+                    throw MailboxTransportRetry.TcpFailure()
+                }
+                activeSocket.set(attempt)
                 Diag.record(c, Event.MAILBOX_TCP_ATTEMPTED)
                 try {
-                    attempt.connect(InetSocketAddress(address, credentials.port), 10_000)
-                    connected = attempt
+                    if (!stillAllowed()) throw IOException("Mailbox no longer approved")
+                    attempt.connect(InetSocketAddress(address, credentials.port), minOf(10_000L, remainingMs()).toInt())
                     Diag.record(c, Event.MAILBOX_TCP_OK)
-                    break
                 } catch (e: IOException) {
                     runCatching { attempt.close() }
                     if (e is SocketTimeoutException) Diag.record(c, Event.MAILBOX_TCP_TIMEOUT)
                     Diag.record(c, Event.MAILBOX_TCP_FAILED)
+                    throw MailboxTransportRetry.TcpFailure()
                 }
-            }
-            val socket = connected ?: throw IOException("Carrier connection unavailable")
-            socket.use {
-                return BoundedImap.connect(it, credentials, writeMode, { signal ->
+                BoundedImap.connect(attempt, credentials, writeMode, { signal ->
                     Diag.record(c, when (signal) {
                         BoundedImap.Signal.GREETING_ATTEMPTED -> Event.MAILBOX_GREETING_ATTEMPTED
                         BoundedImap.Signal.GREETING_OK -> Event.MAILBOX_GREETING_OK
@@ -105,6 +145,22 @@ internal object MailboxNetwork {
                         BoundedImap.Signal.CAPABILITY_ATTEMPTED -> Event.MAILBOX_CAPABILITY_ATTEMPTED
                         BoundedImap.Signal.CAPABILITY_OK -> Event.MAILBOX_CAPABILITY_OK
                         BoundedImap.Signal.CAPABILITY_FAILED -> Event.MAILBOX_CAPABILITY_FAILED
+                        BoundedImap.Signal.GREETING_CAPABILITY -> Event.MAILBOX_GREETING_CAPABILITY
+                        BoundedImap.Signal.GREETING_STARTTLS -> Event.MAILBOX_GREETING_STARTTLS
+                        BoundedImap.Signal.GREETING_NO_CAPABILITY -> Event.MAILBOX_GREETING_NO_CAPABILITY
+                        BoundedImap.Signal.GREETING_NO_STARTTLS -> Event.MAILBOX_GREETING_NO_STARTTLS
+                        BoundedImap.Signal.STARTTLS_FIRST_RETRY -> Event.MAILBOX_STARTTLS_FIRST_RETRY
+                        BoundedImap.Signal.SOCKET_WRITE_FAILED -> Event.MAILBOX_SOCKET_WRITE_FAILED
+                        BoundedImap.Signal.SOCKET_FLUSH_FAILED -> Event.MAILBOX_SOCKET_FLUSH_FAILED
+                        BoundedImap.Signal.SOCKET_READ_FAILED -> Event.MAILBOX_SOCKET_READ_FAILED
+                        BoundedImap.Signal.SOCKET_TIMEOUT_SETUP_FAILED -> Event.MAILBOX_SOCKET_TIMEOUT_SETUP_FAILED
+                        BoundedImap.Signal.SOCKET_RESET -> Event.MAILBOX_SOCKET_RESET
+                        BoundedImap.Signal.SOCKET_PIPE -> Event.MAILBOX_SOCKET_PIPE
+                        BoundedImap.Signal.SOCKET_CLOSED -> Event.MAILBOX_SOCKET_CLOSED
+                        BoundedImap.Signal.SOCKET_OTHER -> Event.MAILBOX_SOCKET_OTHER
+                        BoundedImap.Signal.GREETING_TO_SEND_LT_250MS -> Event.MAILBOX_GREETING_TO_SEND_LT_250MS
+                        BoundedImap.Signal.GREETING_TO_SEND_LT_1000MS -> Event.MAILBOX_GREETING_TO_SEND_LT_1000MS
+                        BoundedImap.Signal.GREETING_TO_SEND_GE_1000MS -> Event.MAILBOX_GREETING_TO_SEND_GE_1000MS
                         BoundedImap.Signal.STARTTLS_ATTEMPTED -> Event.MAILBOX_STARTTLS_ATTEMPTED
                         BoundedImap.Signal.STARTTLS_OK -> Event.MAILBOX_STARTTLS_OK
                         BoundedImap.Signal.STARTTLS_FAILED -> Event.MAILBOX_STARTTLS_FAILED
@@ -128,12 +184,16 @@ internal object MailboxNetwork {
                         BoundedImap.Signal.OPEN_OK -> Event.MAILBOX_OPEN_OK
                         BoundedImap.Signal.IMAP_FAILED -> Event.MAILBOX_IMAP_FAILED
                     })
-                }, ::stillAllowed).use(block)
+                }, deadline, startTlsFirst, ::stillAllowed)
             }
-        } catch (e: Throwable) {
+            return client.use(block)
+        } catch (e: Exception) {
             Diag.record(c, Event.MAILBOX_NETWORK_FAILED)
-            throw e
+            throw IOException("Carrier mailbox operation failed")
         } finally {
+            watchdog.cancel(false)
+            scheduler.shutdownNow()
+            runCatching { activeSocket.getAndSet(null)?.close() }
             runCatching { manager.unregisterNetworkCallback(callback) }
         }
     }

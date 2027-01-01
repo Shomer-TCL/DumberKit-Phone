@@ -262,3 +262,44 @@ verified rspauth and empty final response. Ambiguous repeated realms,
 unsupported charset/auth-conf, malformed challenges fail closed rather than
 guess. Synthetic real TLS fixture returns stock metadata fields out of order,
 with BODYSTRUCTURE after header literal, and validates the actual audio fetch.
+
+
+## 0.1.28 physical transport recovery
+
+Actual 0.1.27 handset accumulated three successful DNS/TCP/greeting attempts
+but CAPABILITY still failed before any encryption or authentication. The new
+fixed diagnostic identified SocketException, not a protocol rejection or
+read timeout; the server's response content is unknown. Stock GcsDialer
+MailTransport.open creates a selected-network socket, uses the same DNS
+function, 10-second TCP connect, 60-second read and decimal command tags.
+Stock VvmNetworkRequestCallback requests capability INTERNET (12) and the
+selected cellular subscription for its VVM3 profile. The actual Verizon block
+of the stock binary XML has no SSL-port override (a different carrier does).
+No evidence supports arbitrary alternate server, APN, network or port.
+
+RFC 3501 7.2.1 permits using an explicit greeting CAPABILITY response code.
+If STARTTLS is present, perform it directly, otherwise request CAPABILITY.
+After standard attempts fail at a socket/EOF/timeout before TLS, retry the
+same already approved hostname/port across at most three resolved addresses,
+including an alternate address family if present. One extra STARTTLS-first
+connection is allowed only on an address that actually greeted and then
+failed during the clear CAPABILITY transport exchange. No retry after a
+protocol rejection, initial certificate/TLS attempt, or auth attempt. No
+credentials until verified TLS and fresh post-TLS CAPABILITY. No insecure
+LOGIN, port substitution, automatic subscription, or pin changes.
+
+One monotonic 90-second deadline covers selected-SIM acquisition, bounded
+DNS wait, all connect attempts and mailbox commands. A timer closes the active
+socket on expiry; the resolver job cannot make a downstream connection.
+Immediate approval-scope/host checks and network-loss socket closure preserve
+revocation; periodic account/SIM/Keystore revalidation uses one consistent
+approval snapshot rather than duplicate decrypts. Diagnostics export fixed
+event categories for address family, greeting capability, write/flush/read/
+timeout setup, reset/pipe/closed/other and coarse first-command timing only
+(no DNS names, IP addresses, replies, exception messages or credentials).
+
+Host fixtures reproduce the exact greeting/reset and EOF boundaries then
+complete a second connection through verified TLS, SASL or LOGIN, UID list,
+metadata and audio. CI requires these and existing negative-certificate
+and UIDPLUS tests to actually execute. Real carrier TCP behavior and genuine
+certificate/credential acceptance remain a physical-device validation.

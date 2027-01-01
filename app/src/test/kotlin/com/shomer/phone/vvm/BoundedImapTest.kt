@@ -162,7 +162,7 @@ class BoundedImapTest {
                         input.readLine()?.let { observed.add(it) }
                     }
                 }
-                assertThrows(java.io.IOException::class.java) {
+                val failure = assertThrows(BoundedImap.OpenFailure::class.java) {
                     BoundedImap.connect(Socket(java.net.InetAddress.getLoopbackAddress(), server.localPort),
                         VvmMailboxPolicy.Credentials("fixture.imsvm.com", 143, "test", "secret"),
                         diagnostic = { signals.add(it) }) { true }
@@ -171,6 +171,10 @@ class BoundedImapTest {
                 assertFalse(worker.isAlive)
                 assertEquals(listOf("1 CAPABILITY"), observed)
                 assertTrue(signals.contains(expected))
+                assertEquals(if (expected == BoundedImap.Signal.IMAP_RESPONSE_EOF) BoundedImap.Retry.CAPABILITY_TRANSPORT
+                    else BoundedImap.Retry.NEVER, failure.retry)
+                assertNull(failure.cause)
+                assertFalse(failure.message.orEmpty().contains("sensitive"))
                 assertTrue(signals.contains(BoundedImap.Signal.CAPABILITY_FAILED))
                 assertFalse(BoundedImap.Signal.AUTH_ATTEMPTED in signals)
             }

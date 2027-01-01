@@ -142,7 +142,14 @@ jobs:
             python3 - <<'PYCODE'
           import glob, xml.etree.ElementTree as ET
           required = {"trustedStartTlsMetadataAndAudioWithExactUid", "wrongHostnameCertificateNeverSendsLogin",
-                      "targetedReadAndDeleteWithUidPlus", "noDeleteFlagWithoutUidPlus"}
+                      "targetedReadAndDeleteWithUidPlus", "noDeleteFlagWithoutUidPlus",
+                      "stockDigestMd5OverVerifiedStartTlsListsAndDownloads",
+                      "greetingCapabilitySkipsPlainQueryAndDownloads",
+                      "resetAfterGreetingRetriesStartTlsFirstAndDownloads",
+                      "eofAfterGreetingRetriesStartTlsFirstAndDownloads",
+                      "boundedMixedFamilyAlternationAndOneFallback",
+                      "neverRetryAfterProtocolRejectionTlsOrAuthentication",
+                      "neverRetryOnRevocationOrExpiredBudget", "noStartTlsFallbackWithoutCapabilityTransportFailure"}
           passed = set()
           for name in glob.glob("app/build/test-results/testFossDebugUnitTest/TEST-*.xml"):
               for case in ET.parse(name).getroot().findall("testcase"):
@@ -150,7 +157,7 @@ jobs:
                       assert case.find("skipped") is None and case.find("failure") is None and case.find("error") is None
                       passed.add(case.get("name"))
           assert passed == required, (passed, required)
-          print("All four required synthetic TLS tests actually ran and passed")
+          print("All required synthetic VVM transport/TLS tests actually ran and passed")
           PYCODE
           fi
       - name: Save dependency cache from successful trusted build

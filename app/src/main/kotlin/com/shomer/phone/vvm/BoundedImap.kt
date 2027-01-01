@@ -29,6 +29,15 @@ internal class BoundedImap private constructor(
     private var encrypted = false
     private var writable = false
     private var uidPlus = false
+    private var clearCapability = false
+    private var tlsStarted = false
+    private var greetingNanos = 0L
+
+    enum class Retry { NEVER, PRE_TLS_TRANSPORT, CAPABILITY_TRANSPORT }
+    /** Fixed classification only; no host, address, server response or original exception. */
+    class OpenFailure(val retry: Retry) : IOException("Secure mailbox could not be opened")
+    private class WireFailure : IOException("IMAP wire ended")
+    private enum class WireStage { WRITE, FLUSH, READ, TIMEOUT }
 
     enum class Signal {
         GREETING_ATTEMPTED, GREETING_OK, GREETING_FAILED,
@@ -36,6 +45,10 @@ internal class BoundedImap private constructor(
         STARTTLS_ATTEMPTED, STARTTLS_OK, STARTTLS_FAILED, READ_TIMEOUT,
         IMAP_RESPONSE_NO, IMAP_RESPONSE_BAD, IMAP_RESPONSE_BYE, IMAP_RESPONSE_EOF,
         IMAP_RESPONSE_INVALID, IMAP_RESPONSE_WRONG_TAG, IMAP_CAPABILITY_EMPTY, IMAP_IO_ERROR,
+        GREETING_CAPABILITY, GREETING_STARTTLS, GREETING_NO_CAPABILITY, GREETING_NO_STARTTLS,
+        STARTTLS_FIRST_RETRY, SOCKET_WRITE_FAILED, SOCKET_FLUSH_FAILED, SOCKET_READ_FAILED, SOCKET_TIMEOUT_SETUP_FAILED,
+        SOCKET_RESET, SOCKET_PIPE, SOCKET_CLOSED, SOCKET_OTHER,
+        GREETING_TO_SEND_LT_250MS, GREETING_TO_SEND_LT_1000MS, GREETING_TO_SEND_GE_1000MS,
         TLS_ATTEMPTED, TLS_OK, TLS_REJECTED, AUTH_ATTEMPTED, AUTH_DIGEST_MD5, AUTH_LOGIN, AUTH_OK, AUTH_REJECTED, OPEN_OK, IMAP_FAILED
     }
     data class Message(val key: VvmMailboxPolicy.MessageKey, val seen: Boolean, val raw: ByteArray)
@@ -49,7 +62,29 @@ internal class BoundedImap private constructor(
 
     private fun protocolFailure(signal: Signal): Nothing {
         diagnostic(signal)
+        if (signal == Signal.IMAP_RESPONSE_EOF) throw WireFailure()
         throw IOException("Invalid or rejected IMAP response")
+    }
+
+    private inline fun <T> wire(stage: WireStage, block: () -> T): T {
+        try { return block() } catch (e: IOException) {
+            diagnostic(when (stage) {
+                WireStage.WRITE -> Signal.SOCKET_WRITE_FAILED
+                WireStage.FLUSH -> Signal.SOCKET_FLUSH_FAILED
+                WireStage.READ -> Signal.SOCKET_READ_FAILED
+                WireStage.TIMEOUT -> Signal.SOCKET_TIMEOUT_SETUP_FAILED
+            })
+            if (e is java.net.SocketException) {
+                val reason = e.message.orEmpty().lowercase(Locale.ROOT)
+                diagnostic(when {
+                    "reset" in reason || "econnreset" in reason -> Signal.SOCKET_RESET
+                    "broken pipe" in reason || "epipe" in reason -> Signal.SOCKET_PIPE
+                    "closed" in reason || "ebadf" in reason -> Signal.SOCKET_CLOSED
+                    else -> Signal.SOCKET_OTHER
+                })
+            }
+            throw e
+        }
     }
 
     private fun line(): String {
@@ -58,10 +93,12 @@ internal class BoundedImap private constructor(
         val out = ByteArrayOutputStream()
         while (out.size() < 16384) {
             checkBudget()
-            val b = input.read()
+            val b = wire(WireStage.READ) { input.read() }
             if (b < 0) protocolFailure(Signal.IMAP_RESPONSE_EOF)
             if (b == 13) {
-                if (input.read() != 10) protocolFailure(Signal.IMAP_RESPONSE_INVALID)
+                val end = wire(WireStage.READ) { input.read() }
+                if (end < 0) protocolFailure(Signal.IMAP_RESPONSE_EOF)
+                if (end != 10) protocolFailure(Signal.IMAP_RESPONSE_INVALID)
                 checkBudget()
                 return out.toString(Charsets.US_ASCII.name())
             }
@@ -73,7 +110,7 @@ internal class BoundedImap private constructor(
 
     private fun setReadDeadline() {
         val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000).coerceAtLeast(1)
-        socket.soTimeout = minOf(remainingMs, READ_TIMEOUT_MS.toLong()).toInt()
+        wire(WireStage.TIMEOUT) { socket.soTimeout = minOf(remainingMs, READ_TIMEOUT_MS.toLong()).toInt() }
     }
 
     private fun literal(length: Int, max: Int): ByteArray {
@@ -83,7 +120,7 @@ internal class BoundedImap private constructor(
         while (position < bytes.size) {
             checkBudget()
             setReadDeadline()
-            val n = input.read(bytes, position, bytes.size - position)
+            val n = wire(WireStage.READ) { input.read(bytes, position, bytes.size - position) }
             if (n <= 0) throw IOException("Incomplete IMAP literal")
             position += n
         }
@@ -94,8 +131,17 @@ internal class BoundedImap private constructor(
         checkBudget()
         // Exact TCL stock ImapConnection.sendCommand uses decimal Integer.toString tags.
         val tag = (++seq).toString()
-        output.write("$tag $command\r\n".toByteArray(Charsets.US_ASCII))
-        output.flush()
+        if (greetingNanos != 0L) {
+            val delay = System.nanoTime() - greetingNanos
+            diagnostic(when {
+                delay < 250_000_000L -> Signal.GREETING_TO_SEND_LT_250MS
+                delay < 1_000_000_000L -> Signal.GREETING_TO_SEND_LT_1000MS
+                else -> Signal.GREETING_TO_SEND_GE_1000MS
+            })
+            greetingNanos = 0
+        }
+        wire(WireStage.WRITE) { output.write("$tag $command\r\n".toByteArray(Charsets.US_ASCII)) }
+        wire(WireStage.FLUSH) { output.flush() }
         val out = ArrayList<Response>()
         while (out.size < 2048) {
             val line = line()
@@ -149,6 +195,7 @@ internal class BoundedImap private constructor(
     }
 
     private fun tls(host: String, port: Int) {
+        tlsStarted = true
         diagnostic(Signal.TLS_ATTEMPTED)
         try {
         checkBudget()
@@ -170,13 +217,22 @@ internal class BoundedImap private constructor(
         }
     }
 
-    private fun greeting() {
+    private fun greeting(): Set<String> {
         diagnostic(Signal.GREETING_ATTEMPTED)
         try {
             val greeting = line()
             if (!(greeting.equals("* OK", true) || greeting.startsWith("* OK ", true)))
                 throw IOException("Mailbox unavailable")
+            greetingNanos = System.nanoTime()
             diagnostic(Signal.GREETING_OK)
+            // RFC 3501 section 7.2.1: capability response code in greeting is authoritative
+            // until security state changes; only fixed categories, never response contents.
+            val caps = Regex("""^\* OK \[CAPABILITY ([^\]]+)\]""", RegexOption.IGNORE_CASE)
+                .find(greeting)?.groupValues?.get(1)?.uppercase(Locale.ROOT)?.split(' ')
+                ?.filter(String::isNotBlank)?.toSet().orEmpty()
+            diagnostic(if (caps.isEmpty()) Signal.GREETING_NO_CAPABILITY else Signal.GREETING_CAPABILITY)
+            if (caps.isNotEmpty()) diagnostic(if ("STARTTLS" in caps) Signal.GREETING_STARTTLS else Signal.GREETING_NO_STARTTLS)
+            return caps
         } catch (e: Throwable) { diagnostic(Signal.GREETING_FAILED); throw e }
     }
 
@@ -191,8 +247,8 @@ internal class BoundedImap private constructor(
         val tag = (++seq).toString()
         fun send(wire: String) {
             checkBudget()
-            output.write((wire + "\r\n").toByteArray(Charsets.US_ASCII))
-            output.flush()
+            this.wire(WireStage.WRITE) { output.write((wire + "\r\n").toByteArray(Charsets.US_ASCII)) }
+            this.wire(WireStage.FLUSH) { output.flush() }
         }
         fun response(): String {
             for (ignored in 0 until 16) {
@@ -220,19 +276,28 @@ internal class BoundedImap private constructor(
             protocolFailure(Signal.IMAP_RESPONSE_INVALID)
     }
 
-    private fun open(credentials: VvmMailboxPolicy.Credentials, writeMode: Boolean) {
+    private fun open(credentials: VvmMailboxPolicy.Credentials, writeMode: Boolean, startTlsFirst: Boolean) {
         val host = VvmMailboxPolicy.approvedHost(credentials.host) ?: throw IOException("Untrusted carrier hostname")
         require(credentials.port == 143 || credentials.port == 993)
         if (credentials.port == 993) {
             tls(host, credentials.port)
             greeting()
         } else {
-            greeting()
-            if ("STARTTLS" !in capabilities()) {
-                diagnostic(Signal.STARTTLS_FAILED)
-                diagnostic(Signal.TLS_REJECTED)
-                throw IOException("Carrier TLS required")
+            val hello = greeting()
+            if (startTlsFirst) diagnostic(Signal.STARTTLS_FIRST_RETRY)
+            if (!startTlsFirst && "STARTTLS" !in hello) {
+                clearCapability = true
+                val caps = capabilities()
+                clearCapability = false
+                if ("STARTTLS" !in caps) {
+                    diagnostic(Signal.STARTTLS_FAILED)
+                    diagnostic(Signal.TLS_REJECTED)
+                    throw IOException("Carrier TLS required")
+                }
             }
+            // In all cases the STARTTLS exchange, certificate validation and fresh
+            // post-TLS CAPABILITY are mandatory before any credential-bearing command.
+            tlsStarted = true
             diagnostic(Signal.STARTTLS_ATTEMPTED)
             try {
                 command("STARTTLS")
@@ -349,17 +414,26 @@ internal class BoundedImap private constructor(
         // Socket is already connected using the selected Android cellular network. Never use a
         // fallback/default network. Certificate validation is independently done by default TLS.
         internal const val READ_TIMEOUT_MS = 60_000
-        private const val OPERATION_TIMEOUT_NS = 90_000_000_000L
-        fun connect(socket: Socket, credentials: VvmMailboxPolicy.Credentials, writeMode: Boolean = false, diagnostic: (Signal) -> Unit = {}, stillAllowed: () -> Boolean): BoundedImap {
-            socket.soTimeout = READ_TIMEOUT_MS
-            val client = BoundedImap(socket, System.nanoTime() + OPERATION_TIMEOUT_NS, stillAllowed, diagnostic)
-            try { client.open(credentials, writeMode); return client } catch (error: Throwable) {
-                client.close()
+        internal const val OPERATION_TIMEOUT_NS = 90_000_000_000L
+        fun connect(socket: Socket, credentials: VvmMailboxPolicy.Credentials, writeMode: Boolean = false,
+                    diagnostic: (Signal) -> Unit = {}, deadlineNanos: Long = System.nanoTime() + OPERATION_TIMEOUT_NS,
+                    startTlsFirst: Boolean = false, stillAllowed: () -> Boolean): BoundedImap {
+            var client: BoundedImap? = null
+            try {
+                client = BoundedImap(socket, deadlineNanos, stillAllowed, diagnostic)
+                client.open(credentials, writeMode, startTlsFirst)
+                return client
+            } catch (error: Throwable) {
+                client?.close() ?: runCatching { socket.close() }
                 if (error is SocketTimeoutException) diagnostic(Signal.READ_TIMEOUT)
                 else if (error is java.net.SocketException) diagnostic(Signal.IMAP_IO_ERROR)
                 diagnostic(Signal.IMAP_FAILED)
-                // Do not expose network exceptions or server content to logs or UI.
-                throw IOException("Secure mailbox could not be opened")
+                val transport = error is SocketTimeoutException || error is java.net.SocketException || error is WireFailure
+                val retry = if (!transport || client?.tlsStarted == true ||
+                    credentials.port != 143 || startTlsFirst || System.nanoTime() >= deadlineNanos || !stillAllowed()) Retry.NEVER
+                    else if (client?.clearCapability == true) Retry.CAPABILITY_TRANSPORT else Retry.PRE_TLS_TRANSPORT
+                // Never expose network exceptions or response content to logs or UI.
+                throw OpenFailure(retry)
             }
         }
     }

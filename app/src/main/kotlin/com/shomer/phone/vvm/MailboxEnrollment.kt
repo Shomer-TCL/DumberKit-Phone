@@ -275,10 +275,30 @@ internal object MailboxEnrollment {
         return approved
     }
 
-    fun scope(c: Context, a: PhoneAccountHandle): String? {
-        if (approved(c, a) == null) return null
-        return prefs(c).getString("${tag(a)}.scope", null)?.takeIf { Regex("[a-f0-9]{32}").matches(it) }
+    // One synchronized snapshot avoids decrypting and checking subscriber/account twice on
+    // every network safety checkpoint. All enrollment mutations use the same object monitor.
+    internal data class ApprovedSession(val credentials: VvmMailboxPolicy.Credentials, val scope: String) {
+        override fun toString() = "ApprovedSession(redacted)"
     }
+
+    @Synchronized
+    fun approvedSession(c: Context, a: PhoneAccountHandle): ApprovedSession? {
+        val credentials = approved(c, a) ?: return null
+        val scope = prefs(c).getString("${tag(a)}.scope", null)
+            ?.takeIf { Regex("[a-f0-9]{32}").matches(it) } ?: return null
+        return ApprovedSession(credentials, scope)
+    }
+
+    // A scope changes on every credential save and is removed with approval on forget/recheck.
+    // Immediate cheap revocation check between more expensive account/Keystore validations.
+    fun approvalGuard(c: Context, a: PhoneAccountHandle, session: ApprovedSession): () -> Boolean {
+        val t = tag(a)
+        val p = prefs(c)
+        return { p.getString("$t.scope", null) == session.scope &&
+            p.getString("$t.approved", null) == session.credentials.host }
+    }
+
+    fun scope(c: Context, a: PhoneAccountHandle): String? = approvedSession(c, a)?.scope
 
     fun approved(c: Context, a: PhoneAccountHandle): VvmMailboxPolicy.Credentials? {
         val v = load(c, a) ?: return null
