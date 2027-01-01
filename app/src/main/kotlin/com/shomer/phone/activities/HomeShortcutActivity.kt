@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import com.shomer.phone.helpers.HomeHoldHandoff
+import com.shomer.phone.helpers.PhoneTaskScreens
 import com.shomer.phone.helpers.toggleRingerVibrate
 
 /**
@@ -26,7 +27,12 @@ class HomeShortcutActivity : Activity() {
                         runCatching {
                             startActivity(Intent(this, DialpadActivity::class.java).apply {
                                 putExtra(HomeHoldHandoff.EXTRA_TOKEN, token)
-                                if (canReorderDialpad(this@HomeShortcutActivity)) addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                if (canReorderDialpad(this@HomeShortcutActivity)) {
+                                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                    PhoneTaskScreens.offerStandalone(this@HomeShortcutActivity, this@HomeShortcutActivity.intent)?.let {
+                                        putExtra(PhoneTaskScreens.EXTRA_STANDALONE_DIAL, it)
+                                    }
+                                }
                             })
                         }
                     }

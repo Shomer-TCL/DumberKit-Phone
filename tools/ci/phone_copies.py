@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 from android_smoke import (PACKAGE, adb, shell, key, back_home, wait_for_resumed,
                            resumed_activity, wait_for_default_dialer, wait_until,
-                           has_number, shows, number_field, snapshot, CALLER,
+                           has_number, shows, number_field, snapshot, CALLER, home_package,
                            wait_for_call_screen, end_incoming, dump_screen, DUMP_PATH, default_dialer, resource, bounds)
 
 MAIN = "MainActivity"
@@ -432,9 +432,9 @@ def abandoned_submenus_and_call_tasks():
     # Open the same Settings sub-screen again through the actual private component.
     start("-n", PACKAGE + "/" + ROOT + "VoicemailDiagnosticsActivity", root=True)
     wait_top({"VoicemailDiagnosticsActivity"})
-    start("-a", "android.intent.action.DIAL", "-d", "tel:7", "-p", PACKAGE)
+    start("-a", "android.intent.action.DIAL", "-d", "tel:7", "-f", "0x10000000", "-p", PACKAGE)
     wait_top({DIAL})
-    assert_number("fresh DIAL above Settings", "7")
+    assert_number("fresh standalone DIAL above Settings", "7")
     records = distinct()
     own = next(names for names in records.values() if DIAL in names)
     assert SETTINGS not in own and "VoicemailDiagnosticsActivity" not in own, records
@@ -447,11 +447,77 @@ def abandoned_submenus_and_call_tasks():
         wait_top({DIAL})
         wait_until("no obsolete call task", lambda _: all(CALL not in names for names in tasks().values()))
     key("BACK")
-    wait_top({MAIN})
-    assert all(not any(x in names for x in (DIAL, SETTINGS, CALL, "VoicemailDiagnosticsActivity"))
+    wait_for_resumed("standalone keypad returns to Home, not abandoned Phone", home_package() + "/")
+    assert all(not any(x in names for x in (MAIN, DIAL, SETTINGS, CALL, "VoicemailDiagnosticsActivity"))
                for names in tasks().values()), tasks()
     shot("fresh-entry-no-abandoned-submenus-after-calls")
     print("PASS: repeated calls leave one ordinary root; fresh DIAL retires abandoned Settings and diagnostics", flush=True)
+
+
+
+def home_digit_after_end():
+    """Exact launcher source 0.1.17: ACTION_DIAL tel:digit + package + NEW_TASK.
+    End is a task background transition, not force-stop or process kill."""
+    setting = shell("settings", "get", "system", "end_button_behavior").strip()
+    try:
+        # Android's emulator may map End to Sleep instead of Home. Use the phone-like
+        # policy configuration; if the AOSP target does not support it, use identical
+        # HOME background transition and assert the actual Home surface before DIAL.
+        shell("settings", "put", "system", "end_button_behavior", "1")
+        for nested in (False, True):
+            reset()
+            enter("icon")
+            # Deliberate Recents -> keypad -> empty Back still returns to Recents.
+            key("5")
+            assert_number("internal Recents keypad", "5")
+            key("BACK")
+            blank_entry("internal cleared keypad")
+            key("BACK")
+            wait_top({MAIN})
+            if nested:
+                start("-a", "android.intent.action.APPLICATION_PREFERENCES", "-p", PACKAGE)
+                wait_top({SETTINGS})
+                start("-n", PACKAGE + "/" + ROOT + "VoicemailDiagnosticsActivity", root=True)
+                wait_top({"VoicemailDiagnosticsActivity"})
+            pid = shell("pidof", PACKAGE).strip()
+            assert pid
+            key("ENDCALL")
+            try:
+                wait_for_resumed("End exits Phone to Home", home_package() + "/", seconds=4)
+            except AssertionError:
+                print("Emulator End policy differs from TCL; exercising the same actual Home transition", flush=True)
+                back_home()
+            # This is the exact flags/action/data of the real Shomer Home digit entry.
+            start("-a", "android.intent.action.DIAL", "-d", "tel:6", "-f", "0x10000000", "-p", PACKAGE)
+            assert_number("new Home digit keypad", "6")
+            key("BACK")
+            blank_entry("Home digit cleared")
+            key("BACK")
+            wait_for_resumed("empty Back returns to Home", home_package() + "/")
+            assert all(not any(x in names for x in (MAIN, DIAL, SETTINGS, "VoicemailDiagnosticsActivity"))
+                       for names in tasks().values()), tasks()
+            assert shell("pidof", PACKAGE).strip() == pid, "Navigation must preserve warm Phone process"
+            shot("home-digit-after-end-" + ("nested" if nested else "recents"))
+            enter("icon")
+            wait_top({MAIN})
+        # A dead stopped Main record is not allowed to reappear beneath a fresh keypad.
+        reset()
+        enter("icon")
+        kill_background()
+        start("-a", "android.intent.action.DIAL", "-d", "tel:6", "-f", "0x10000000", "-p", PACKAGE)
+        assert_number("standalone digit with process-dead Main", "6")
+        key("BACK")
+        blank_entry("clear process-dead Main case")
+        key("BACK")
+        wait_for_resumed("Back after process death returns Home", home_package() + "/")
+        enter("icon")
+        wait_top({MAIN})
+        print("PASS: Recents/nested > End/Home > standalone digit > clear > Back returns Home; internal Back and warm process preserved", flush=True)
+    finally:
+        if setting == "null":
+            shell("settings", "delete", "system", "end_button_behavior")
+        else:
+            shell("settings", "put", "system", "end_button_behavior", setting)
 
 
 def main():
@@ -479,6 +545,7 @@ def main():
         external_back()
         cross_task_duplicate_entry()
         abandoned_submenus_and_call_tasks()
+        home_digit_after_end()
         verify_orders()
     except Exception:
         evidence("preflight-or-suite-failed")

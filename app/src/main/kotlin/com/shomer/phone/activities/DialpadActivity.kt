@@ -116,6 +116,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     private var number = ""
     private var addCallSession = false
+    private var independentEntry = false
     private var homeShortcutDialog: android.app.Dialog? = null
     private var entryGeneration = 0L
     private var draftRevision = 0L
@@ -360,13 +361,17 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         // An add-call keypad is deliberately transient and does not consume an ordinary keypad.
         if (!addCallSession) closePreviousKeypads()
         if (savedInstanceState == null) {
-            if (!addCallSession) PhoneTaskScreens.primaryEntered(this, retireKeypads = false)
+            if (!addCallSession) {
+                independentEntry = canReorderDialpad(this) && PhoneTaskScreens.consumeStandalone(this, intent)
+                PhoneTaskScreens.primaryEntered(this, retireKeypads = false)
+            }
             applyDialEntry()
         } else {
             // Retention is same-process, same-screen configuration change only: no persisted number
             // and no replay of either a stale intent prefill or a held-key gesture after process death.
             @Suppress("DEPRECATION")
             number = (lastCustomNonConfigurationInstance as? String).orEmpty()
+            independentEntry = savedInstanceState.getBoolean(STATE_INDEPENDENT_ENTRY)
         }
 
         showNumber()
@@ -390,6 +395,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     override fun onSaveInstanceState(outState: Bundle) {
         // Only session type is saved. Number text never survives actual process death.
         outState.putBoolean(STATE_ADD_CALL, addCallSession)
+        outState.putBoolean(STATE_INDEPENDENT_ENTRY, independentEntry)
         super.onSaveInstanceState(outState)
     }
 
@@ -469,6 +475,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         setIntent(intent)
         if (!addCallSession) {
             closePreviousKeypads()
+            independentEntry = canReorderDialpad(this) && PhoneTaskScreens.consumeStandalone(this, intent)
             PhoneTaskScreens.primaryEntered(this, retireKeypads = false)
         }
         applyDialEntry()
@@ -739,6 +746,10 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
                     if (number.isEmpty() || (callStarted && keyCode == KeyEvent.KEYCODE_BACK)) {
                         // Explicit Back can leave the accepted call safely;
                         // it does not cancel or repeat Telecom placement.
+                        // A process-dead Main record may still be below this standalone keypad.
+                        // Do not surface it; only background a confirmed own Main-rooted task.
+                        if (independentEntry && !addCallSession && !callStarted && canReorderDialpad(this) &&
+                            PhoneTaskScreens.ownMainRoot(this)) moveTaskToBack(true)
                         finish()
                     } else {
                         setNumber(number.dropLast(1))
@@ -1563,5 +1574,6 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     private companion object {
         const val VIEW_NUMBER_ID = 1
         const val STATE_ADD_CALL = "dial_add_call"
+        const val STATE_INDEPENDENT_ENTRY = "dial_independent_entry"
     }
 }

@@ -1,6 +1,9 @@
 package com.shomer.phone.helpers
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.Intent
+import android.os.SystemClock
 import android.os.Bundle
 import java.util.UUID
 import com.shomer.phone.activities.DialpadActivity
@@ -17,6 +20,49 @@ import com.shomer.phone.activities.VoicemailDiagnosticsActivity
 internal object PhoneTaskScreens {
     private val live = mutableListOf<Activity>()
     private val entryEpochs = mutableMapOf<Activity, String>()
+    const val EXTRA_STANDALONE_DIAL = "com.shomer.phone.extra.INTERNAL_STANDALONE_DIAL"
+    private data class Standalone(val task: Int, val token: String, val expires: Long)
+    private var pendingStandalone: Standalone? = null
+
+    /** A NEW_TASK request from Home gets its own independent Phone entry. Only a verified
+     * Main-rooted Phone task qualifies: never move or remove an external caller's task. */
+    fun ownMainRoot(a: Activity): Boolean = runCatching {
+        val manager = a.getSystemService(ActivityManager::class.java) ?: return@runCatching false
+        val base = manager.appTasks.map { it.taskInfo }.singleOrNull { it.taskId == a.taskId }?.baseActivity
+            ?: return@runCatching false
+        if (base.packageName != a.packageName) return@runCatching false
+        if (base.className == MainActivity::class.java.name) return@runCatching true
+        a.packageManager.getActivityInfo(base, 0).targetActivity == MainActivity::class.java.name
+    }.getOrDefault(false)
+
+    fun retireOwnMain(a: Activity): Boolean {
+        val mains = other(a).filterIsInstance<MainActivity>().filter { it.taskId == a.taskId && it.isTaskRoot }
+        if (mains.isEmpty() && !ownMainRoot(a)) return false
+        // Finish only the obsolete Phone root. Search and call-log indexes are process-owned.
+        mains.forEach { it.finish() }
+        return true
+    }
+
+    /** A transient public entry passes only an internal, one-shot task-bound handoff. */
+    fun offerStandalone(a: Activity, incoming: Intent): String? {
+        if (incoming.flags and Intent.FLAG_ACTIVITY_NEW_TASK == 0) return null
+        return UUID.randomUUID().toString().also {
+            pendingStandalone = Standalone(a.taskId, it, SystemClock.uptimeMillis() + 5_000)
+        }
+    }
+
+    fun consumeStandalone(a: Activity, intent: Intent): Boolean {
+        val supplied = intent.getStringExtra(EXTRA_STANDALONE_DIAL)
+        intent.removeExtra(EXTRA_STANDALONE_DIAL)
+        val pending = pendingStandalone
+        if (supplied != null && pending?.token == supplied) {
+            pendingStandalone = null
+            return pending.task == a.taskId && SystemClock.uptimeMillis() <= pending.expires && retireOwnMain(a)
+        }
+        // Legacy explicit DialpadActivity callers may also enter directly with NEW_TASK.
+        return intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0 && retireOwnMain(a)
+    }
+
     private const val STATE_EPOCH = "phone.navigation.epoch"
 
     /** Android can retain stopped Activity records across process death. Persist a bounded
