@@ -25,7 +25,7 @@ internal object LegacyVvmPolicy {
     }
 
     /** Only named categories; never expose actual prefix, trigger, count, or message body. */
-    enum class Grammar { SYNC_NM, SYNC_MBU, SYNC_OTHER, MBOXUPDATE, STATUS, OTHER, MISSING }
+    enum class Grammar { SYNC_NM, SYNC_MBU, SYNC_OTHER, MBOXUPDATE, STATUS, UNRECOGNIZED, OTHER, MISSING }
     fun grammar(event: String?, trigger: String?): Grammar = when (event) {
         "SYNC" -> when (trigger) {
             "NM" -> Grammar.SYNC_NM
@@ -34,6 +34,7 @@ internal object LegacyVvmPolicy {
         }
         "MBOXUPDATE" -> Grammar.MBOXUPDATE
         "STATUS" -> Grammar.STATUS
+        "UNRECOGNIZED" -> Grammar.UNRECOGNIZED
         null, "" -> Grammar.MISSING
         else -> Grammar.OTHER
     }

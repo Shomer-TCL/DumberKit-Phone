@@ -55,6 +55,26 @@ class CarrierVoicemailFixtureReceiver : BroadcastReceiver() {
                     check(Diag.count(context, Event.RECEIVER_ARRIVED) == 1)
                     check(Diag.count(context, Event.ACCOUNT_NOT_REGISTERED) == 1)
                 }
+                "vvm_reason_categories" -> {
+                    val privateValue = "fixture-raw-secret-field"
+                    check(LegacyVvm.classifyAndCount(context, "SYNC", "NM", "2", null) == 2)
+                    check(LegacyVvm.classifyAndCount(context, "SYNC", "MBU", "0", null) == 0)
+                    check(LegacyVvm.classifyAndCount(context, "SYNC", "MBU", null, null) == null)
+                    check(LegacyVvm.classifyAndCount(context, "SYNC", "MBU", privateValue, null) == null)
+                    check(LegacyVvm.classifyAndCount(context, "MBOXUPDATE", null, null, "0") == 0)
+                    check(LegacyVvm.classifyAndCount(context, "STATUS", privateValue, "0", "0") == null)
+                    check(LegacyVvm.classifyAndCount(context, "UNRECOGNIZED", privateValue, "0", "0") == null)
+                    check(LegacyVvm.classifyAndCount(context, privateValue, privateValue, privateValue, privateValue) == null)
+                    check(!Diag.evidence(context).contains(privateValue))
+                    check(Diag.count(context, Event.VVM_GRAMMAR_SYNC_NM) == 1)
+                    check(Diag.count(context, Event.VVM_GRAMMAR_SYNC_MBU) == 3)
+                    check(Diag.count(context, Event.VVM_GRAMMAR_MBOXUPDATE) == 1)
+                    check(Diag.count(context, Event.VVM_GRAMMAR_STATUS) == 1)
+                    check(Diag.count(context, Event.VVM_GRAMMAR_UNRECOGNIZED) == 1)
+                    check(Diag.count(context, Event.VVM_GRAMMAR_OTHER) == 1)
+                    check(Diag.count(context, Event.VVM_COUNT_MISSING) == 1)
+                    check(Diag.count(context, Event.VVM_COUNT_INVALID) == 1)
+                }
                 "vvm_sources" -> {
                     val services = context.packageManager.queryIntentServices(
                         Intent("android.telephony.VisualVoicemailService").setPackage(context.packageName), 0)

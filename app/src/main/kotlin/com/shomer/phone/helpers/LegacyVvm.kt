@@ -117,6 +117,27 @@ internal object LegacyVvm {
         return if (vvm != 0 && merged == old) null else merged
     }
 
+    /** Shared production classification/reporting path tested with synthetic values in debug-only QA. */
+    internal fun classifyAndCount(context: Context, event: String?, trigger: String?, syncCount: String?, mailboxCount: String?): Int? {
+        val grammar = LegacyVvmPolicy.grammar(event, trigger)
+        record(context, when (grammar) {
+            LegacyVvmPolicy.Grammar.SYNC_NM -> Event.VVM_GRAMMAR_SYNC_NM
+            LegacyVvmPolicy.Grammar.SYNC_MBU -> Event.VVM_GRAMMAR_SYNC_MBU
+            LegacyVvmPolicy.Grammar.SYNC_OTHER -> Event.VVM_GRAMMAR_SYNC_OTHER
+            LegacyVvmPolicy.Grammar.MBOXUPDATE -> Event.VVM_GRAMMAR_MBOXUPDATE
+            LegacyVvmPolicy.Grammar.STATUS -> Event.VVM_GRAMMAR_STATUS
+            LegacyVvmPolicy.Grammar.UNRECOGNIZED -> Event.VVM_GRAMMAR_UNRECOGNIZED
+            LegacyVvmPolicy.Grammar.OTHER -> Event.VVM_GRAMMAR_OTHER
+            LegacyVvmPolicy.Grammar.MISSING -> Event.VVM_GRAMMAR_MISSING
+    })
+    when (LegacyVvmPolicy.countShape(grammar, syncCount, mailboxCount)) {
+        LegacyVvmPolicy.CountShape.MISSING -> record(context, Event.VVM_COUNT_MISSING)
+        LegacyVvmPolicy.CountShape.INVALID -> record(context, Event.VVM_COUNT_INVALID)
+        else -> Unit
+    }
+    return LegacyVvmPolicy.count(event, trigger, syncCount, mailboxCount)
+    }
+
     fun receive(context: Context, sms: VisualVoicemailSms) {
         record(context, Event.VVM_SMS_RECEIVED)
         runCatching {
@@ -138,22 +159,7 @@ internal object LegacyVvm {
             val trigger = fields.getString("ev")
             val syncCount = fields.getString("c")
             val mailboxCount = fields.getString("m")
-            val grammar = LegacyVvmPolicy.grammar(sms.prefix, trigger)
-            record(context, when (grammar) {
-                LegacyVvmPolicy.Grammar.SYNC_NM -> Event.VVM_GRAMMAR_SYNC_NM
-                LegacyVvmPolicy.Grammar.SYNC_MBU -> Event.VVM_GRAMMAR_SYNC_MBU
-                LegacyVvmPolicy.Grammar.SYNC_OTHER -> Event.VVM_GRAMMAR_SYNC_OTHER
-                LegacyVvmPolicy.Grammar.MBOXUPDATE -> Event.VVM_GRAMMAR_MBOXUPDATE
-                LegacyVvmPolicy.Grammar.STATUS -> Event.VVM_GRAMMAR_STATUS
-                LegacyVvmPolicy.Grammar.OTHER -> Event.VVM_GRAMMAR_OTHER
-                LegacyVvmPolicy.Grammar.MISSING -> Event.VVM_GRAMMAR_MISSING
-            })
-            when (LegacyVvmPolicy.countShape(grammar, syncCount, mailboxCount)) {
-                LegacyVvmPolicy.CountShape.MISSING -> record(context, Event.VVM_COUNT_MISSING)
-                LegacyVvmPolicy.CountShape.INVALID -> record(context, Event.VVM_COUNT_INVALID)
-                else -> Unit
-            }
-            val count = LegacyVvmPolicy.count(sms.prefix, trigger, syncCount, mailboxCount)
+            val count = classifyAndCount(context, sms.prefix, trigger, syncCount, mailboxCount)
             if (count == null) {
                 record(context, Event.VVM_SMS_IGNORED)
                 return

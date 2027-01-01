@@ -9,7 +9,7 @@ from android_smoke import PACKAGE, shell, start, key, shows, wait_until, resourc
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 assert shell("getprop", "ro.build.version.sdk") == "30"
 assert sys.argv[1] in ("debug", "release")
-FILE_PREFIX = "Phone-voicemail-diagnostics-0.1.21"
+FILE_PREFIX = "Phone-voicemail-diagnostics-0.1.22"
 shell("wm", "size", "240x320")
 shell("wm", "density", "160")
 shell("mkdir", "-p", "/sdcard/Download")
@@ -56,7 +56,7 @@ def export():
             report = shell("cat", shlex.quote("/sdcard/Download/" + names[-1])).strip()
             if "Latest 64 event categories" in report: break
         time.sleep(1)
-    for k in ("Phone 0.1.21 voicemail diagnostics", "Phone UI session: open",
+    for k in ("Phone 0.1.22 voicemail diagnostics", "Phone UI session: open",
               "Default dialer role: yes", "Telecom default matches: yes", "READ_PHONE_STATE: yes",
               "Call-capable accounts:", "Voicemail channel:", "Active own voicemail alerts:",
               "Upstream carrier / radio snapshot (read-only)", "Protected VVM callbacks and filter registration are counted below; upstream radio logs unavailable."):
@@ -67,7 +67,10 @@ def export():
             assert k in report, (k, report)
     else:
         assert "Active subscription enumeration:" in report, report
-    assert "fixture-sim" not in report and "content://" not in report, report
+    assert "fixture-sim" not in report and "content://" not in report and "fixture-raw-secret-field" not in report, report
+    for field in ("VVM_GRAMMAR_SYNC_NM", "VVM_GRAMMAR_SYNC_MBU", "VVM_GRAMMAR_MBOXUPDATE", "VVM_GRAMMAR_STATUS",
+                  "VVM_GRAMMAR_UNRECOGNIZED", "VVM_GRAMMAR_OTHER", "VVM_COUNT_MISSING", "VVM_COUNT_INVALID"):
+        assert re.search(r"(?m)^" + field + r": \d+$", report), field
     return report
 
 def count(report, event):
@@ -86,6 +89,14 @@ if sys.argv[1] == "debug":
     assert count(first_report, "RECEIVER_ARRIVED") == 1
     assert count(first_report, "ACCOUNT_NOT_REGISTERED") == 1
     assert count(first_report, "PUBLISH_RETURNED") > 0
+    assert count(first_report, "VVM_GRAMMAR_SYNC_NM") == 1
+    assert count(first_report, "VVM_GRAMMAR_SYNC_MBU") == 3
+    assert count(first_report, "VVM_GRAMMAR_MBOXUPDATE") == 1
+    assert count(first_report, "VVM_GRAMMAR_STATUS") == 1
+    assert count(first_report, "VVM_GRAMMAR_UNRECOGNIZED") == 1
+    assert count(first_report, "VVM_GRAMMAR_OTHER") == 1
+    assert count(first_report, "VVM_COUNT_MISSING") == 1
+    assert count(first_report, "VVM_COUNT_INVALID") == 1
 # Ordinary internal activity transition must not create a new observer or close the session.
 key("SOFT_RIGHT")
 wait_until("settings restored", lambda ui: shows(ui, "Voicemail diagnostics"))
