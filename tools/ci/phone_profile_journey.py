@@ -8,7 +8,7 @@ import sys
 import time
 from android_smoke import (PACKAGE, shell, key, wait_until, resource, snapshot, choose,
                            has_number, shows, add_accountless_contact, content, rows,
-                           quoted, launcher, settle_home, default_dialer, wait_for_default_dialer, highlighted)
+                           quoted, launcher, settle_home, default_dialer, wait_for_default_dialer, bounds)
 
 assert PACKAGE == "com.shomer.phone"
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
@@ -65,15 +65,44 @@ def prepare():
     print("PASS synthetic contacts and call history ready", flush=True)
 
 
+def selected_recent(ui):
+    # A named row's two-line card may exceed highlighted()'s generic 3x
+    # label-height heuristic; assert the actual focused recent holder instead.
+    for label in resource(ui, "item_recents_name"):
+        if label.get("text") != TARGET_NAME or not bounds(label):
+            continue
+        left, top, right, bottom = bounds(label)
+        for holder in resource(ui, "item_recents_holder"):
+            if holder.get("focused") != "true" or not bounds(holder):
+                continue
+            l, t, r, b = bounds(holder)
+            if l <= (left + right) // 2 <= r and t <= (top + bottom) // 2 <= b:
+                return True
+    return False
+
+
 def collect_cycle():
     launch_cold()
     # The first real focused recent row has a known caller. Its OK opens
     # options, never a call; select the read-only number-history action.
-    wait_until("selected named recent call", lambda ui: highlighted(ui, TARGET_NAME))
+    # Main can preserve focus on its toolbar or filter strip after cold start.
+    # MainActivity's actual DOWN transitions are toolbar -> filter -> first row.
+    for direction in ("DPAD_DOWN", "DPAD_UP", "DPAD_DOWN"):
+        for _ in range(7):
+            if selected_recent(snapshot()):
+                break
+            key(direction)
+            time.sleep(.2)
+        else:
+            continue
+        break
+    wait_until("selected named recent call", selected_recent, seconds=8)
     key("DPAD_CENTER")
     wait_until("number history action", lambda ui: shows(ui, "All calls with this number"))
     choose("All calls with this number", steps=18)
-    wait_until("exact number history", lambda ui: resource(ui, "number_history_list"))
+    wait_until("exact three-call number history", lambda ui: resource(ui, "number_history_list")
+               and any(row.get("text", "").startswith("3 calls, talk time")
+                       for row in resource(ui, "number_history_summary")))
     key("BACK")
     wait_until("returned named recent call", lambda ui: resource(ui, "item_recents_name") and shows(ui, TARGET_NAME))
     for _ in range(4):
