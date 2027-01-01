@@ -24,6 +24,21 @@ fun hasSigningVars(): Boolean {
             && providers.environmentVariable("SIGNING_STORE_PASSWORD").orNull != null
 }
 
+// Opt-in diagnostic APK for manual ART profile collection on a wiped AOSP emulator.
+// Same FOSS release classpath/lock and application ID, but not minified or debuggable.
+// Never permit a release keystore or a production packaging task in capture mode.
+val shomerProfileCapture = providers.gradleProperty("shomerProfileCapture").orNull == "true"
+if (shomerProfileCapture) {
+    check(!keystorePropertiesFile.exists() &&
+        listOf("SIGNING_KEY_ALIAS", "SIGNING_KEY_PASSWORD", "SIGNING_STORE_FILE", "SIGNING_STORE_PASSWORD")
+            .none { providers.environmentVariable(it).isPresent }) {
+        "Profile capture must never use production signing material"
+    }
+    check(gradle.startParameter.taskNames == listOf(":app:assembleFossRelease")) {
+        "Profile capture is restricted to :app:assembleFossRelease on a disposable emulator"
+    }
+}
+
 // Pin transitive dependencies for the shipped FOSS variant and its host tests.
 val lockedFossClasspaths = setOf(
     "fossDebugCompileClasspath", "fossDebugRuntimeClasspath",
@@ -37,7 +52,7 @@ configurations.configureEach {
 
 base {
     val versionCode = project.property("VERSION_CODE").toString().toInt()
-    archivesName = "shomer-phone-$versionCode"
+    archivesName = "shomer-phone-$versionCode" + if (shomerProfileCapture) "-PROFILE-CAPTURE-ONLY" else ""
 }
 
 android {
@@ -81,13 +96,16 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = !shomerProfileCapture
+            isShrinkResources = !shomerProfileCapture
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (keystorePropertiesFile.exists() || hasSigningVars()) {
+            if (shomerProfileCapture) {
+                signingConfig = signingConfigs.getByName("debug")
+            } else if (keystorePropertiesFile.exists() || hasSigningVars()) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }

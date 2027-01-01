@@ -3,6 +3,10 @@ name: Android end-to-end checks
 on:
   workflow_dispatch:
     inputs:
+      profile_capture:
+        description: 'Research only: collect observed ART rules on two wiped API30 journeys; not release QA'
+        type: boolean
+        default: false
       retest_vvm_debug_fixture:
         description: 'Retest only corrected VVM debug fixture using exact retained release APK'
         type: boolean
@@ -49,7 +53,7 @@ permissions:
 jobs:
   build:
     name: Build Phone QA APKs and fixtures once
-    if: ${{ !inputs.retest_vvm_debug_fixture && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
+    if: ${{ !inputs.profile_capture && !inputs.retest_vvm_debug_fixture && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -329,7 +333,7 @@ jobs:
     name: Require all planned Phone QA groups
     runs-on: ubuntu-24.04
     needs: [build, android-11]
-    if: ${{ always() && !inputs.retest_vvm_debug_fixture && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
+    if: ${{ !inputs.profile_capture && always() && !inputs.retest_vvm_debug_fixture && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -361,7 +365,7 @@ jobs:
 
   retest-fake-line:
     name: Pinned original APK / fake-line-only retest (not full QA)
-    if: ${{ inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
+    if: ${{ !inputs.profile_capture && inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.retest_pinned_warm_recents }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -440,7 +444,7 @@ jobs:
 
   retest-pinned-companion-focus:
     name: Pinned 5e companion retest / ${{ matrix.group }}
-    if: ${{ !inputs.retest_pinned_warm_recents && (inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only) }}
+    if: ${{ !inputs.profile_capture && !inputs.retest_pinned_warm_recents && (inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -558,7 +562,7 @@ jobs:
 
   all-pinned-companion-focus:
     name: Require exact retained Phone QA evidence
-    if: ${{ always() && !inputs.retest_pinned_warm_recents && (inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only) }}
+    if: ${{ !inputs.profile_capture && always() && !inputs.retest_pinned_warm_recents && (inputs.retest_pinned_companion_focus || inputs.retest_pinned_public_detail_only) }}
     needs: [retest-pinned-companion-focus]
     runs-on: ubuntu-24.04
     steps:
@@ -592,7 +596,7 @@ jobs:
 
   retest-pinned-warm-recents:
     name: Pinned warm Recents smoke retest
-    if: ${{ inputs.retest_pinned_warm_recents && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.features_only && inputs.old_tag == '' }}
+    if: ${{ !inputs.profile_capture && inputs.retest_pinned_warm_recents && !inputs.retest_pinned_fake_line && !inputs.retest_pinned_companion_focus && !inputs.retest_pinned_public_detail_only && !inputs.features_only && inputs.old_tag == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -676,7 +680,7 @@ jobs:
 
   all-pinned-warm-recents:
     name: Require exact retained warm Recents QA evidence
-    if: ${{ always() && inputs.retest_pinned_warm_recents }}
+    if: ${{ !inputs.profile_capture && always() && inputs.retest_pinned_warm_recents }}
     needs: [retest-pinned-warm-recents]
     runs-on: ubuntu-24.04
     steps:
@@ -706,7 +710,7 @@ jobs:
 
   retest-vvm-debug-fixture:
     name: Retest corrected VVM debug fixture with exact retained optimized release (not full QA)
-    if: ${{ inputs.retest_vvm_debug_fixture }}
+    if: ${{ !inputs.profile_capture && inputs.retest_vvm_debug_fixture }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -795,3 +799,129 @@ jobs:
             ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
           retention-days: 7
+
+  profile-capture-build:
+    name: Internal non-minified Phone profile capture APK
+    if: ${{ inputs.profile_capture }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check exact accepted app and research-only diff
+        env:
+          CAPTURE_ONLY: ${{ inputs.profile_capture }}
+        run: |
+          set -euo pipefail
+          test "$CAPTURE_ONLY" = true
+          base=0a5f7fa1b80a812833b8891c202089dc3ec5bf08
+          git merge-base --is-ancestor "$base" HEAD
+          while IFS= read -r path; do
+            case "$path" in
+              app/build.gradle.kts|.github/workflows/android-e2e.yml|tools/ci/android-e2e.sh|tools/ci/phone_profile_capture.sh|tools/ci/phone_profile_journey.py|tools/ci/phone_profile_rules.py|docs/phone-baseline-profile.md) ;;
+              *) echo "Non-capture application delta: $path" >&2; exit 1 ;;
+            esac
+          done < <(git diff --name-only "$base" HEAD)
+          python3 tools/ci/phone_profile_rules.py --self-test
+      - name: Restore pinned dependency downloads
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+          key: shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**') }}
+          restore-keys: |
+            shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk21-gradle9.8.0-agp9.4.1-phone-
+      - name: Build capture only, no production signing and no release APK
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-36' 'platform-tools'
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g -PshomerProfileCapture=true :app:assembleFossRelease
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/foss/release/*.apk)
+          test "${#apks[@]}" = 1
+          out="$RUNNER_TEMP/phone-profile-inputs"
+          mkdir -p "$out" "$RUNNER_TEMP/shomerdump"
+          cp "${apks[0]}" "$out/profile-capture-ONLY.apk"
+          test "$(apkanalyzer manifest debuggable "$out/profile-capture-ONLY.apk")" = false
+          test "$(apkanalyzer manifest application-id "$out/profile-capture-ONLY.apk")" = com.shomer.phone
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "$build_tools/apksigner" verify --print-certs "$out/profile-capture-ONLY.apk" > "$out/capture-signer.txt"
+          grep 'certificate DN:.*CN=Android Debug' "$out/capture-signer.txt"
+          if grep -F '10e9ff9c5eab7e2a12b56eb0a92a012848c3e1953c7ae1a9941cdde2809e3eda' "$out/capture-signer.txt"; then
+            echo "Production signer forbidden" >&2; exit 1
+          fi
+          javac -source 11 -target 11 -nowarn -cp "$ANDROID_HOME/platforms/android-36/android.jar" \
+            -d "$RUNNER_TEMP/shomerdump" tools/ci/ShomerDump.java
+          "$build_tools/d8" --min-api 30 --lib "$ANDROID_HOME/platforms/android-36/android.jar" \
+            --output "$out/shomerdump.jar" "$RUNNER_TEMP/shomerdump/ShomerDump.class"
+          printf '%s\n' "$GITHUB_SHA" > "$out/commit.txt"
+          printf '%s\n' "$GITHUB_RUN_ID" > "$out/run.txt"
+          (cd "$out"; sha256sum profile-capture-ONLY.apk shomerdump.jar commit.txt run.txt capture-signer.txt > SHA256SUMS)
+      - name: Keep capture-only APK and source identity
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phone-profile-capture-only-inputs
+          path: ${{ runner.temp }}/phone-profile-inputs
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  profile-capture-native:
+    name: Observe actual Phone routes twice on disposable Android 11
+    if: ${{ inputs.profile_capture }}
+    needs: profile-capture-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_SERIAL: emulator-5554
+      SHOMER_CHECKS: profile-capture
+      SHOMER_PROFILE_CAPTURE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Put Android tools on PATH
+        run: |
+          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
+            printf '%s\n' "$d" >> "$GITHUB_PATH"
+          done
+          mkdir -p "$HOME/.android/avd"
+          echo "QA_INPUTS=$RUNNER_TEMP/phone-profile-inputs" >> "$GITHUB_ENV"
+          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
+      - name: Use exact capture APK from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name phone-profile-capture-only-inputs --dir "$QA_INPUTS"
+          cd "$QA_INPUTS"
+          test "$(cat commit.txt)" = "$GITHUB_SHA"
+          test "$(cat run.txt)" = "$GITHUB_RUN_ID"
+          sha256sum -c SHA256SUMS
+          cmp SHA256SUMS <(sha256sum profile-capture-ONLY.apk shomerdump.jar commit.txt run.txt capture-signer.txt)
+      - name: Restore exact Android 11 system image
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
+          key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
+      - name: Collect actual stable app-owned rules (not performance or release certification)
+        run: bash tools/ci/android-e2e.sh
+      - name: Retain capture evidence and raw profiles for human review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phone-profile-capture-observed
+          path: |
+            ${{ runner.temp }}/phone-profile-evidence
+            ${{ runner.temp }}/emulator.log
+          retention-days: 7
+          if-no-files-found: warn

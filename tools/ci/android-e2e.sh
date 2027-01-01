@@ -54,6 +54,9 @@ if [[ -n ${QA_INPUTS:-} ]]; then
   adb shell svc wifi disable
   adb push "$QA_INPUTS/shomerdump.jar" /data/local/tmp/shomerdump.jar
   case "${SHOMER_CHECKS:?}" in
+    profile-capture)
+      bash tools/ci/phone_profile_capture.sh
+      ;;
     smoke)
       adb install "$QA_INPUTS/debug.apk"
       python3 tools/ci/android_smoke.py
