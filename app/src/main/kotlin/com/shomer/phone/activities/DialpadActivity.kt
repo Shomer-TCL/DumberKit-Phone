@@ -360,6 +360,7 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         // An add-call keypad is deliberately transient and does not consume an ordinary keypad.
         if (!addCallSession) closePreviousKeypads()
         if (savedInstanceState == null) {
+            if (!addCallSession) PhoneTaskScreens.primaryEntered(this, retireKeypads = false)
             applyDialEntry()
         } else {
             // Retention is same-process, same-screen configuration change only: no persisted number
@@ -466,17 +467,26 @@ class DialpadActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
         cancelKeysAndTone()
         redial.invalidate()
         setIntent(intent)
-        if (!addCallSession) closePreviousKeypads()
+        if (!addCallSession) {
+            closePreviousKeypads()
+            PhoneTaskScreens.primaryEntered(this, retireKeypads = false)
+        }
         applyDialEntry()
         numberChanged()
     }
 
     private fun closePreviousKeypads() {
         for (previous in PhoneTaskScreens.previous(this).filterIsInstance<DialpadActivity>().asReversed()) {
-            if (previous.addCallSession || previous.callStarted) continue
-            previous.cancelKeysAndTone()
-            previous.finish()
+            previous.retireAbandonedKeypad()
         }
+    }
+
+    /** A new ordinary entry must not resurrect an old keypad on Back. Never retire a
+     * transient add-call screen or a submitted outgoing call's UI handoff. */
+    internal fun retireAbandonedKeypad() {
+        if (addCallSession || callStarted || isFinishing || isDestroyed) return
+        cancelKeysAndTone()
+        finish()
     }
 
     private fun applyDialEntry() {

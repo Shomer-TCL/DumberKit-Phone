@@ -108,11 +108,11 @@ class App : FossifyApp() {
                 }
             }
 
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) { PhoneTaskScreens.created(activity) }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) { PhoneTaskScreens.created(activity, savedInstanceState) }
             override fun onActivityStarted(activity: Activity) {}
             override fun onActivityPaused(activity: Activity) {}
             override fun onActivityStopped(activity: Activity) {}
-            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) { PhoneTaskScreens.saving(activity, outState) }
             override fun onActivityDestroyed(activity: Activity) { PhoneTaskScreens.destroyed(activity) }
         })
     }

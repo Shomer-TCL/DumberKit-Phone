@@ -103,6 +103,7 @@ class SettingsActivity : SimpleActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) com.shomer.phone.helpers.PhoneTaskScreens.settingsEntered(this)
         setContentView(binding.root)
         setupOptionsMenu()
         refreshMenuItems()
@@ -175,6 +176,12 @@ class SettingsActivity : SimpleActivity() {
                 it.setTextColor(getProperPrimaryColor())
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        com.shomer.phone.helpers.PhoneTaskScreens.settingsEntered(this)
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {

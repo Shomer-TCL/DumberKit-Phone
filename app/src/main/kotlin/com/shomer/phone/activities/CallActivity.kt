@@ -80,7 +80,7 @@ class CallActivity : SimpleActivity(), ShomerRecolored {
 
         fun getStartIntent(context: Context, showDialpad: Boolean = false): Intent {
             val openAppIntent = Intent(context, CallActivity::class.java)
-            openAppIntent.flags = Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            openAppIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (showDialpad) openAppIntent.putExtra(EXTRA_DTMF_HELP, true)
             return openAppIntent
         }
@@ -162,7 +162,7 @@ class CallActivity : SimpleActivity(), ShomerRecolored {
         setContentView(binding.root)
 
         if (CallManager.getPhoneState() == NoCall) {
-            finish()
+            finishEndedCallTask()
             return
         }
 
@@ -1640,11 +1640,18 @@ class CallActivity : SimpleActivity(), ShomerRecolored {
             val marker = presentation.generation
             val finish = Runnable {
                 if (!isDestroyed && isCallEnded && presentation.matches(marker, null, null, null) &&
-                    CallManager.getPrimaryCall() == null) finish()
+                    CallManager.getPrimaryCall() == null) finishEndedCallTask()
             }
             pendingFinish = finish
             callDurationHandler.postDelayed(finish, 3_000L)
-        } else finish()
+        } else finishEndedCallTask()
+    }
+
+    /** CallActivity is the root of the separate incall task; discard its obsolete transient
+     * children on final disconnect only. Never remove a caller's task or a live call screen. */
+    private fun finishEndedCallTask() {
+        if (CallManager.getPrimaryCall() != null) return
+        if (isTaskRoot) finishAndRemoveTask() else finish()
     }
 
     private val callCallback = object : CallManagerListener {

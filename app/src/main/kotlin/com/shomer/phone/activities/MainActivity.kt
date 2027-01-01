@@ -51,6 +51,7 @@ import org.fossify.commons.helpers.*
 import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.phone.BuildConfig
+import com.shomer.phone.helpers.PhoneTaskScreens
 import com.shomer.phone.R
 import com.shomer.phone.theme.shomerLook
 import com.shomer.phone.adapters.ContactsAdapter
@@ -198,6 +199,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) PhoneTaskScreens.primaryEntered(this, retireKeypads = canReorderDialpad(this))
         setContentView(binding.root)
         appLaunched(BuildConfig.APPLICATION_ID)
         setupToolbar()
@@ -1494,6 +1496,7 @@ class MainActivity : SimpleActivity(), ShomerRecolored, MessageKeyTarget {
     /** A new launch intent while the app is open (e.g. the missed call notification) lands on the call history too. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        PhoneTaskScreens.primaryEntered(this, retireKeypads = canReorderDialpad(this))
         setIntent(intent)
         HistoryViewer.userIsHere()
         if (intent.getBooleanExtra(EXTRA_OPEN_CALL_HISTORY, false)) {

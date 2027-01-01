@@ -420,6 +420,40 @@ def standalone_dial_task_identity():
     print("PASS: standalone task ownership DIAL > icon > DIAL > icon", flush=True)
 
 
+def abandoned_submenus_and_call_tasks():
+    # Keep ordinary caller history, but a fresh keypad entry must not reorder
+    # an old Settings/diagnostic screen under it.
+    reset()
+    enter("icon")
+    key("5")
+    assert_number("new keypad for stack test", "5")
+    start("-a", "android.intent.action.APPLICATION_PREFERENCES", "-p", PACKAGE)
+    wait_top({SETTINGS})
+    # Open the same Settings sub-screen again through the actual private component.
+    start("-n", PACKAGE + "/" + ROOT + "VoicemailDiagnosticsActivity", root=True)
+    wait_top({"VoicemailDiagnosticsActivity"})
+    start("-a", "android.intent.action.DIAL", "-d", "tel:7", "-p", PACKAGE)
+    wait_top({DIAL})
+    assert_number("fresh DIAL above Settings", "7")
+    records = distinct()
+    own = next(names for names in records.values() if DIAL in names)
+    assert SETTINGS not in own and "VoicemailDiagnosticsActivity" not in own, records
+    # Actual incoming emulator call over the fresh keypad must return to the
+    # same ordinary keypad, without another in-call activity on the back stack.
+    for _ in range(2):
+        adb("emu", "gsm", "call", CALLER)
+        wait_for_call_screen("incoming call stack isolation")
+        end_incoming()
+        wait_top({DIAL})
+        wait_until("no obsolete call task", lambda _: all(CALL not in names for names in tasks().values()))
+    key("BACK")
+    wait_top({MAIN})
+    assert all(not any(x in names for x in (DIAL, SETTINGS, CALL, "VoicemailDiagnosticsActivity"))
+               for names in tasks().values()), tasks()
+    shot("fresh-entry-no-abandoned-submenus-after-calls")
+    print("PASS: repeated calls leave one ordinary root; fresh DIAL retires abandoned Settings and diagnostics", flush=True)
+
+
 def main():
     shell("cmd", "role", "add-role-holder", "android.app.role.DIALER", PACKAGE)
     wait_for_default_dialer()
@@ -444,6 +478,7 @@ def main():
         external_role_routes()
         external_back()
         cross_task_duplicate_entry()
+        abandoned_submenus_and_call_tasks()
         verify_orders()
     except Exception:
         evidence("preflight-or-suite-failed")
