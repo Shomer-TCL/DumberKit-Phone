@@ -54,6 +54,11 @@ if [[ -n ${QA_INPUTS:-} ]]; then
   adb shell svc wifi disable
   adb push "$QA_INPUTS/shomerdump.jar" /data/local/tmp/shomerdump.jar
   case "${SHOMER_CHECKS:?}" in
+    profile-benchmark)
+      adb root
+      timeout 60s adb wait-for-device
+      SHOMER_PACKAGE=com.shomer.phone SHOMER_PROFILE_BENCHMARK=1 python3 tools/ci/phone_profile_benchmark.py
+      ;;
     smoke)
       adb install "$QA_INPUTS/debug.apk"
       python3 tools/ci/android_smoke.py

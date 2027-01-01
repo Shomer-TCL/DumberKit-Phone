@@ -3,6 +3,10 @@ name: Android end-to-end checks
 on:
   workflow_dispatch:
     inputs:
+      profile_benchmark:
+        description: 'Add directional Android11 A/B benchmark against exact accepted 0.1.29; only with full QA'
+        type: boolean
+        default: false
       retest_vvm_debug_fixture:
         description: 'Retest only corrected VVM debug fixture using exact retained release APK'
         type: boolean
@@ -66,6 +70,7 @@ jobs:
         id: plan
         env:
           FEATURES_ONLY: ${{ inputs.features_only }}
+          PROFILE_BENCHMARK: ${{ inputs.profile_benchmark }}
           OLD_TAG: ${{ inputs.old_tag }}
         run: |
           python3 - <<'PYCODE'
@@ -73,6 +78,9 @@ jobs:
           groups = ["features-debug", "features-debug-fake-line", "features-release"]
           if os.environ["FEATURES_ONLY"] != "true":
               groups += ["smoke", "missed-dismiss", "missed-dead-process", "missed-history", "copies", "public-details-joint", "message-key", "voicemail"]
+          if os.environ["PROFILE_BENCHMARK"] == "true":
+              assert os.environ["FEATURES_ONLY"] != "true" and not os.environ["OLD_TAG"], "Benchmark requires full exact candidate QA"
+              groups += ["profile-benchmark"]
           if os.environ["OLD_TAG"]:
               assert re.fullmatch(r"v?[0-9]+(?:\.[0-9]+)+", os.environ["OLD_TAG"])
               groups += ["features-old"]
@@ -296,6 +304,35 @@ jobs:
             test "$(cert messages-key-test.apk)" = "$test_cert"
             grep -Fx "test_cert=$test_cert" messages-key-origin.txt
           fi
+      - name: Verify retained accepted baseline APK for A/B only
+        if: matrix.group == 'profile-benchmark'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=0a5f7fa1b80a812833b8891c202089dc3ec5bf08
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53168171076" | jq -e --arg base "$base" '.head_sha==$base and .head_branch=="shulem-phone-vvm-prod029-combined" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18414110361" | jq -e '.expired==false and .digest=="sha256:4be30aa9b22d4788deef5fd449ca4bf127493de1072854b712c6ed6df2b1a47b" and .workflow_run.id==53168171076' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18414110361/zip" > "$RUNNER_TEMP/phone-old.zip"
+          echo "4be30aa9b22d4788deef5fd449ca4bf127493de1072854b712c6ed6df2b1a47b  $RUNNER_TEMP/phone-old.zip" | sha256sum -c -
+          test "$(unzip -p "$RUNNER_TEMP/phone-old.zip" commit.txt)" = "$base"
+          test "$(unzip -p "$RUNNER_TEMP/phone-old.zip" run.txt)" = 53168171076
+          unzip -p "$RUNNER_TEMP/phone-old.zip" release-test.apk > "$QA_INPUTS/baseline-old.apk"
+          cd "$QA_INPUTS"
+          echo "28ca8ee620f72adbddd1af903141f2ebfab65f1bf0519a23264fc37e5e089b00  baseline-old.apk" | sha256sum -c -
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          for apk in baseline-old.apk release-test.apk; do
+            test "$(apkanalyzer manifest debuggable "$apk")" = false
+            test "$(apkanalyzer manifest application-id "$apk")" = com.shomer.phone
+            build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+            "$build_tools/apksigner" verify "$apk"
+            for profile in assets/dexopt/baseline.prof assets/dexopt/baseline.profm; do
+              test "$(unzip -p "$apk" "$profile" | wc -c)" -gt 0
+            done
+          done
+          if cmp -s <(unzip -p baseline-old.apk assets/dexopt/baseline.prof) <(unzip -p release-test.apk assets/dexopt/baseline.prof); then
+            echo "Candidate has not changed packaged profile" >&2; exit 1
+          fi
       - name: Restore immutable Android 11 emulator image
         id: image
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -321,6 +358,7 @@ jobs:
             ${{ runner.temp }}/missed-calls
             ${{ runner.temp }}/phone-features
             ${{ runner.temp }}/phone-copies
+            ${{ runner.temp }}/phone-profile-benchmark
             ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
           retention-days: 7
