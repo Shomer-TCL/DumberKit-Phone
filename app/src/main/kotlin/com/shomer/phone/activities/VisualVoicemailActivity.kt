@@ -67,6 +67,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
         fun matches(message: Voicemail, account: PhoneAccountHandle): Boolean
         fun pending(message: Voicemail): Boolean
         fun valid(message: Voicemail): Boolean
+        fun pin(message: Voicemail): Closeable = Closeable {}
         fun audio(message: Voicemail): android.net.Uri
         fun download(message: Voicemail): Boolean
         fun mark(message: Voicemail, read: Boolean): Boolean
@@ -87,6 +88,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
         override fun matches(message: Voicemail, account: PhoneAccountHandle) = VisualVoicemail.accountMatches(message, account)
         override fun pending(message: Voicemail) = VisualVoicemail.pending(this@VisualVoicemailActivity, message)
         override fun valid(message: Voicemail) = VisualVoicemail.canStillPlay(this@VisualVoicemailActivity, message)
+        override fun pin(message: Voicemail) = VisualVoicemail.pinAudio(this@VisualVoicemailActivity, message)
         override fun audio(message: Voicemail) = message.uriFor(this@VisualVoicemailActivity)
         override fun download(message: Voicemail) = VisualVoicemail.requestDownload(this@VisualVoicemailActivity, message)
         override fun mark(message: Voicemail, read: Boolean) = if (read) VisualVoicemail.markRead(this@VisualVoicemailActivity, message)
@@ -152,7 +154,15 @@ open class VisualVoicemailActivity : SimpleActivity() {
     }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private val palette get() = shomerLook()
-    private val states get() = accounts.map { source.state(it) }
+    private var stateByAccount = emptyMap<PhoneAccountHandle, MailboxSync.Snapshot>()
+    private var hosts = emptyMap<PhoneAccountHandle, String?>()
+    private var pendingIds = emptySet<Long>()
+    private var audioPin: Closeable? = null
+    private val states get() = accounts.mapNotNull { stateByAccount[it] }
+    private fun stateOf(account: PhoneAccountHandle) = stateByAccount[account]?.state
+    private fun releasePin() {runCatching {audioPin?.close()};audioPin=null}
+    private fun ensurePin(row:Voicemail) {if(audioPin==null)audioPin=source.pin(row)}
+
     private fun name(row: Voicemail): String =
         contactSnapshot?.takeIf { PhoneContactsIndex.isCurrent(this, it) && !it.hasPhoneLocalPrivate }
             ?.callers?.name(row.number)?.takeIf { it.isNotBlank() }
@@ -222,7 +232,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
         super.onResume(); active = true; dataGeneration++
         val previousAccounts=accounts
         accounts = source.accounts()
-        if (previousAccounts != accounts) {rows=emptyList();loaded=false;openMessage=null;selectedId=null}
+        if (previousAccounts != accounts) {rows=emptyList();loaded=false;openMessage=null;selectedId=null;stateByAccount=emptyMap();hosts=emptyMap();pendingIds=emptySet()}
         setupAccount = setupAccount?.takeIf { it in accounts } ?: accounts.firstOrNull()
         selectedAccount = selectedAccount?.takeIf { it in accounts }
         listener = source.observe { handler.post { if (active) reload() } }
@@ -235,7 +245,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
         handler.removeCallbacks(ticker); interruptPlayback()
         super.onPause()
     }
-    override fun onDestroy() { handler.removeCallbacksAndMessages(null); player.stop(); super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacksAndMessages(null); player.stop(); releasePin(); super.onDestroy() }
     private fun loadNames() {
         contactSnapshot = PhoneContactsIndex.currentRetainedSnapshot(this)
         PhoneContactsIndex.load(this, this, { active }) { snap ->
@@ -249,28 +259,34 @@ open class VisualVoicemailActivity : SimpleActivity() {
             val now=android.os.SystemClock.uptimeMillis()
             if (now>=nextStateCheck && openMessage==null && !dialogShowing) {
                 nextStateCheck=now+2000
-                if (states!=lastRenderedState) render()
+                if (states.any {it.state==MailboxSync.State.CHECKING} || states.isEmpty()) reload()
             }
             if (CallManager.getPrimaryCall() != null) interruptPlayback()
             handler.postDelayed(this, 500)
         }
     }
     private fun refresh(force: Boolean) {
-        accounts.filter { source.state(it).state in setOf(MailboxSync.State.READY, MailboxSync.State.SYNCING, MailboxSync.State.OFFLINE) }
-            .filter { selectedAccount == null || selectedAccount == it }.forEach { source.refresh(it, force) }
+        // Backend independently verifies approval; request is a no-op for unapproved lines.
+        val eligible = accounts.filter { selectedAccount == null || selectedAccount == it }
+        ensureBackgroundThread { eligible.forEach { source.refresh(it, force) } }
     }
     private fun reload() {
         if (!active) return
         if (reading) { readAgain = true; return }
         reading = true
         val generation = dataGeneration
+        val currentAccounts = accounts.toList()
         ensureBackgroundThread {
             val result = source.load()
+            val sampledStates = currentAccounts.mapNotNull { account -> runCatching { account to source.state(account) }.getOrNull() }.toMap()
+            val sampledHosts = sampledStates.filterValues {it.state==MailboxSync.State.REVIEW_HOST}.keys.associateWith {account -> runCatching {source.host(account)}.getOrNull()}
+            val pending = result.getOrNull().orEmpty().filter { runCatching {source.pending(it)}.getOrDefault(false) }.map {it.id}.toSet()
             runOnUiThread {
                 reading = false
                 if (active && dataGeneration == generation) {
                     loaded = result.isSuccess
                     readFailed = result.isFailure
+                    stateByAccount=sampledStates;hosts=sampledHosts;pendingIds=pending
                     if (result.isSuccess) rows = result.getOrThrow()
                     // The player keeps an immutable identity. Never play a reused row ID.
                     openMessage?.let { old ->
@@ -288,7 +304,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
         }
     }
     private fun stateLine(snapshot: List<MailboxSync.Snapshot>): String {
-        val relevant = if (selectedAccount == null) snapshot else listOf(source.state(selectedAccount!!))
+        val relevant = if (selectedAccount == null) snapshot else listOfNotNull(stateByAccount[selectedAccount!!])
         val last = relevant.mapNotNull { it.lastSyncMs }.maxOrNull()
         val unread = visibleRows.count { !it.isRead }
         val label = when {
@@ -314,9 +330,10 @@ open class VisualVoicemailActivity : SimpleActivity() {
         if (openMessage != null) { drawPlayer(openMessage!!); return }
         title.text = "Visual Voicemail"; left.text = "Options"; center.text = ""; right.text = "Back"
         val snapshot = states; lastRenderedState = snapshot
+        if (snapshot.isEmpty() && accounts.isNotEmpty()) {empty("Loading messages…","Checking mailbox status.");return}
         visibleRows = rows.filter { selectedAccount == null || source.matches(it, selectedAccount!!) }.filter { !unheardOnly || !it.isRead }
         val account = setupAccount
-        val state = account?.let { source.state(it).state }
+        val state = account?.let(::stateOf)
         val connected = snapshot.any { it.state in setOf(MailboxSync.State.READY, MailboxSync.State.SYNCING, MailboxSync.State.OFFLINE) }
         if ((mailboxSettings || !connected && visibleRows.isEmpty()) && account != null) {
             when (state) {
@@ -375,7 +392,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
             card.addView(tape(25,if(row.isRead) palette.chip else palette.accent,if(row.isRead)palette.accent else android.graphics.Color.WHITE))
             val labels=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(6),0,dp(3),0) }
             labels.addView(text(name(row),14f,palette.text,!row.isRead).apply { maxLines=1; ellipsize=TextUtils.TruncateAt.END },LinearLayout.LayoutParams(-1,dp(20)))
-            val sub=listOfNotNull(time(row.date),sim(row),if(source.pending(row)) "Change pending" else if(snapshot.any {it.state==MailboxSync.State.OFFLINE}) if(row.hasContent)"Saved audio" else "Not downloaded" else null).joinToString(" · ")
+            val sub=listOfNotNull(time(row.date),sim(row),if(row.id in pendingIds) "Change pending" else if(snapshot.any {it.state==MailboxSync.State.OFFLINE}) if(row.hasContent)"Saved audio" else "Not downloaded" else null).joinToString(" · ")
             labels.addView(text(sub,11f,palette.dim).apply { maxLines=1; ellipsize=TextUtils.TruncateAt.END },LinearLayout.LayoutParams(-1,dp(16)))
             card.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
             val side=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.END }
@@ -406,7 +423,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
         body.addView(card,LinearLayout.LayoutParams(-1,dp(48)).apply {topMargin=dp(6)}); card.requestFocus()
     }
     private fun reviewHost(account:PhoneAccountHandle) {
-        val host=source.host(account)
+        val host=hosts[account]
         empty("Carrier server","Allow Phone to connect to your carrier mailbox on this SIM. Existing messages will not be changed.")
         if(host!=null) accountCard(account,"$host · TLS encryption")
         left.text="Decline";center.text=if(host!=null)"Allow" else "";right.text="Back"
@@ -416,8 +433,8 @@ open class VisualVoicemailActivity : SimpleActivity() {
         if (dialogShowing || actionBusy) return
         if(openMessage!=null){ togglePlayback();return }
         val account=setupAccount
-        val state=account?.let {source.state(it).state}
-        if (center.text=="Allow" && account!=null) { val host=source.host(account)?:return; work({ source.allow(account,host) }); mailboxSettings=false;return }
+        val state=account?.let(::stateOf)
+        if (center.text=="Allow" && account!=null) { val host=hosts[account]?:return; work({ source.allow(account,host) }); mailboxSettings=false;return }
         if(center.text=="Connect" && account!=null){ connect(account);return }
         if(center.text=="Inbox"){mailboxSettings=false;render();return}
         if(center.text=="Call voicemail"){if(!source.call(selectedAccount)) toast("Could not call voicemail");return}
@@ -484,24 +501,24 @@ open class VisualVoicemailActivity : SimpleActivity() {
         menu("Message options",list)
     }
     private fun openPlayer(row:Voicemail) {
-        selectedId=row.id;openMessage=row;playerIdentityValidated=true;playerError=null;autoplay=true;drawPlayerScreen()
+        releasePin();ensurePin(row);selectedId=row.id;openMessage=row;playerIdentityValidated=true;playerError=null;autoplay=true;drawPlayerScreen()
         if(row.hasContent)startPlayback(row) else {
             downloading=true;drawPlayerScreen()
             work({source.download(row)}){ok->
                 downloading=false
                 if(openMessage?.identity!=row.identity)return@work
-                if(!ok){autoplay=false;playerError="Could not download voicemail";drawPlayerScreen()}
+                if(!ok){autoplay=false;releasePin();playerError="Could not download voicemail";drawPlayerScreen()}
                 else {reload();drawPlayerScreen()}
             }
         }
     }
     private fun startPlayback(row:Voicemail) {
         if(!active||!autoplay||!playerIdentityValidated||CallManager.getPrimaryCall()!=null)return
-        autoplay=false
+        autoplay=false;ensurePin(row)
         if(!player.start(this,source.audio(row),speaker,{active && openMessage?.identity==row.identity && source.valid(row)}, {
             if(!row.isRead) ensureBackgroundThread {source.mark(row,true)}
             updatePlayer();reload()
-        },{ playerError="Could not play voicemail";updatePlayer() }, {updatePlayer()})) playerError="Could not play voicemail"
+        },{ playerError="Could not play voicemail";updatePlayer() }, {if(!player.ownsAudio)releasePin();updatePlayer()})) {releasePin();playerError="Could not play voicemail"}
         updatePlayer()
     }
     private fun drawPlayerScreen(){resetBody();openMessage?.let(::drawPlayer)}
@@ -546,7 +563,7 @@ open class VisualVoicemailActivity : SimpleActivity() {
         if(row.hasContent){playerError=null;autoplay=true;startPlayback(row)}
         else openPlayer(row)
     }
-    private fun interruptPlayback(){autoplay=false;downloading=false;player.stop();if(openMessage!=null)updatePlayer()}
+    private fun interruptPlayback(){autoplay=false;downloading=false;player.stop();releasePin();if(openMessage!=null)updatePlayer()}
     private fun goBack(){if(openMessage!=null){interruptPlayback();openMessage=null;render()}else if(mailboxSettings){mailboxSettings=false;render()}else finish()}
     override fun dispatchKeyEvent(event:KeyEvent):Boolean {
         val down=event.action==KeyEvent.ACTION_DOWN
