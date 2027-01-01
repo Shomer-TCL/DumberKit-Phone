@@ -109,6 +109,14 @@ internal object MailboxNetwork {
                         BoundedImap.Signal.STARTTLS_OK -> Event.MAILBOX_STARTTLS_OK
                         BoundedImap.Signal.STARTTLS_FAILED -> Event.MAILBOX_STARTTLS_FAILED
                         BoundedImap.Signal.READ_TIMEOUT -> Event.MAILBOX_READ_TIMEOUT
+                        BoundedImap.Signal.IMAP_RESPONSE_NO -> Event.MAILBOX_IMAP_RESPONSE_NO
+                        BoundedImap.Signal.IMAP_RESPONSE_BAD -> Event.MAILBOX_IMAP_RESPONSE_BAD
+                        BoundedImap.Signal.IMAP_RESPONSE_BYE -> Event.MAILBOX_IMAP_RESPONSE_BYE
+                        BoundedImap.Signal.IMAP_RESPONSE_EOF -> Event.MAILBOX_IMAP_RESPONSE_EOF
+                        BoundedImap.Signal.IMAP_RESPONSE_INVALID -> Event.MAILBOX_IMAP_RESPONSE_INVALID
+                        BoundedImap.Signal.IMAP_RESPONSE_WRONG_TAG -> Event.MAILBOX_IMAP_RESPONSE_WRONG_TAG
+                        BoundedImap.Signal.IMAP_CAPABILITY_EMPTY -> Event.MAILBOX_IMAP_CAPABILITY_EMPTY
+                        BoundedImap.Signal.IMAP_IO_ERROR -> Event.MAILBOX_IMAP_IO_ERROR
                         BoundedImap.Signal.TLS_ATTEMPTED -> Event.MAILBOX_TLS_ATTEMPTED
                         BoundedImap.Signal.TLS_OK -> Event.MAILBOX_TLS_OK
                         BoundedImap.Signal.TLS_REJECTED -> Event.MAILBOX_TLS_REJECTED

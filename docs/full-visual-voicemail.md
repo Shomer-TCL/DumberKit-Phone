@@ -206,3 +206,21 @@ no private test certificate or production signing credential is retained.
 - Android 11 DefaultPermissionGrantPolicy includes SMS permissions for the default system dialer. Store 0.1.10 uses default PackageInstaller.SessionParams (Android 11 defaults to restricted-permission allowlisting). Existing user decisions still apply. If not granted, the request UI asks using the normal Android runtime permission dialog after explicit consent; no request when denied.
 - One private immutable one-shot sent PendingIntent, random request ID, selected SIM identity, current boot and bounded response window. Redacted result classification and timeout; no status content, numbers, credentials, tokens or exception messages exported. A late send result cannot override an accepted carrier reply or a newer request.
 - Full genuine carrier response, mailbox TLS and authentication cannot be reproduced by synthetic emulator; preserve conservative endpoint, account, credential and TLS validation rather than guessing or weakening it.
+
+## 0.1.27 physical negotiation follow-up
+
+On the owner’s actual 0.1.26 handset, two selected-SIM DNS and TCP connections
+succeeded, one redacted IMAP greeting succeeded, and the subsequent CAPABILITY
+command failed before STARTTLS or authentication was attempted. The remaining
+snapshot was still in progress. This does not identify the carrier reply.
+
+Independently inspected the stock T408DL GcsDialer APK (Git blob
+6c1daa295e97537896b54c01b97c73cbcbf24c87): ImapConnection.sendCommand creates
+its tag with AtomicInteger.incrementAndGet then Integer.toString; MailTransport
+uses 10-second connect and 60-second read timeout. Source-backed compatibility
+now uses decimal tags and 60-second read limits capped by the existing operation
+deadline. Fixed-enum diagnostic categories distinguish NO/BAD/BYE/EOF,
+malformed reply, unexpected tag, empty capability and socket errors; no raw
+server responses, credentials or extra network endpoints. TLS and approved
+host/port requirements unchanged. No actual carrier request was made by the
+development environment; physical compatibility must be retested.
