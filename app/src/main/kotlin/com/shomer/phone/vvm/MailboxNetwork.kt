@@ -15,6 +15,8 @@ import java.io.IOException
 import com.shomer.phone.helpers.CarrierVoicemailDiagnostics as Diag
 import com.shomer.phone.helpers.CarrierVoicemailDiagnostics.Event
 import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -65,14 +67,48 @@ internal object MailboxNetwork {
                 return allowed
             }
             if (!stillAllowed()) throw IOException("Mailbox no longer approved")
-            val address = network.getAllByName(credentials.host).firstOrNull {
-                !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isMulticastAddress
-            } ?: throw IOException("Carrier host unavailable")
-            val socket = network.socketFactory.createSocket()
+            Diag.record(c, if (credentials.port == 993) Event.MAILBOX_PORT_IMPLICIT_TLS else Event.MAILBOX_PORT_STARTTLS)
+            Diag.record(c, Event.MAILBOX_DNS_ATTEMPTED)
+            val addresses = try {
+                network.getAllByName(credentials.host).filter {
+                    !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isMulticastAddress
+                }.distinct().take(3).ifEmpty { throw IOException("Carrier host unavailable") }
+            } catch (e: Throwable) {
+                Diag.record(c, Event.MAILBOX_DNS_FAILED); throw e
+            }
+            Diag.record(c, Event.MAILBOX_DNS_OK)
+            var connected: Socket? = null
+            // Only retry TCP failures, before any IMAP command or login. Each address is
+            // resolved from the same explicitly approved hostname on the selected SIM.
+            for (address in addresses) {
+                if (!stillAllowed()) throw IOException("Mailbox no longer approved")
+                val attempt = network.socketFactory.createSocket()
+                Diag.record(c, Event.MAILBOX_TCP_ATTEMPTED)
+                try {
+                    attempt.connect(InetSocketAddress(address, credentials.port), 10_000)
+                    connected = attempt
+                    Diag.record(c, Event.MAILBOX_TCP_OK)
+                    break
+                } catch (e: IOException) {
+                    runCatching { attempt.close() }
+                    if (e is SocketTimeoutException) Diag.record(c, Event.MAILBOX_TCP_TIMEOUT)
+                    Diag.record(c, Event.MAILBOX_TCP_FAILED)
+                }
+            }
+            val socket = connected ?: throw IOException("Carrier connection unavailable")
             socket.use {
-                it.connect(InetSocketAddress(address, credentials.port), 5000)
                 return BoundedImap.connect(it, credentials, writeMode, { signal ->
                     Diag.record(c, when (signal) {
+                        BoundedImap.Signal.GREETING_ATTEMPTED -> Event.MAILBOX_GREETING_ATTEMPTED
+                        BoundedImap.Signal.GREETING_OK -> Event.MAILBOX_GREETING_OK
+                        BoundedImap.Signal.GREETING_FAILED -> Event.MAILBOX_GREETING_FAILED
+                        BoundedImap.Signal.CAPABILITY_ATTEMPTED -> Event.MAILBOX_CAPABILITY_ATTEMPTED
+                        BoundedImap.Signal.CAPABILITY_OK -> Event.MAILBOX_CAPABILITY_OK
+                        BoundedImap.Signal.CAPABILITY_FAILED -> Event.MAILBOX_CAPABILITY_FAILED
+                        BoundedImap.Signal.STARTTLS_ATTEMPTED -> Event.MAILBOX_STARTTLS_ATTEMPTED
+                        BoundedImap.Signal.STARTTLS_OK -> Event.MAILBOX_STARTTLS_OK
+                        BoundedImap.Signal.STARTTLS_FAILED -> Event.MAILBOX_STARTTLS_FAILED
+                        BoundedImap.Signal.READ_TIMEOUT -> Event.MAILBOX_READ_TIMEOUT
                         BoundedImap.Signal.TLS_ATTEMPTED -> Event.MAILBOX_TLS_ATTEMPTED
                         BoundedImap.Signal.TLS_OK -> Event.MAILBOX_TLS_OK
                         BoundedImap.Signal.TLS_REJECTED -> Event.MAILBOX_TLS_REJECTED

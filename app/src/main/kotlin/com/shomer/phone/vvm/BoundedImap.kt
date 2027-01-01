@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.Locale
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -29,7 +30,12 @@ internal class BoundedImap private constructor(
     private var writable = false
     private var uidPlus = false
 
-    enum class Signal { TLS_ATTEMPTED, TLS_OK, TLS_REJECTED, AUTH_ATTEMPTED, AUTH_OK, AUTH_REJECTED, OPEN_OK, IMAP_FAILED }
+    enum class Signal {
+        GREETING_ATTEMPTED, GREETING_OK, GREETING_FAILED,
+        CAPABILITY_ATTEMPTED, CAPABILITY_OK, CAPABILITY_FAILED,
+        STARTTLS_ATTEMPTED, STARTTLS_OK, STARTTLS_FAILED, READ_TIMEOUT,
+        TLS_ATTEMPTED, TLS_OK, TLS_REJECTED, AUTH_ATTEMPTED, AUTH_OK, AUTH_REJECTED, OPEN_OK, IMAP_FAILED
+    }
     data class Message(val key: VvmMailboxPolicy.MessageKey, val seen: Boolean, val raw: ByteArray)
     private data class Response(val line: String, val literal: ByteArray? = null) {
         override fun toString() = "Response(redacted)"
@@ -98,10 +104,22 @@ internal class BoundedImap private constructor(
         throw IOException("Too many IMAP responses")
     }
 
-    private fun capabilities() = command("CAPABILITY")
-        .filter { it.line.startsWith("* CAPABILITY ", true) }
-        .flatMap { it.line.substringAfter("CAPABILITY ", "").uppercase(Locale.ROOT).split(' ') }
-        .toSet()
+    private fun capabilities(): Set<String> {
+        diagnostic(Signal.CAPABILITY_ATTEMPTED)
+        try {
+            val capabilities = command("CAPABILITY")
+                .mapNotNull { row ->
+                    val value = row.line
+                    if (value.startsWith("* CAPABILITY ", true)) value.substring(13)
+                    else Regex("""^(?:\*|A[0-9]+) OK \[CAPABILITY ([^\]]+)\]""", RegexOption.IGNORE_CASE)
+                        .find(value)?.groupValues?.get(1)
+                }
+                .flatMap { it.uppercase(Locale.ROOT).split(' ').filter(String::isNotBlank) }.toSet()
+            if (capabilities.isEmpty()) throw IOException("Missing IMAP capabilities")
+            diagnostic(Signal.CAPABILITY_OK)
+            return capabilities
+        } catch (e: Throwable) { diagnostic(Signal.CAPABILITY_FAILED); throw e }
+    }
 
     private fun tls(host: String, port: Int) {
         diagnostic(Signal.TLS_ATTEMPTED)
@@ -110,7 +128,7 @@ internal class BoundedImap private constructor(
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val secured = factory.createSocket(socket, host, port, true) as SSLSocket
         socket = secured
-        secured.soTimeout = 5000
+        secured.soTimeout = READ_TIMEOUT_MS
         secured.sslParameters = secured.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
         secured.enabledProtocols = secured.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
         secured.startHandshake()
@@ -126,7 +144,13 @@ internal class BoundedImap private constructor(
     }
 
     private fun greeting() {
-        if (!line().startsWith("* OK", true)) throw IOException("Mailbox unavailable")
+        diagnostic(Signal.GREETING_ATTEMPTED)
+        try {
+            val greeting = line()
+            if (!(greeting.equals("* OK", true) || greeting.startsWith("* OK ", true)))
+                throw IOException("Mailbox unavailable")
+            diagnostic(Signal.GREETING_OK)
+        } catch (e: Throwable) { diagnostic(Signal.GREETING_FAILED); throw e }
     }
 
     private fun quote(value: String): String {
@@ -143,10 +167,15 @@ internal class BoundedImap private constructor(
         } else {
             greeting()
             if ("STARTTLS" !in capabilities()) {
+                diagnostic(Signal.STARTTLS_FAILED)
                 diagnostic(Signal.TLS_REJECTED)
                 throw IOException("Carrier TLS required")
             }
-            command("STARTTLS")
+            diagnostic(Signal.STARTTLS_ATTEMPTED)
+            try {
+                command("STARTTLS")
+                diagnostic(Signal.STARTTLS_OK)
+            } catch (e: Throwable) { diagnostic(Signal.STARTTLS_FAILED); throw e }
             tls(host, credentials.port)
         }
         val caps = capabilities()
@@ -246,11 +275,14 @@ internal class BoundedImap private constructor(
     companion object {
         // Socket is already connected using the selected Android cellular network. Never use a
         // fallback/default network. Certificate validation is independently done by default TLS.
+        internal const val READ_TIMEOUT_MS = 20_000
+        private const val OPERATION_TIMEOUT_NS = 90_000_000_000L
         fun connect(socket: Socket, credentials: VvmMailboxPolicy.Credentials, writeMode: Boolean = false, diagnostic: (Signal) -> Unit = {}, stillAllowed: () -> Boolean): BoundedImap {
-            socket.soTimeout = 5000
-            val client = BoundedImap(socket, System.nanoTime() + 45_000_000_000L, stillAllowed, diagnostic)
+            socket.soTimeout = READ_TIMEOUT_MS
+            val client = BoundedImap(socket, System.nanoTime() + OPERATION_TIMEOUT_NS, stillAllowed, diagnostic)
             try { client.open(credentials, writeMode); return client } catch (error: Throwable) {
                 client.close()
+                if (error is SocketTimeoutException) diagnostic(Signal.READ_TIMEOUT)
                 diagnostic(Signal.IMAP_FAILED)
                 // Do not expose network exceptions or server content to logs or UI.
                 throw IOException("Secure mailbox could not be opened")
